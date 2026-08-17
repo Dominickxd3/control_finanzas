@@ -162,8 +162,12 @@ export default function TransaccionesPage() {
                       {t.categoria?.Nombre ?? "Sin categoria"}
                     </p>
                     <Badge
-                      variant={esIngreso ? "default" : "destructive"}
-                      className="hidden shrink-0 rounded-full sm:inline-flex"
+                      variant="outline"
+                      className={`hidden shrink-0 rounded-full sm:inline-flex ${
+                        esIngreso
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          : "border-rose-200 bg-rose-50 text-rose-700"
+                      }`}
                     >
                       {esIngreso ? "Ingreso" : "Gasto"}
                     </Badge>
@@ -175,7 +179,7 @@ export default function TransaccionesPage() {
                 </div>
 
                 <span
-                  className={`shrink-0 text-sm font-semibold ${
+                  className={`shrink-0 text-sm font-semibold tabular-nums ${
                     esIngreso ? "text-emerald-600" : "text-rose-600"
                   }`}
                 >

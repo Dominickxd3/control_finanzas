@@ -46,7 +46,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="es" className={`${geistSans.variable} ${geistMono.variable}`}>
-      <body className="min-h-dvh overflow-x-hidden">
+      <body className="min-h-dvh overflow-x-hidden bg-background bg-app">
         <AuthProvider>
           <TooltipProvider delayDuration={0}>{children}</TooltipProvider>
           <Toaster richColors position="top-center" />

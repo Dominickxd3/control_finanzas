@@ -1,12 +1,12 @@
 import type { LucideIcon } from "lucide-react";
-import { ArrowRightLeft, Home, Target, User } from "lucide-react";
+import { ArrowRightLeft, LayoutGrid, Target, User } from "lucide-react";
 
 /* ============================================================================
    CONFIGURACION DE LA NAVEGACION
    ----------------------------------------------------------------------------
    Fuente unica de verdad de las rutas de la app. El AppSidebar (shadcn)
-   la consume para pintar el menu en movil (drawer) y escritorio (sidebar).
-   Iconos: lucide-react (libreria oficial de shadcn/ui).
+   y el BottomNav movil la consumen para pintar el menu.
+   `short` es la etiqueta abreviada para la barra inferior del movil.
 ============================================================================ */
 
 export type NavItem = {
@@ -14,15 +14,17 @@ export type NavItem = {
   href: string;
   /** Etiqueta visible en la navegacion */
   label: string;
+  /** Etiqueta abreviada (barra inferior movil) */
+  short: string;
   /** Icono lucide asociado */
   icon: LucideIcon;
 };
 
 export const NAV_ITEMS: NavItem[] = [
-  { href: "/", label: "Inicio", icon: Home },
-  { href: "/transacciones", label: "Transacciones", icon: ArrowRightLeft },
-  { href: "/ahorros", label: "Ahorros", icon: Target },
-  { href: "/perfil", label: "Perfil", icon: User },
+  { href: "/", label: "Vision General", short: "Inicio", icon: LayoutGrid },
+  { href: "/transacciones", label: "Transacciones", short: "Movimientos", icon: ArrowRightLeft },
+  { href: "/ahorros", label: "Metas de Ahorro", short: "Metas", icon: Target },
+  { href: "/perfil", label: "Ajustes de Perfil", short: "Perfil", icon: User },
 ];
 
 /**
