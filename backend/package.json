@@ -12,6 +12,7 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
     "typecheck": "tsc --noEmit",
+    "test:finanzas": "node -r ts-node/register src/finanzas/domain/financial-engine.test.ts",
     "lint": "nest lint"
   },
   "dependencies": {

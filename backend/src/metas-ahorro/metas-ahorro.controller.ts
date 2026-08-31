@@ -38,6 +38,11 @@ export class MetasAhorroController {
     return this.metasAhorroService.obtener(usuario.Id, id);
   }
 
+  @Get(':id/aportes')
+  listarAportes(@CurrentUser() usuario: Usuario, @Param('id', ParseIntPipe) id: number) {
+    return this.metasAhorroService.listarAportes(usuario.Id, id);
+  }
+
   @Post()
   crear(@CurrentUser() usuario: Usuario, @Body() dto: CrearMetaAhorroDto) {
     return this.metasAhorroService.crear(usuario.Id, dto);

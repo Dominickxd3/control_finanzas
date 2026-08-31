@@ -11,6 +11,7 @@ import { CategoriasModule } from './categorias/categorias.module';
 import { TransaccionesModule } from './transacciones/transacciones.module';
 import { MetasAhorroModule } from './metas-ahorro/metas-ahorro.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { FinanzasModule } from './finanzas/finanzas.module';
 
 /* ============================================================================
    APP MODULE - Modulo raiz de la API NestJS
@@ -70,6 +71,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
     TransaccionesModule,
     MetasAhorroModule,
     DashboardModule,
+    FinanzasModule,
   ],
   providers: [
     // Guard global de JWT (las rutas @Public() quedan exentas)

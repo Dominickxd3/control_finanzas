@@ -7,9 +7,9 @@ const moneyFormat = new Intl.NumberFormat("es-PE", {
   maximumFractionDigits: 2,
 });
 
-/** Formatea un numero como moneda local: 1234.5 -> "$1,234.50" */
+/** Formatea un numero como soles peruanos: 1234.5 -> "S/ 1,234.50" */
 export function formatMoney(value: number): string {
-  return `$${moneyFormat.format(value)}`;
+  return `S/ ${moneyFormat.format(value)}`;
 }
 
 /** 2026-08-16T... -> "16 ago. 2026" */
