@@ -1,11 +1,11 @@
 import type { TipoBoleta } from "@cf/shared";
 import type { Boleta } from "@/lib/types";
 
-/** `categoria` es la del ingreso que registra; `relleno`, su trama en el grafico, del color de la barra */
+/** `categoria` es la del ingreso que registra; `relleno`, su color en los graficos */
 export const TIPOS: Record<TipoBoleta, { nombre: string; categoria: string; relleno: string }> = {
-  M: { nombre: "Sueldo", categoria: "Sueldo", relleno: "bg-current" },
-  G: { nombre: "Gratificación", categoria: "Gratificacion", relleno: "bg-[repeating-linear-gradient(135deg,currentColor_0_2px,transparent_2px_5px)] ring-1 ring-current ring-inset" },
-  C: { nombre: "CTS", categoria: "CTS", relleno: "ring-1 ring-current ring-inset" },
+  M: { nombre: "Sueldo", categoria: "Sueldo", relleno: "bg-sueldo" },
+  G: { nombre: "Gratificación", categoria: "Gratificacion", relleno: "bg-gratificacion" },
+  C: { nombre: "CTS", categoria: "CTS", relleno: "bg-cts" },
 };
 export const tipoDe = (b: { Tipo?: TipoBoleta }): TipoBoleta => b.Tipo ?? "M";
 export const claveBoleta = (b: { Tipo?: TipoBoleta; Mes: string }) => `${b.Mes}${tipoDe(b)}`;

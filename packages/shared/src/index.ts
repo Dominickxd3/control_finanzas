@@ -80,7 +80,9 @@ export const transaccionSchema = z.object({
   /* Tarjeta con la que se pago; null la quita */
   TarjetaId: z.number().int().positive().nullable().optional(),
 });
-export const transaccionParcialSchema = transaccionSchema.partial();
+/* Una devolucion es un gasto con monto negativo; la API revisa que la categoria sea de gasto */
+const conSigno = transaccionSchema.extend({ Monto: dinero(-9_999_999_999.99, "Monto demasiado grande").refine((v) => Math.abs(v) >= 0.01, "El monto debe ser mayor a 0") });
+export const transaccionParcialSchema = conSigno.partial();
 
 export const filtrosTransaccionSchema = z.object({
   tipo: tipoSchema.optional(),
@@ -135,7 +137,7 @@ export const boletaSchema = z
 export const importarSchema = z.object({
   /* Con que se pagaron; un movimiento puede indicar otra (el Yape que sale de esta cuenta) */
   TarjetaId: z.number().int().positive(),
-  Movimientos: z.array(transaccionSchema).min(1, "Elija al menos un gasto").max(1000, "Máximo 1000 gastos por vez"),
+  Movimientos: z.array(conSigno).min(1, "Elija al menos un gasto").max(1000, "Máximo 1000 gastos por vez"),
 });
 
 const ids = z.array(z.number().int().positive()).min(1, "Elija al menos un gasto").max(1000, "Máximo 1000 gastos por vez");
@@ -160,7 +162,8 @@ export const tarjetaSchema = z.object({
   DiaPago: dia.optional(),
   /* Solo billeteras: la tarjeta de donde sale el dinero o, con saldo propio, todo lo que se le ha puesto */
   VinculadaId: z.number().int().positive().optional(),
-  Fondos: dinero(0, "El saldo no puede ser negativo").optional(),
+  /* Negativo si las devoluciones recibidas superan lo puesto: el saldo es Fondos menos lo gastado */
+  Fondos: dinero(-9_999_999_999.99, "Monto demasiado grande").optional(),
 })
   .refine((t) => t.Tipo === "B" || !!t.Ultimos4, "Ingresa solo los ultimos 4 digitos")
   .refine((t) => t.VinculadaId === undefined || t.Fondos === undefined, "Elija saldo propio o una tarjeta vinculada, no ambos");

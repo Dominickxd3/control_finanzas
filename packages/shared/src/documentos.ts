@@ -1,6 +1,6 @@
 /* Lectura de estados de cuenta y boletas a partir del texto de un PDF.
    Son propuestas: la persona siempre revisa y confirma antes de guardar. */
-import { claveMes, esPagoTarjeta, type Descuento } from "./neto.js";
+import { entra, claveMes, esPagoTarjeta, type Descuento } from "./neto.js";
 
 /** Una linea del PDF; los trozos conservan su posicion para distinguir columnas. */
 export type Linea = { texto: string; trozos: { texto: string; x: number; fin: number }[] };
@@ -154,10 +154,10 @@ export function lineasDeTabla(filas: Celda[][]): Linea[] {
       });
       if (!cuando || !importesFila.length) return [];
       // De las dos personas interesa la otra: quien envio, si es dinero recibido; si no, quien lo recibio
-      const recibido = otras.some((i) => es(f[i], RECIBIDO));
+      const recibido = !otras.some((i) => es(f[i], PAGASTE)) && otras.some((i) => es(f[i], RECIBIDO));
       const sobra = recibido ? destino : origen;
       // Los numeros sueltos (operacion, telefono) no describen nada
-      const textos = otras.flatMap((i): [Celda, number][] => (typeof f[i] === "string" && !(i === sobra && (recibido ? origen : destino) !== undefined) && /[A-Za-z]/.test(f[i]) ? [[f[i], i]] : []));
+      const textos = otras.flatMap((i): [Celda, number][] => (typeof f[i] === "string" && !(i === sobra && (recibido ? origen : destino) !== undefined) && /[A-Za-z]/.test(f[i]) ? [[i === origen || i === destino ? f[i].replace(/\*+$/, "") : f[i], i]] : []));
       return linea([[cuando, 0], ...textos, ...importesFila]);
     }),
   ];
@@ -180,6 +180,8 @@ export type Consumo = {
 const ABONO = /\bPAGO (?:DE |CON |EN |POR |RECIBIDO|TARJETA|AUTOMATICO|EFECTUADO)|^PAGO$|SU PAGO|GRACIAS|\bABONO|DEVOLUCION|EXTORNO|REEMBOLSO/;
 /** En una cuenta o billetera, "PAGO CON YAPE" o "PAGO DE LUZ" si es un gasto: a favor es solo lo recibido */
 const RECIBIDO = /\bTE (?:PAGO|PAGARON|YAPEO|YAPEARON|PLINEO|PLINEARON|ENVIO|ENVIARON|TRANSFIRIO|DEPOSITO)\b|\bRECIBI(?:STE|DO|DA)\b|\bABON(?:O|\b)|\bDEPOSITO|DEVOLUCION|EXTORNO|REEMBOLSO|\bHABERES\b|\bSUELDO\b|\bREMUNERACION/;
+/** Yape lo escribe al inicio de lo que usted paga; despues puede venir un mensaje que diga "te pago manana" */
+const PAGASTE = /^PAGASTE\b/;
 const CARGO = /INTERES|COMISION|DESGRAVAMEN|MEMBRESIA|PENALIDAD|\bPORTES?\b|\bITF\b|\bMORA\b|ENVIO DE ESTADO|^MANT\.? ?CUENTA/;
 /** Cargos del resumen, que algunos bancos ponen sin fecha */
 const CARGO_SIN_FECHA = /^(?:INTERES(?:ES)?\b|COMISION\b|GASTO MENSUAL POR SEGURO|SEGURO DE DESGRAVAMEN|ENVIO FISICO DE ESTADO|PENALIDAD\b)/;
@@ -360,12 +362,14 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
     const conSigno = signos.some((s) => s.menos);
     consumos.forEach((c, i) => {
       const { menos, columna } = signos[i];
-      const sale = columna === "cargo" || (columna !== "abono" && (conSigno ? menos : !RECIBIDO.test(c.Descripcion)));
+      const sale = columna === "cargo" || (columna !== "abono" && (conSigno ? menos : PAGASTE.test(c.Descripcion) || !RECIBIDO.test(c.Descripcion)));
       if (sale) salidas += c.Monto;
       else entradas += c.Monto;
       if (ENTRE_CUENTAS.test(c.Descripcion) || esTitular(c.Descripcion, titulares)) c.interno = "propio";
       else if (sale && esPagoTarjeta(c.Descripcion)) c.interno = "tarjeta";
       c.tipo = !sale || c.interno ? "abono" : CARGO.test(c.Descripcion) ? "cargo" : "compra";
+      // Basta a quien se pago; un "1/2" en el mensaje no es una cuota
+      if (PAGASTE.test(c.Descripcion)) Object.assign(c, { Descripcion: c.Descripcion.replace(/^PAGASTE (?=\S)/, ""), cuota: null });
     });
     totalCuenta = comprobarCuenta(lineas.map((l) => plano(l.texto)), centimos(salidas), centimos(entradas));
   }
@@ -454,11 +458,19 @@ function deOtroEstado(consumos: Consumo[]): (c: Consumo, m: Registrado) => boole
 
 /** Movimiento que corresponde a cada consumo: mismo monto y hasta 3 dias de diferencia; primero los de la misma fecha. */
 function emparejar<M extends Registrado>(consumos: Consumo[], movimientos: M[]): { pares: Map<number, M>; libres: M[] } {
-  const libres = movimientos.filter((m) => m.categoria?.Tipo === "G");
+  const libres = movimientos.filter((m) => m.categoria?.Tipo === "G" && m.Monto > 0);
   const pares = new Map<number, M>();
   const ajeno = deOtroEstado(consumos);
   // Dos textos del banco distintos son dos movimientos, aunque sean del mismo dia y monto
   const otroYape = (c: Consumo, m: M) => { const [a, b] = [plano(c.Descripcion), plano(m.Descripcion ?? "")]; return a !== b && DEL_BANCO.test(a) && DEL_BANCO.test(b); };
+  const clave = (m: Consumo | M) => `${m.Fecha.slice(0, 10)}|${centimos(m.Monto)}|${plano(m.Descripcion ?? "")}`;
+  const exactos = new Map<string, M[]>();
+  for (const m of libres) if (m.Descripcion) exactos.set(clave(m), [...(exactos.get(clave(m)) ?? []), m]);
+  // Primero el mismo texto: con varios Yapes de S/ 1.00 en un dia, el nuevo es el que no estaba
+  consumos.forEach((c, i) => {
+    const m = c.tipo === "abono" || c.Moneda !== "PEN" ? undefined : exactos.get(clave(c))?.shift();
+    if (m) { pares.set(i, m); libres.splice(libres.indexOf(m), 1); }
+  });
   for (const dias of [0, 3]) {
     consumos.forEach((c, i) => {
       if (c.tipo === "abono" || c.Moneda !== "PEN" || pares.has(i)) return;
@@ -474,6 +486,30 @@ function emparejar<M extends Registrado>(consumos: Consumo[], movimientos: M[]):
 export const coincidencias = <M extends Registrado>(consumos: Consumo[], movimientos: M[]): Map<number, M> => emparejar(consumos, movimientos).pares;
 
 /**
+ * Dinero recibido que ya esta registrado, como ingreso o como devolucion. Primero el mismo texto y dia, luego el
+ * mismo dia y al final hasta 3 dias. Dos personas distintas en Yape son dos movimientos.
+ */
+export function recibidosRegistrados<M extends Registrado>(consumos: Consumo[], movimientos: M[]): Map<number, M> {
+  const libres = movimientos.filter(entra);
+  const pares = new Map<number, M>();
+  for (const paso of ["texto", 0, 3] as const) {
+    consumos.forEach((c, i) => {
+      if (c.tipo !== "abono" || c.interno || c.Moneda !== "PEN" || pares.has(i) || esPagoTarjeta(c.Descripcion)) return;
+      const texto = plano(c.Descripcion);
+      const j = libres.findIndex((m) => {
+        if (Math.abs(Math.abs(m.Monto) - c.Monto) >= 0.005) return false;
+        const suyo = plano(m.Descripcion ?? "");
+        const lejos = Math.abs(enDias(m.Fecha) - enDias(c.Fecha));
+        if (paso === "texto") return !lejos && suyo === texto;
+        return lejos <= paso && !(/^TE PAGO\b/.test(suyo) && /^TE PAGO\b/.test(texto));
+      });
+      if (j >= 0) pares.set(i, libres.splice(j, 1)[0]);
+    });
+  }
+  return pares;
+}
+
+/**
  * Movimientos que entraron al importar este mismo archivo: tienen el texto del banco, su fecha y su monto exactos.
  * Lo anotado a mano no entra aunque coincida. En dolares el monto en soles lo puso el usuario: basta el texto y la fecha.
  */
@@ -481,13 +517,14 @@ export function importadosDe<M extends Registrado>(consumos: Consumo[], movimien
   const clave = (fecha: string, texto: string) => `${fecha.slice(0, 10)}|${plano(texto)}`;
   const libres = new Map<string, M[]>();
   for (const m of movimientos) {
-    if (!m.Descripcion || m.categoria?.Tipo !== "G") continue;
+    if (!m.Descripcion) continue;
     const k = clave(m.Fecha, m.Descripcion);
     libres.set(k, [...(libres.get(k) ?? []), m]);
   }
   return consumos.flatMap((c) => {
     const lista = libres.get(clave(c.Fecha, c.Descripcion));
-    const i = lista?.findIndex((m) => c.Moneda !== "PEN" || Math.abs(m.Monto - c.Monto) < 0.005) ?? -1;
+    // Lo recibido pudo guardarse como ingreso o devolucion; un consumo, solo como gasto
+    const i = lista?.findIndex((m) => (c.tipo === "abono" || (m.categoria?.Tipo === "G" && m.Monto > 0)) && (c.Moneda !== "PEN" || Math.abs(Math.abs(m.Monto) - c.Monto) < 0.005)) ?? -1;
     return i < 0 ? [] : lista!.splice(i, 1);
   });
 }
@@ -559,7 +596,7 @@ export function situacionPagos(consumos: Consumo[], movimientos: (Registrado & {
   const dia = (f: string) => Date.parse(f.slice(0, 10)) / 86_400_000;
   const enSoles = consumos.map((c, i) => ({ ...c, i })).filter((c) => c.Moneda === "PEN").sort((a, b) => a.Fecha.localeCompare(b.Fecha));
   const compras = enSoles.filter((c) => c.tipo !== "abono");
-  const gastos = movimientos.filter((m) => m.categoria?.Tipo === "G");
+  const gastos = movimientos.filter((m) => m.categoria?.Tipo === "G" && m.Monto > 0);
   const res = new Map<number, SituacionPago>();
   let previo = "";
   for (const p of enSoles.filter((c) => c.tipo === "abono" && esPagoTarjeta(c.Descripcion))) {

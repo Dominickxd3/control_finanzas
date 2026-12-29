@@ -292,7 +292,7 @@ function Opcion({ nombre, cuantos, total, de, color, base, icono, elegido, onEle
           </span>
           <span className="mt-1.5 flex items-center gap-2">
             <span aria-hidden="true" className="h-2 flex-1 overflow-hidden rounded-full bg-foreground/8">
-              <motion.span initial={{ width: 0 }} animate={{ width: `${(total / de) * 100}%` }} transition={{ duration: 0.45, ease: "easeOut" }} className="block h-full min-w-1 rounded-full" style={{ backgroundColor: color }} />
+              <motion.span initial={{ width: 0 }} animate={{ width: `${de > 0 ? Math.min(100, Math.max(0, (total / de) * 100)) : 0}%` }} transition={{ duration: 0.45, ease: "easeOut" }} className="block h-full min-w-1 rounded-full" style={{ backgroundColor: color }} />
             </span>
             <span className="w-10 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums">{porciento(total, de)}</span>
           </span>

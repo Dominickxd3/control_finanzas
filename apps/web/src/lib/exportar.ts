@@ -43,7 +43,7 @@ export async function exportarExcel(r: Reporte) {
         ["Fecha", "Descripción", "Categoría", "Tipo", "Pagado con", "Monto S/"].map(titulo),
         ...r.filas.map((f) => [
           { value: new Date(`${f.fecha}T00:00:00Z`), type: Date, format: "dd/mm/yyyy" },
-          { value: f.descripcion }, { value: f.categoria }, { value: f.tipo }, { value: f.medio },
+          { value: f.descripcion }, { value: f.categoria }, { value: f.tipo === "Gasto" && f.monto < 0 ? "Devolución" : f.tipo }, { value: f.medio },
           monto(f.tipo === "Gasto" ? -f.monto : f.monto),
         ]),
       ],

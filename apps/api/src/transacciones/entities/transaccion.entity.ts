@@ -13,8 +13,8 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
 /* ============================================================================
    ENTIDAD: Transacciones (tabla dbo.Transacciones del schema.sql)
    ----------------------------------------------------------------------------
-   Monto DECIMAL(18,2) SIEMPRE positivo; el signo lo define la categoria
-   (Tipo 'I' ingresa dinero, 'G' lo resta). Con transformer decimal ->
+   Monto DECIMAL(18,2); el signo lo define la categoria (Tipo 'I' ingresa
+   dinero, 'G' lo resta). Negativo solo en una devolucion, con categoria 'G'. Con transformer decimal ->
    number.
 ============================================================================ */
 

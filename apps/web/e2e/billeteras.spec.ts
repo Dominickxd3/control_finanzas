@@ -107,6 +107,64 @@ test("billeteras: se eligen al registrar un gasto y salen en Reportes e Inicio",
   }
 });
 
+test("importar Yape: lo recibido sale como ingreso y se puede cambiar a devolucion", async ({ page }) => {
+  const otros = { Id: 4, Nombre: "Otros ingresos", Tipo: "I", Icono: null, Color: "#8B5CF6" };
+  const otrosGastos = { Id: 12, Nombre: "Otros gastos", Tipo: "G", Icono: null, Color: "#6B7280" };
+  const extra: Record<string, unknown> = { tarjetas: [billetera(2, "Yape", { Fondos: 100 })], categorias: [comida, otros, otrosGastos], transacciones: [] };
+  const enviados = await preparar(page, extra);
+  const [anio, mes, d] = hoy.split("-");
+  const t = (value: string) => ({ value });
+  const fila = (tipo: string, de: string, a: string, value: number) => [t(tipo), t(de), t(a), { value, type: Number }, null, t(`${d}/${mes}/${anio} 13:10:00`)];
+  const buffer = await escribir([
+    ["Tipo de Transacción", "Origen", "Destino", "Monto", "Mensaje", "Fecha de operación"].map(t),
+    fila("PAGASTE", "Usuario Demo", "Restaurante Sol", 60), fila("TE PAGÓ", "Ana Rui*", "Usuario Demo", 40), fila("TE PAGÓ", "Luis Paz*", "Usuario Demo", 500),
+  ]).toBuffer();
+  const archivo = { name: "yape.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer };
+  const dialogo = page.getByRole("dialog");
+  const abrir = async () => {
+    await page.goto("/tarjetas?tarjeta=2");
+    await page.getByRole("button", { name: "Importar estado de cuenta" }).click();
+    await dialogo.getByLabel("Elegir archivo PDF o Excel").setInputFiles(archivo);
+  };
+  await abrir();
+  await expect(dialogo.getByText("en 3 de 3")).toBeVisible(); // sin tocar nada, todo queda listo
+  await expect(dialogo.getByText(/Gastos S\/ 60\.00.*Ingresos S\/ 540\.00/)).toBeVisible();
+  await dialogo.getByRole("button", { name: "Ver solo lo recibido" }).click();
+  await expect(dialogo.getByRole("listitem")).toHaveCount(2);
+  await dialogo.getByLabel("Categoría de TE PAGO ANA RUI").selectOption({ label: "Me devolvieron" });
+  await expect(dialogo.getByText(/Ingresos S\/ 500\.00.*Le devolvieron S\/ 40\.00/)).toBeVisible();
+  await dialogo.getByRole("button", { name: "Ver todo" }).click();
+  for (const ancho of [1280, 320]) {
+    await page.setViewportSize({ width: ancho, height: 800 });
+    await page.waitForTimeout(400);
+    expect(await dialogo.evaluate((x) => x.scrollWidth - x.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/yape-recibido-${ancho}.png` });
+  }
+  await dialogo.getByRole("button", { name: "Registrar", exact: true }).click();
+  await expect(dialogo).toBeHidden();
+  const Movimientos = [
+    { CategoriaId: 2, Monto: 60, Fecha: hoy, Descripcion: "RESTAURANTE SOL" }, { CategoriaId: 12, Monto: -40, Fecha: hoy, Descripcion: "TE PAGO ANA RUI" }, { CategoriaId: 4, Monto: 500, Fecha: hoy, Descripcion: "TE PAGO LUIS PAZ" },
+  ];
+  expect(enviados).toEqual([["POST", "transacciones/importar", { TarjetaId: 2, Movimientos }]]);
+
+  // Ya guardado: se reconoce al subirlo otra vez, y la devolucion resta de los gastos
+  const cats = [comida, otros, otrosGastos];
+  extra.transacciones = Movimientos.map((m, i) => ({ ...m, Id: i + 1, UsuarioId: 1, TarjetaId: 2, Fecha: `${hoy}T00:00:00.000Z`, categoria: cats.find((c) => c.Id === m.CategoriaId) }));
+  await page.unrouteAll();
+  await preparar(page, extra);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await abrir();
+  await expect(dialogo.getByText("en 0 de 3")).toBeVisible();
+  await page.goto("/transacciones");
+  await expect(page.getByRole("region", { name: "Este mes" }).or(page.getByRole("region", { name: "Plan del mes" }))).toContainText(/Ingresos.*S\/ 500\.00.*Gastos.*S\/ 20\.00/);
+  const devuelto = page.getByRole("row").filter({ hasText: "ANA RUI" });
+  await expect(devuelto).toContainText(/Devolución.*\+S\/ 40\.00/);
+  await page.screenshot({ path: "test-results/devolucion-lista.png" });
+  await devuelto.getByRole("button", { name: /Editar/ }).click();
+  await expect(dialogo.getByLabel("Monto")).toHaveValue("40");
+  await expect(dialogo.getByLabel(/Me devolvieron este dinero/)).toBeChecked();
+});
+
 test("importar: el Excel de Yape y el estado de la cuenta no cuentan dos veces el mismo gasto", async ({ page }) => {
   const debito = { ...base, Id: 6, Banco: "BCP", Alias: "DIARIA", Tipo: "D", Ultimos4: "1234" };
   const tarjetas = [debito, billetera(2, "Yape", { VinculadaId: 6 }), billetera(4, "Bim", { Fondos: 50 })];
@@ -133,7 +191,7 @@ test("importar: el Excel de Yape y el estado de la cuenta no cuentan dos veces e
   await expect(dialogo.getByText("en 1 de 3")).toBeVisible();
   await page.waitForTimeout(300);
   await page.screenshot({ path: "test-results/billetera-excel.png" });
-  await dialogo.getByLabel("Categoría de PAGASTE TAXI LUIS").selectOption("2");
+  await dialogo.getByLabel("Categoría de TAXI LUIS").selectOption("2");
   await dialogo.getByRole("button", { name: "Registrar gastos" }).click();
   await expect(dialogo).toBeHidden();
 
@@ -155,7 +213,7 @@ test("importar: el Excel de Yape y el estado de la cuenta no cuentan dos veces e
   await dialogo.getByRole("button", { name: "Registrar gastos" }).click();
   await expect(dialogo).toBeHidden();
   expect(enviados).toEqual([
-    ["POST", "transacciones/importar", { TarjetaId: 2, Movimientos: [{ CategoriaId: 2, Monto: 12, Fecha: hoy, Descripcion: "PAGASTE TAXI LUIS" }] }],
+    ["POST", "transacciones/importar", { TarjetaId: 2, Movimientos: [{ CategoriaId: 2, Monto: 12, Fecha: hoy, Descripcion: "TAXI LUIS" }] }],
     ["POST", "transacciones/importar", { TarjetaId: 6, Movimientos: [
       { CategoriaId: 2, Monto: 9, Fecha: hoy, Descripcion: "YAPE BODEGA SOL", TarjetaId: 2 }, { CategoriaId: 2, Monto: 31, Fecha: hoy, Descripcion: "WONG LIMA" }] }],
   ]);

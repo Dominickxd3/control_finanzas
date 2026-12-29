@@ -1,3 +1,4 @@
+import { entra, esDevolucion } from "@cf/shared";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { ArrowDownRight, ArrowUpRight, List, Pencil, Plus, ReceiptText, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -69,10 +70,10 @@ export default function TransaccionesPage() {
 
   async function eliminar(item: Transaccion) {
     const nombre = item.Descripcion || item.categoria?.Nombre || "Movimiento";
-    if (!(await confirmar("¿Eliminar movimiento?", `${nombre} · ${formatMoney(item.Monto)} · ${formatDate(item.Fecha)}. No se puede deshacer.`))) return;
+    if (!(await confirmar("¿Eliminar movimiento?", `${nombre} · ${formatMoney(Math.abs(item.Monto))} · ${formatDate(item.Fecha)}. No se puede deshacer.`))) return;
     try {
       await apiRequest(`/transacciones/${item.Id}`, { method: "DELETE", token });
-      toast.success("Transacción eliminada", { description: `${item.Descripcion || item.categoria?.Nombre || "Sin descripción"} · ${formatMoney(item.Monto)}` });
+      toast.success("Transacción eliminada", { description: `${item.Descripcion || item.categoria?.Nombre || "Sin descripción"} · ${formatMoney(Math.abs(item.Monto))}` });
       await cargar();
     } catch (err) {
       toast.error(mensajeError(err, "No se pudo eliminar"));
@@ -262,7 +263,9 @@ function FilaMovil(props: FilaProps) {
 }
 
 function Tipo({ t }: { t: Transaccion }) {
-  return t.categoria?.Tipo === "I" ? (
+  return esDevolucion(t) ? (
+    <Estado tono="bien"><ArrowUpRight aria-hidden="true" /> Devolución</Estado>
+  ) : t.categoria?.Tipo === "I" ? (
     <Estado tono="bien"><ArrowUpRight aria-hidden="true" /> Ingreso</Estado>
   ) : (
     <Estado tono="mal"><ArrowDownRight aria-hidden="true" /> Gasto</Estado>
@@ -270,10 +273,10 @@ function Tipo({ t }: { t: Transaccion }) {
 }
 
 function Importe({ t }: { t: Transaccion }) {
-  const ingreso = t.categoria?.Tipo === "I";
+  const ingreso = entra(t);
   return (
     <span className={`shrink-0 text-sm font-semibold whitespace-nowrap tabular-nums ${ingreso ? "text-positivo" : "text-destructive"}`}>
-      {ingreso ? "+" : "-"}{formatMoney(t.Monto)}
+      {ingreso ? "+" : "-"}{formatMoney(Math.abs(t.Monto))}
     </span>
   );
 }

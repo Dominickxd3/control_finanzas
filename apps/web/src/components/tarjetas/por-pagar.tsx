@@ -160,7 +160,7 @@ export function BarrasMes({ meses, resaltado }: { meses: { mes: Date; total: num
         <li key={mes.getTime()} title={formatMoney(total)} className="flex min-w-0 flex-1 flex-col items-center gap-1.5 text-xs tabular-nums">
           <div className="flex w-full flex-1 flex-col items-center justify-end gap-1">
             <span className={i === resaltado ? "font-semibold" : "text-muted-foreground"}>{Math.round(total).toLocaleString("es-PE")}</span>
-            <div className="relative min-h-0 w-full max-w-14" style={{ height: `${(total / mayor) * 80}%` }}>
+            <div className="relative min-h-0 w-full max-w-14" style={{ height: `${(Math.max(0, total) / mayor) * 80}%` }}>
               <motion.div initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.35, delay: i * 0.04 }} className={`absolute inset-0 origin-bottom rounded-t-md ${i === resaltado ? "bg-(--tarjeta)" : "bg-(--tarjeta)/35"}`} />
             </div>
           </div>

@@ -1,3 +1,4 @@
+import { entra } from "@cf/shared";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ArrowDownRight, ArrowUpRight, Banknote, PiggyBank, Plus, Trash2, WalletCards, type LucideIcon } from "lucide-react";
@@ -89,7 +90,8 @@ export default function Inicio() {
       g.total += t.Monto;
       grupos.set(t.categoria.Nombre, g);
     }
-    return [...grupos].sort((a, b) => b[1].total - a[1].total).slice(0, 6);
+    // Si le devolvieron mas de lo que gasto en una categoria, no hay gasto que mostrar
+    return [...grupos].filter(([, g]) => g.total > 0).sort((a, b) => b[1].total - a[1].total).slice(0, 6);
   }, [delPeriodo]);
 
   const meses = useMemo(() => {
@@ -166,10 +168,10 @@ export default function Inicio() {
   );
 
   async function eliminar(t: Transaccion) {
-    if (!(await confirmar("¿Eliminar movimiento?", `${t.Descripcion || t.categoria?.Nombre || "Movimiento"} · ${formatMoney(t.Monto)} · ${formatDate(t.Fecha)}. No se puede deshacer.`))) return;
+    if (!(await confirmar("¿Eliminar movimiento?", `${t.Descripcion || t.categoria?.Nombre || "Movimiento"} · ${formatMoney(Math.abs(t.Monto))} · ${formatDate(t.Fecha)}. No se puede deshacer.`))) return;
     try {
       await apiRequest(`/transacciones/${t.Id}`, { method: "DELETE", token });
-      toast.success("Movimiento eliminado", { description: `${t.Descripcion || t.categoria?.Nombre || "Sin descripción"} · ${formatMoney(t.Monto)}` });
+      toast.success("Movimiento eliminado", { description: `${t.Descripcion || t.categoria?.Nombre || "Sin descripción"} · ${formatMoney(Math.abs(t.Monto))}` });
       await refrescar("transacciones");
     } catch (err) {
       toast.error(mensajeError(err, "No se pudo eliminar"));
@@ -289,7 +291,7 @@ export default function Inicio() {
                   </thead>
                   <tbody key={filtro} className="divide-y divide-border">
                     {movimientos.map((t, i) => {
-                      const ingreso = t.categoria?.Tipo === "I";
+                      const ingreso = entra(t);
                       const nombre = t.Descripcion || t.categoria?.Nombre || "Movimiento";
                       return (
                         <tr key={t.Id} className="entra h-14" style={{ "--i": i } as CSSProperties}>
@@ -305,7 +307,7 @@ export default function Inicio() {
                           <td className="t-nota hidden text-muted-foreground md:table-cell">{formatDate(t.Fecha)}</td>
                           <td className={`text-right text-sm font-medium tabular-nums ${ingreso ? "text-positivo" : ""}`}>
                             {ingreso ? "+" : "-"}
-                            {formatMoney(t.Monto)}
+                            {formatMoney(Math.abs(t.Monto))}
                           </td>
                           <td>
                             <button

@@ -15,7 +15,8 @@ import type { Transaccion } from '../src/transacciones/entities/transaccion.enti
 const sinColumna = () => Object.assign(new Error('Invalid column name'), { number: 207 });
 
 describe('transacciones', () => {
-  const manager = { save: vi.fn(async (_e: unknown, x: object) => ({ ...x, Id: 9 })), update: vi.fn(async (..._a: unknown[]) => {}), increment: vi.fn(async (..._a: unknown[]) => {}) };
+  const manager = { save: vi.fn(async (_e: unknown, x: object) => ({ ...x, Id: 9 })), update: vi.fn(async (..._a: unknown[]) => {}), increment: vi.fn(async (..._a: unknown[]) => {}),
+    find: vi.fn(async (..._a: unknown[]) => [{ Id: 1, Tipo: 'G' }, { Id: 3, Tipo: 'I' }]) };
   const tarjetas = {
     find: vi.fn(async (o: { where: { Id: { value: number[] }; UsuarioId: number } }) => (o.where.UsuarioId === 1 ? o.where.Id.value.map((Id) => ({ Id, Tipo: Id === 5 ? 'B' : 'D' })) : [])),
     existsBy: vi.fn(async (d: { UsuarioId: number }) => d.UsuarioId === 1),
@@ -66,19 +67,35 @@ describe('transacciones', () => {
     expect(manager.increment.mock.calls[0].slice(1)).toMatchObject([{ Id: 5, UsuarioId: 1 }, 'Fondos', 2]);
   });
 
+  it('importa ingresos y devoluciones: solo los gastos y devoluciones compensan el saldo', async () => {
+    const mov = (CategoriaId: number, Monto: number) => ({ CategoriaId, Monto, Fecha: '2026-12-01' });
+    manager.save.mockResolvedValueOnce([{ Id: 7 }, { Id: 8 }, { Id: 9 }] as never);
+    manager.increment.mockClear();
+    await servicio.importar(1, { TarjetaId: 5, Movimientos: [mov(1, 10), mov(1, -4), mov(3, 100)] });
+    expect(manager.increment.mock.calls.map((c) => c.slice(2))).toEqual([['Fondos', 6]]);
+    manager.save.mockClear();
+    await expect(servicio.importar(1, { TarjetaId: 5, Movimientos: [mov(3, -4)] })).rejects.toThrow('categoria de gasto');
+    expect(manager.save).not.toHaveBeenCalled();
+    // Sin el 014 la base la rechaza: se dice que script falta
+    manager.save.mockRejectedValueOnce(Object.assign(new Error('CHECK'), { number: 547 }));
+    await expect(servicio.importar(1, { TarjetaId: 5, Movimientos: [mov(1, -4)] })).rejects.toThrow('014_devoluciones.sql');
+    repo.findOne.mockResolvedValueOnce({ Id: 1, Monto: 5, CategoriaId: 3, categoria: { Tipo: 'I' } } as never);
+    await expect(servicio.actualizar(1, 1, { Monto: -5 })).rejects.toThrow('categoria de gasto');
+  });
+
   it('retira o pasa a otra tarjeta solo lo del usuario, sin cambiar el saldo de una billetera', async () => {
     const m = {
       find: vi.fn(async (_e: unknown, o: { where: { Tipo?: string; UsuarioId: number } }): Promise<object[]> =>
-        o.where.UsuarioId !== 1 ? [] : o.where.Tipo === 'B' ? [{ Id: 5 }] : [{ Id: 7, Monto: 10, TarjetaId: 4 }, { Id: 8, Monto: 2.1, TarjetaId: 5 }, { Id: 9, Monto: 1.2, TarjetaId: 5 }]),
+        o.where.UsuarioId !== 1 ? [] : o.where.Tipo === 'B' ? [{ Id: 5 }] : [{ Id: 7, Monto: 10, TarjetaId: 4 }, { Id: 8, Monto: 2.1, TarjetaId: 5 }, { Id: 9, Monto: 1.2, TarjetaId: 5 }, { Id: 10, Monto: 50, TarjetaId: 5, categoria: { Tipo: 'I' } }]),
       delete: vi.fn(async (..._a: unknown[]) => ({})), update: vi.fn(async (..._a: unknown[]) => ({})), decrement: vi.fn(async (..._a: unknown[]) => ({})),
     };
     const r = { manager: { transaction: (f: (x: typeof m) => unknown) => Promise.resolve(f(m)) } };
     const s = new TransaccionesService(r as unknown as Repository<Transaccion>, tarjetas as unknown as Repository<Tarjeta>);
-    expect(await s.retirar(1, [7, 8, 9, 99])).toEqual({ retirados: 3 });
-    expect(m.delete.mock.lastCall![1]).toMatchObject({ Id: { value: [7, 8, 9] }, UsuarioId: 1 });
+    expect(await s.retirar(1, [7, 8, 9, 10, 99])).toEqual({ retirados: 4 });
+    expect(m.delete.mock.lastCall![1]).toMatchObject({ Id: { value: [7, 8, 9, 10] }, UsuarioId: 1 });
     expect(m.decrement.mock.calls.map((c) => c.slice(1))).toMatchObject([[{ Id: 5, UsuarioId: 1 }, 'Fondos', 3.3]]);
-    expect(await s.mover(1, { Ids: [7, 8, 9], TarjetaId: 6 })).toEqual({ movidos: 3 });
-    expect(m.update.mock.lastCall!.slice(1)).toMatchObject([{ Id: { value: [7, 8, 9] }, UsuarioId: 1 }, { TarjetaId: 6 }]);
+    expect(await s.mover(1, { Ids: [7, 8, 9, 10], TarjetaId: 6 })).toEqual({ movidos: 4 });
+    expect(m.update.mock.lastCall!.slice(1)).toMatchObject([{ Id: { value: [7, 8, 9, 10] }, UsuarioId: 1 }, { TarjetaId: 6 }]);
     m.delete.mockClear();
     expect(await s.retirar(2, [7])).toEqual({ retirados: 0 });
     await expect(s.mover(2, { Ids: [7], TarjetaId: 6 })).rejects.toThrow('Tarjeta no encontrada');

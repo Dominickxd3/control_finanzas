@@ -927,26 +927,61 @@ test("transacciones: cuanto se gasto con cada tarjeta, y al tocarla solo lo suyo
   await page.goto("/transacciones");
   const gasto = page.getByRole("region", { name: "Gasto por tarjeta" });
   const tarjetas = gasto.getByRole("button");
-  await expect(tarjetas).toHaveCount(3); // sin las que no se usaron
+  await expect(tarjetas).toHaveCount(5); // tambien las que no se usaron
+  // Con pocas, la fila llena todo el ancho
+  await page.setViewportSize({ width: 1900, height: 950 });
+  const sobra = () => gasto.evaluate((s) => s.getBoundingClientRect().right - Math.max(...[...s.querySelectorAll("li")].map((l) => l.getBoundingClientRect().right)));
+  await expect.poll(sobra).toBeLessThan(2);
+  await page.screenshot({ path: "test-results/pocas-tarjetas-1900.png" });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await expect(tarjetas.nth(0)).toContainText(/5520.*S\/ 450\.00.*75 %/);
   await expect(tarjetas.nth(1)).toContainText(/0937.*S\/ 100\.00.*17 %/);
   await expect(tarjetas.nth(2)).toContainText(/Sin tarjeta.*S\/ 50\.00.*8 %/);
+  await expect(gasto.getByRole("button", { name: /4821/ })).toContainText(/S\/ 0\.00.*0 %/);
   await tarjetas.nth(0).click();
   await expect(page.getByText("2 movimientos")).toBeVisible();
   await expect(page.getByText("Internet")).toBeVisible();
   await expect(page.getByText("Agua")).toBeHidden();
-  await expect(tarjetas).toHaveCount(3); // las demas siguen a la vista para comparar
+  await expect(tarjetas).toHaveCount(5); // las demas siguen a la vista para comparar
   for (const [ancho, alto] of [[320, 900], [1440, 900]]) {
     await page.setViewportSize({ width: ancho, height: alto });
     await page.waitForTimeout(400);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/gasto-tarjeta-${ancho}.png`, fullPage: true });
   }
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "test-results/gasto-tarjeta-oscuro.png" });
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await page.getByRole("button", { name: /^Quitar/ }).click();
   await expect(page.getByText("5 movimientos")).toBeVisible();
   await tarjetas.nth(2).click();
   await expect(page.getByText("1 movimiento ")).toBeVisible();
   await expect(page.getByText("Gas", { exact: true })).toBeVisible();
+});
+
+test("gasto por tarjeta: con muchas se ven las de mas gasto y el resto al pedirlo", async ({ page }) => {
+  await conSesion(page);
+  const base = (DATOS.tarjetas as object[])[2];
+  await page.route("**/api/tarjetas", (r) => r.fulfill({ json: Array.from({ length: 12 }, (_, i) => ({ ...base, Id: i + 1, Ultimos4: String(1001 + i) })) }));
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [{ ...tx(1, casa, 90, "Luz"), TarjetaId: 12 }, { ...tx(2, casa, 10, "Agua"), TarjetaId: 11 }] }));
+  await page.goto("/transacciones");
+  const gasto = page.getByRole("region", { name: "Gasto por tarjeta" });
+  await expect(gasto.getByRole("listitem")).toHaveCount(5);
+  await expect(gasto.getByRole("listitem").first()).toContainText(/1012.*S\/ 90\.00/);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expect(gasto.getByRole("listitem")).toHaveCount(3);
+  await gasto.getByRole("button", { name: "Ver todas (12)" }).click();
+  await expect(gasto.getByRole("listitem")).toHaveCount(12);
+  await gasto.getByRole("button", { name: /1007/ }).click();
+  await gasto.getByRole("button", { name: "Ver menos" }).click();
+  await expect(gasto.getByRole("listitem")).toHaveCount(4); // la elegida sigue a la vista
+  for (const [ancho, alto] of [[320, 800], [1440, 900]]) {
+    await page.setViewportSize({ width: ancho, height: alto });
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/muchas-tarjetas-${ancho}.png` });
+  }
 });
 
 test("transacciones: en enero el filtro pasa solo al nuevo año", async ({ page }) => {
@@ -1130,6 +1165,10 @@ test("gratificacion y CTS: se reconocen solas y conviven con el sueldo del mes",
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: `test-results/boletas-tipos-${ancho}.png`, fullPage: true });
   }
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "test-results/boletas-tipos-oscuro.png" });
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await page.getByRole("heading", { name: /Gratificación/ }).getByRole("button").click();
   await page.getByRole("button", { name: "Eliminar Gratificación de julio de 2026" }).click();
   await page.getByRole("alertdialog").or(page.getByRole("dialog", { name: "¿Eliminar boleta?" })).first().getByRole("button", { name: "Eliminar" }).click();
@@ -1504,6 +1543,7 @@ test("sin desbordes en varios anchos, en claro y oscuro", async ({ page }) => {
 });
 
 test("las ventanas no se cierran al hacer clic afuera; si con Escape, la X y Cancelar", async ({ page }) => {
+  test.setTimeout(60_000); // abre diez ventanas
   await conSesion(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   const d = page.getByRole("dialog");

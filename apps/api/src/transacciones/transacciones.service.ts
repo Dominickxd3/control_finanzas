@@ -1,8 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository, type EntityManager } from 'typeorm';
 import type { FiltrosTransaccion, ImportarInput, MoverInput, TransaccionInput } from '@cf/shared';
-import { exigirScript, faltaColumna } from '../common/columna';
+import { exigirScript, faltaColumna, tieneDependientes } from '../common/columna';
+import { Categoria } from '../categorias/entities/categoria.entity';
 import { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
 import { diaLocal } from '../common/fecha';
 import { Transaccion } from './entities/transaccion.entity';
@@ -15,6 +16,13 @@ import { Transaccion } from './entities/transaccion.entity';
 ============================================================================ */
 
 const SCRIPT = '007_neto_y_tarjeta.sql';
+const SCRIPT_DEVOLUCION = '014_devoluciones.sql';
+
+/** Una regla de la base (547) no deja guardar la devolucion: falta el 014. */
+function exigirDevoluciones(e: unknown, devolucion: boolean): never {
+  if (devolucion && tieneDependientes(e)) throw new ServiceUnavailableException(`Falta ejecutar database/${SCRIPT_DEVOLUCION} en la base de datos`);
+  return exigirScript(e, SCRIPT);
+}
 
 @Injectable()
 export class TransaccionesService {
@@ -88,7 +96,7 @@ export class TransaccionesService {
       .catch((e) => exigirScript(e, SCRIPT));
   }
 
-  /** Guarda todos los gastos del estado de cuenta o ninguno. */
+  /** Guarda todo lo elegido del estado de cuenta (gastos, ingresos y devoluciones) o nada. */
   async importar(usuarioId: number, { TarjetaId, Movimientos }: ImportarInput): Promise<{ guardados: number; Ids: number[] }> {
     const medio = (d: { TarjetaId?: number | null }) => d.TarjetaId ?? TarjetaId;
     const ids = [...new Set(Movimientos.map(medio))];
@@ -96,6 +104,9 @@ export class TransaccionesService {
     if (medios.length !== ids.length) throw new NotFoundException('Tarjeta no encontrada');
     const Ids = await this.transaccionesRepository.manager
       .transaction(async (m) => {
+        const categorias = await m.find(Categoria, { where: { Id: In([...new Set(Movimientos.map((d) => d.CategoriaId))]) }, select: { Id: true, Tipo: true } });
+        const ingresos = new Set(categorias.filter((c) => c.Tipo === 'I').map((c) => c.Id));
+        if (Movimientos.some((d) => d.Monto < 0 && ingresos.has(d.CategoriaId))) throw new BadRequestException('Una devolucion necesita una categoria de gasto');
         const filas = Movimientos.map(({ TarjetaId: _t, ...d }) =>
           this.transaccionesRepository.create({ ...d, UsuarioId: usuarioId, Fecha: diaLocal(d.Fecha), Descripcion: d.Descripcion || null }),
         );
@@ -103,15 +114,15 @@ export class TransaccionesService {
         for (const { Id, Tipo } of medios) {
           const suyos = Movimientos.flatMap((d, i) => (medio(d) === Id ? [i] : []));
           await m.update(Transaccion, { Id: In(suyos.map((i) => guardadas[i].Id)), UsuarioId: usuarioId }, { TarjetaId: Id });
-          // El saldo anotado ya incluia estos gastos pasados: se compensa para que no cambie
+          // El saldo anotado ya incluia estos movimientos pasados: se compensa para que no cambie. Un ingreso no lo toca
           if (Tipo === 'B') {
-            const total = Math.round(suyos.reduce((s, i) => s + Movimientos[i].Monto, 0) * 100) / 100;
-            await m.increment(Tarjeta, { Id, UsuarioId: usuarioId, Fondos: Not(IsNull()) }, 'Fondos', total);
+            const total = Math.round(suyos.reduce((s, i) => s + (ingresos.has(Movimientos[i].CategoriaId) ? 0 : Movimientos[i].Monto), 0) * 100) / 100;
+            if (total) await m.increment(Tarjeta, { Id, UsuarioId: usuarioId, Fondos: Not(IsNull()) }, 'Fondos', total);
           }
         }
         return guardadas.map((g) => g.Id);
       })
-      .catch((e) => exigirScript(e, SCRIPT));
+      .catch((e) => exigirDevoluciones(e, Movimientos.some((d) => d.Monto < 0)));
     return { guardados: Movimientos.length, Ids };
   }
 
@@ -119,7 +130,7 @@ export class TransaccionesService {
   async retirar(usuarioId: number, Ids: number[]): Promise<{ retirados: number }> {
     const retirados = await this.transaccionesRepository.manager
       .transaction(async (m) => {
-        const suyos = await m.find(Transaccion, { where: { Id: In(Ids), UsuarioId: usuarioId }, select: { Id: true, Monto: true, TarjetaId: true } });
+        const suyos = await m.find(Transaccion, { where: { Id: In(Ids), UsuarioId: usuarioId }, relations: ['categoria'], select: { Id: true, Monto: true, TarjetaId: true, categoria: { Id: true, Tipo: true } } });
         if (!suyos.length) return 0;
         await this.compensarFondos(m, usuarioId, suyos);
         await m.delete(Transaccion, { Id: In(suyos.map((t) => t.Id)), UsuarioId: usuarioId });
@@ -136,7 +147,7 @@ export class TransaccionesService {
     }
     const movidos = await this.transaccionesRepository.manager
       .transaction(async (m) => {
-        const suyos = await m.find(Transaccion, { where: { Id: In(Ids), UsuarioId: usuarioId }, select: { Id: true, Monto: true, TarjetaId: true } });
+        const suyos = await m.find(Transaccion, { where: { Id: In(Ids), UsuarioId: usuarioId }, relations: ['categoria'], select: { Id: true, Monto: true, TarjetaId: true, categoria: { Id: true, Tipo: true } } });
         if (!suyos.length) return 0;
         await this.compensarFondos(m, usuarioId, suyos);
         await m.update(Transaccion, { Id: In(suyos.map((t) => t.Id)), UsuarioId: usuarioId }, { TarjetaId });
@@ -149,7 +160,7 @@ export class TransaccionesService {
   /** Al importar en una billetera con saldo anotado se le sumo el gasto; al sacarlo se le resta, y su saldo no cambia. */
   private async compensarFondos(m: EntityManager, usuarioId: number, gastos: Transaccion[]): Promise<void> {
     const totales = new Map<number, number>();
-    for (const g of gastos) if (g.TarjetaId) totales.set(g.TarjetaId, (totales.get(g.TarjetaId) ?? 0) + g.Monto);
+    for (const g of gastos) if (g.TarjetaId && g.categoria?.Tipo !== 'I') totales.set(g.TarjetaId, (totales.get(g.TarjetaId) ?? 0) + g.Monto);
     if (!totales.size) return;
     const billeteras = await m.find(Tarjeta, { where: { Id: In([...totales.keys()]), UsuarioId: usuarioId, Tipo: 'B' }, select: { Id: true } });
     for (const { Id } of billeteras) {
@@ -158,7 +169,14 @@ export class TransaccionesService {
   }
 
   async actualizar(usuarioId: number, id: number, dto: Partial<TransaccionInput>) {
-    await this.obtenerDelUsuario(usuarioId, id);
+    const actual = await this.obtenerDelUsuario(usuarioId, id);
+    const devolucion = (dto.Monto ?? actual.Monto) < 0;
+    if (devolucion && dto.CategoriaId && dto.CategoriaId !== actual.CategoriaId) {
+      const categoria = await this.transaccionesRepository.manager.findOneBy(Categoria, { Id: dto.CategoriaId });
+      if (categoria?.Tipo === 'I') throw new BadRequestException('Una devolucion necesita una categoria de gasto');
+    } else if (devolucion && actual.categoria?.Tipo === 'I') {
+      throw new BadRequestException('Una devolucion necesita una categoria de gasto');
+    }
     if (dto.TarjetaId) await this.exigirTarjeta(usuarioId, dto.TarjetaId);
     await this.transaccionesRepository.update(
       { Id: id, UsuarioId: usuarioId },
@@ -168,7 +186,7 @@ export class TransaccionesService {
         // "" borra la descripcion
         ...(dto.Descripcion !== undefined ? { Descripcion: dto.Descripcion || null } : {}),
       },
-    ).catch((e) => exigirScript(e, SCRIPT));
+    ).catch((e) => exigirDevoluciones(e, devolucion));
     return this.obtenerDelUsuario(usuarioId, id);
   }
 

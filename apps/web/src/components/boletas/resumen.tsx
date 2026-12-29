@@ -48,7 +48,7 @@ export function ResumenAnual({ anio, boletas, abierta, onVer }: { anio: string; 
                 <span className="flex w-full min-h-0 flex-1 flex-col items-center justify-end gap-1">
                   {total > 0 && <span className={`hidden sm:block ${elegido ? "font-semibold text-foreground" : ""}`}>{Math.round(total).toLocaleString("es-PE")}</span>}
                   <motion.span initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.35, delay: i * 0.03 }}
-                    className={`flex w-full max-w-9 origin-bottom flex-col-reverse gap-0.5 overflow-hidden rounded-t-sm transition-colors ${elegido ? "text-foreground" : "text-foreground/45 group-hover:text-foreground/70"} ${total ? "" : "border-t border-dashed border-border"}`} style={{ height: total ? `${(total / mayor) * 84}%` : 1 }}>
+                    className={`flex w-full max-w-9 origin-bottom flex-col-reverse gap-0.5 overflow-hidden rounded-t-sm ${total ? "" : "border-t border-dashed border-border"}`} style={{ height: total ? `${(total / mayor) * 84}%` : 1 }}>
                     {suyas.map((b) => <span key={claveBoleta(b)} className={TIPOS[tipoDe(b)].relleno} style={{ flex: b.Neto }} />)}
                   </motion.span>
                 </span>
@@ -60,7 +60,7 @@ export function ResumenAnual({ anio, boletas, abierta, onVer }: { anio: string; 
               <li key={mes} className="min-w-0 flex-1">
                 {suyas.length ? (
                   <button type="button" onClick={() => onVer(claveBoleta(suyas[0]))} title={suyas.map((b) => `${TIPOS[tipoDe(b)].nombre}: ${formatMoney(b.Neto)}`).join("\n")}
-                    aria-label={`${nombreMes(mes)}, ${formatMoney(total)}. Ver detalle`} aria-pressed={elegido} className={`${clase} group outline-none focus-visible:ring-2 focus-visible:ring-ring`}>{barra}</button>
+                    aria-label={`${nombreMes(mes)}, ${formatMoney(total)}. Ver detalle`} aria-pressed={elegido} className={`${clase} outline-none transition-colors ${elegido ? "bg-muted" : "hover:bg-muted/60"} focus-visible:ring-2 focus-visible:ring-ring`}>{barra}</button>
                 ) : <div className={clase} title="Sin boleta">{barra}</div>}
               </li>
             );

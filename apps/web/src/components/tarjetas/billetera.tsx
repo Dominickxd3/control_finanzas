@@ -86,7 +86,7 @@ export function SaldoBilletera({ t, tarjetas, onEdit }: { t: Tarjeta; tarjetas: 
         <>
           <h3 className="text-base font-semibold">Saldo disponible</h3>
           <p className={`text-4xl font-semibold tracking-tight whitespace-nowrap tabular-nums ${saldo < 0 ? "text-destructive" : ""}`}>{formatMoney(saldo)}</p>
-          <p className="text-sm text-muted-foreground">{saldo < 0 ? "Registró más gastos que saldo. Agregue lo que recargó o recibió." : gastado ? `Ya se restaron ${formatMoney(gastado)} de gastos registrados.` : "Se irá restando con cada gasto que registre."}</p>
+          <p className="text-sm text-muted-foreground">{saldo < 0 ? "Registró más gastos que saldo. Agregue lo que recargó o recibió." : gastado > 0 ? `Ya se restaron ${formatMoney(gastado)} de gastos registrados.` : "Se irá restando con cada gasto que registre."}</p>
           {abierto ? (
             <form onSubmit={(e) => void recargar(e)} className="flex flex-col gap-2 sm:max-w-md">
               <Label htmlFor={id}>¿Cuánto recargó o recibió?</Label>

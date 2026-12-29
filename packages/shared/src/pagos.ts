@@ -78,7 +78,7 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
   const planes = new Map<string, { nombre: string; n: number; de: number; periodo: number; Monto: number }>();
   for (const m of compras) {
     const cuota = leerCuota(m.Descripcion ?? "");
-    if (!cuota) continue;
+    if (!cuota || m.Monto < 0) continue;
     const [n, de] = cuota.split("/").map(Number);
     const nombre = comercio(m.Descripcion ?? "");
     const clave = `${nombre}|${de}|${Math.round(m.Monto)}`;

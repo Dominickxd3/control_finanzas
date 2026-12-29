@@ -27,6 +27,7 @@ administrador: la cuenta mas antigua o la del correo que se escriba en `@Correo`
 `011_billeteras.sql` permite agregar billeteras digitales (Yape, Plin, Bim, Sip) con saldo propio o vinculadas a una tarjeta.
 `012_numeros_anteriores.sql` permite que una tarjeta renovada recuerde sus numeros anteriores para reconocer estados de cuenta antiguos.
 `013_gratificacion_cts.sql` guarda las boletas de gratificacion y CTS, y agrega esas dos categorias de ingreso.
+`014_devoluciones.sql` permite registrar devoluciones: gastos en negativo que se restan de lo gastado. Los ingresos funcionan sin el.
 
 ## Control de accesos
 

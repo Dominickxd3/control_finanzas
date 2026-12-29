@@ -60,8 +60,8 @@ export function DetalleBoleta({ b, anterior, ingreso, conTitulo, onEditar, onEli
       {quitado(b) > 0 && (
         <div className="flex flex-col gap-2">
           <div aria-hidden="true" className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
-            <span className="bg-foreground transition-[width] duration-300" style={{ width: `${parte}%` }} />
-            <span className="flex-1 bg-foreground/25" />
+            <span className={`${TIPOS[tipoDe(b)].relleno} transition-[width] duration-300`} style={{ width: `${parte}%` }} />
+            <span className="flex-1 bg-foreground/15" />
           </div>
           <p className="flex justify-between gap-4 text-xs text-muted-foreground"><span>Recibe {Math.round(parte)} %</span><span>Le descuentan {100 - Math.round(parte)} %</span></p>
         </div>

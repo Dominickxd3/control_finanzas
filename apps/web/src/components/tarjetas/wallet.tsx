@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from "react";
-import { consumoTarjeta, esPagoTarjeta, parseDate } from "@cf/shared";
+import { consumoTarjeta, entra, esPagoTarjeta, parseDate } from "@cf/shared";
 import { CircleCheck, FileUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { Link } from "react-router";
@@ -204,7 +204,7 @@ function Movimientos({ t }: { t: Tarjeta }) {
                 <p className="truncate text-sm font-medium" title={m.Descripcion ?? undefined}>{m.Descripcion || m.categoria?.Nombre || "Sin descripción"}</p>
                 <p className="truncate text-xs text-muted-foreground">{formatDate(m.Fecha)} · {m.categoria?.Nombre ?? "Sin categoría"}</p>
               </div>
-              <span className="shrink-0 text-sm font-semibold tabular-nums">{formatMoney(m.Monto)}</span>
+              <span className={`shrink-0 text-sm font-semibold tabular-nums ${entra(m) ? "text-positivo" : ""}`}>{entra(m) && "+"}{formatMoney(Math.abs(m.Monto))}</span>
             </li>
           ))}
         </ul>

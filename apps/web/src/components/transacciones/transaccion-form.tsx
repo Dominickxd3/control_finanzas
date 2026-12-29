@@ -43,7 +43,7 @@ import type { Categoria, Tarjeta, Transaccion } from "@/lib/types";
 const SIN_TARJETA = "0"; // efectivo, transferencia, etc.
 
 /** Lo que se estaba escribiendo; `id` es la transaccion que se editaba */
-export type BorradorTransaccion = { id: number | null; categoriaId: string; tarjetaId: string; monto: string; fecha: string; descripcion: string };
+export type BorradorTransaccion = { id: number | null; categoriaId: string; tarjetaId: string; monto: string; fecha: string; descripcion: string; devolucion?: boolean };
 
 type Props = {
   open: boolean;
@@ -65,6 +65,8 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
   const [monto, setMonto] = useState("");
   const [fecha, setFecha] = useState("");
   const [descripcion, setDescripcion] = useState("");
+  /** Dinero que le regresaron: se guarda en negativo y se resta de los gastos */
+  const [devolucion, setDevolucion] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Al abrir: precarga los valores (edicion) o valores por defecto (creacion)
@@ -77,13 +79,15 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
       setMonto(b.monto);
       setFecha(b.fecha);
       setDescripcion(b.descripcion);
+      setDevolucion(!!b.devolucion);
       avisarRecuperado();
       return;
     }
+    setDevolucion((transaccion?.Monto ?? 0) < 0);
     if (transaccion) {
       setCategoriaId(String(transaccion.CategoriaId));
       setTarjetaId(String(transaccion.TarjetaId ?? SIN_TARJETA));
-      setMonto(String(transaccion.Monto));
+      setMonto(String(Math.abs(transaccion.Monto)));
       setFecha(toDateInputValue(transaccion.Fecha));
       setDescripcion(transaccion.Descripcion ?? "");
     } else {
@@ -99,7 +103,7 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, transaccion, tarjetaInicial]);
   const id = transaccion?.Id ?? null;
-  useBorrador("transaccion", open, id || categoriaId || monto || descripcion ? { id, categoriaId, tarjetaId, monto, fecha, descripcion } : null);
+  useBorrador("transaccion", open, id || categoriaId || monto || descripcion ? { id, categoriaId, tarjetaId, monto, fecha, descripcion, devolucion } : null);
 
   const esIngreso = categorias.find((c) => String(c.Id) === categoriaId)?.Tipo === "I";
 
@@ -109,18 +113,19 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
       toast.error("Completa los campos obligatorios");
       return;
     }
-    // Un ingreso no se paga con tarjeta. Solo se envia si cambio
-    const tarjeta = esIngreso ? null : Number(tarjetaId) || null;
-    const payload = validar(transaccionSchema, {
+    // Un ingreso no se paga con tarjeta, aunque el importado recuerda a donde llego. Solo se envia si cambio
+    const tarjeta = esIngreso ? (transaccion?.categoria?.Tipo === "I" ? (transaccion.TarjetaId ?? null) : null) : Number(tarjetaId) || null;
+    const datos = validar(transaccionSchema, {
       CategoriaId: Number(categoriaId),
       Monto: Number(monto),
       Fecha: new Date(fecha).toISOString(),
       Descripcion: descripcion.trim(), // vacia: la API la borra
       ...(tarjeta !== (transaccion?.TarjetaId ?? null) ? { TarjetaId: tarjeta } : {}),
     });
-    if (!payload) return;
+    if (!datos) return;
+    const payload = devolucion && !esIngreso ? { ...datos, Monto: -datos.Monto } : datos;
     setSaving(true);
-    const detalle = { description: `${categorias.find((c) => String(c.Id) === categoriaId)?.Nombre ?? ""} · ${formatMoney(payload.Monto)}` };
+    const detalle = { description: `${categorias.find((c) => String(c.Id) === categoriaId)?.Nombre ?? ""} · ${formatMoney(datos.Monto)}` };
     try {
       if (transaccion) {
         await apiRequest(`/transacciones/${transaccion.Id}`, { method: "PATCH", body: payload, token });
@@ -202,6 +207,13 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
               onChange={(e) => setMonto(e.target.value)}
             />
           </div>
+
+          {transaccion && categoriaId && !esIngreso && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
+              <input type="checkbox" checked={devolucion} onChange={(e) => setDevolucion(e.target.checked)} className="size-5 shrink-0 accent-primary" />
+              Me devolvieron este dinero: se resta de mis gastos
+            </label>
+          )}
 
           {/* Con que se pago (solo gastos) */}
           {!esIngreso && tarjetas.length > 0 && (

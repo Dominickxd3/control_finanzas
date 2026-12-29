@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billeteraDelConsumo, calcularAvisos, conBilleteras, leerEstado, lineasDeTabla, saldoBilletera, tarjetaSchema, type Linea } from "./index.js";
+import { billeteraDelConsumo, calcularAvisos, coincidencias, conBilleteras, importadosDe, importarSchema, recibidosRegistrados, transaccionSchema, leerEstado, lineasDeTabla, saldoBilletera, tarjetaSchema, type Linea } from "./index.js";
 
 const mov = (Monto: number, TarjetaId: number | null, Tipo = "G", Fecha = "2026-12-10") => ({ Monto, TarjetaId, Fecha, Descripcion: "x", categoria: { Tipo } });
 
@@ -54,8 +54,41 @@ describe("estado de cuenta de una cuenta o billetera", () => {
       ["PAGASTE", "Usuario Demo", "Taxi Luis", "S/ 1,008.00", "987654321", 46368],
     ];
     expect(leer(lineasDeTabla(filas))).toEqual([
-      ["2026-12-10", "PAGASTE BODEGA ROSA PAN", 25.5, "compra"], ["2026-12-11", "TE PAGO ANA RUIZ", 10, "abono"], ["2026-12-12", "PAGASTE TAXI LUIS", 1008, "compra"],
+      ["2026-12-10", "BODEGA ROSA PAN", 25.5, "compra"], ["2026-12-11", "TE PAGO ANA RUIZ", 10, "abono"], ["2026-12-12", "TAXI LUIS", 1008, "compra"],
     ]);
+  });
+
+  it("en Yape manda el tipo, no el mensaje; y un 1/2 escrito ahi no es una cuota", () => {
+    const filas = [
+      ["Tipo de Transacción", "Origen", "Destino", "Monto", "Mensaje", "Fecha de operación"],
+      ["PAGASTE", "Usuario Demo", "Ana Rui*", 5, "te pago el resto luego", "10/12/2026 14:30:00"],
+      ["PAGASTE", "Usuario Demo", "Luis Paz*", 8, "torta 1/2", "09/12/2026 10:00:00"],
+      ["TE PAGÓ", "Ana Rui*", "Usuario Demo", 9, "Recibiste un PLIN", "08/12/2026 10:00:00"],
+    ];
+    expect(leer(lineasDeTabla(filas))).toEqual([
+      ["2026-12-10", "ANA RUI TE PAGO EL RESTO LUEGO", 5, "compra"], ["2026-12-09", "LUIS PAZ TORTA 1/2", 8, "compra"], ["2026-12-08", "TE PAGO ANA RUI RECIBISTE UN PLIN", 9, "abono"],
+    ]);
+  });
+
+  it("lo recibido: reconoce lo ya guardado como ingreso o devolucion, y la devolucion baja lo gastado", () => {
+    const { consumos } = leerEstado(["10/12/2026 TE PAGO ANA 10.00", "10/12/2026 TE PAGO LUIS 10.00", "11/12/2026 TE PAGO EVA 7.00", "12/12/2026 PAGASTE SOL 7.00", "20/12/2026 SUELDO 1,500.00"].map(l), hoy, true);
+    const m = (Id: number, Descripcion: string, Monto: number, Tipo: string, dia = "10") => ({ Id, Descripcion, Monto, Fecha: `2026-12-${dia}T00:00:00.000Z`, TarjetaId: 2, categoria: { Tipo } });
+    const guardados = [m(1, "TE PAGO LUIS", 10, "I"), m(2, "TE PAGO EVA", -7, "G", "11"), m(3, "Boleta diciembre", 1500, "I", "18")];
+    expect([...recibidosRegistrados(consumos, guardados)].map(([i, x]) => [i, x.Id]).sort()).toEqual([[1, 1], [2, 2], [4, 3]]);
+    expect(importadosDe(consumos, guardados).map((x) => x.Id)).toEqual([1, 2]);
+    // El pago de S/ 7.00 no se confunde con la devolucion del mismo monto
+    expect(coincidencias(consumos, guardados).size).toBe(0);
+    expect(saldoBilletera({ Id: 2, Fondos: 100 }, [m(4, "Pan", 30, "G"), ...guardados])).toEqual({ gastado: 23, saldo: 77 });
+    const mov = { CategoriaId: 1, Fecha: "2026-12-10" };
+    const acepta = (Monto: number) => importarSchema.safeParse({ TarjetaId: 1, Movimientos: [{ ...mov, Monto }] }).success;
+    expect([-7, 7, 0, -0.001].map(acepta)).toEqual([true, true, false, false]);
+    expect(transaccionSchema.safeParse({ ...mov, Monto: -7 }).success).toBe(false);
+  });
+
+  it("al volver a subirlo, el Yape nuevo es el que no estaba, aunque haya otro igual ese dia", () => {
+    const { consumos } = leerEstado(["10/12/2026 PAGASTE NUEVA 1.00", "10/12/2026 PAGASTE ANA 1.00", "10/12/2026 PAGASTE LUIS 1.00"].map(l), hoy, true);
+    const ya = (Id: number, Descripcion: string) => ({ Id, Descripcion, Monto: 1, Fecha: "2026-12-10T00:00:00.000Z", categoria: { Tipo: "G" } });
+    expect([...coincidencias(consumos, [ya(1, "LUIS"), ya(2, "ANA")])].map(([i, m]) => [i, m.Id])).toEqual([[1, 2], [2, 1]]);
   });
 
   it("lee un Excel con cargos, abonos y saldo, o sin titulos", () => {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, esPagoTarjeta, importadosDe, importarSchema, leerEstado, porCorregir, situacionPagos, sugerirCategoria, type Consumo, type Linea, type SituacionPago } from "@cf/shared";
+import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, entra, esDevolucion, esPagoTarjeta, importadosDe, importarSchema, leerEstado, porCorregir, recibidosRegistrados, situacionPagos, sugerirCategoria, type Consumo, type Linea, type SituacionPago } from "@cf/shared";
 import { CircleCheck, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
@@ -19,7 +19,7 @@ import { useUI } from "@/lib/ui-store";
 import { confirmar } from "@/lib/confirmar";
 import { validar } from "@/lib/validar";
 
-type Fila = Consumo & { id: number; elegido: boolean; /** Si se marco sola al leer */ propuesto: boolean; repetido: boolean; pago?: SituacionPago; corrige?: Transaccion; categoriaId: string; monto: string;
+type Fila = Consumo & { id: number; /** Dinero que entro: un ingreso o algo que le devolvieron */ recibido: boolean; elegido: boolean; /** Si se marco sola al leer */ propuesto: boolean; repetido: boolean; pago?: SituacionPago; corrige?: Transaccion; categoriaId: string; monto: string;
   /** Medio del gasto ya registrado con el que coincide, si fue otro */ conOtro?: Tarjeta;
   /** El banco nombra una billetera suya */ billetera?: ReturnType<typeof billeteraDelConsumo<Tarjeta>>;
 };
@@ -31,6 +31,7 @@ const PAGOS: Record<SituacionPago, string> = {
   revisar: "Pago de tarjeta: revise",
 };
 const DIA = 86_400_000;
+const contar = (n: number, uno: string, varios = `${uno}s`) => `${n} ${n === 1 ? uno : varios}`;
 /** "2/6" -> " · quedan 4" */
 const quedan = (cuota: string) => {
   const [n, de] = cuota.split("/").map(Number);
@@ -72,6 +73,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   /** Estados que trae el archivo y el que se esta viendo; la lista muestra uno por vez */
   const [periodos, setPeriodos] = useState<ReturnType<typeof leerEstado>["periodos"]>([]);
   const [viendo, setViendo] = useState("");
+  const [soloRecibido, setSoloRecibido] = useState(false);
 
   useEffect(() => {
     setFilas(null);
@@ -81,6 +83,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     setDuda("");
     setAsignada(null);
     setLeidas([]);
+    setSoloRecibido(false);
   }, [elegida]);
 
   /** base: los movimientos, si se acaban de cambiar y la pantalla aun no los trae */
@@ -96,7 +99,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     setSinAnio(anioSupuesto ? { lineas, mes: mes ?? "" } : null);
     setVacio(consumos.length === 0);
     if (!consumos.length) return;
-    const repetidos = coincidencias(consumos, base);
+    const repetidos = new Map([...coincidencias(consumos, base), ...recibidosRegistrados(consumos, tarjeta.Tipo === "C" ? base.filter(esDevolucion) : base)]);
     const importados = importadosDe(consumos, base);
     setYaImportados(importados);
     vistos.current = new Set(base.map((m) => m.Id));
@@ -112,19 +115,26 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     setCuadre(comprobado);
     setPeriodos(estados);
     setViendo(varios ? estados[0].hasta : "");
-    const nuevas: Fila[] = consumos.map((c, id) => ({
+    const deNombre = (nombre: string) => String(categorias.find((c) => c.Tipo === "I" && c.Nombre.toUpperCase() === nombre)?.Id ?? "");
+    const nuevas: Fila[] = consumos.map((c, id) => {
+      const recibido = c.tipo === "abono" && !c.interno && !pagos.has(id) && !(tarjeta.Tipo === "C" && /\bPAGO\b/.test(c.Descripcion));
+      // En una cuenta o billetera, lo recibido es un ingreso salvo que la persona diga que se lo devolvieron
+      const ingreso = !recibido || tarjeta.Tipo === "C" ? "" : (/\b(?:SUELDO|HABERES|REMUNERACION)/.test(c.Descripcion) && deNombre("SUELDO")) || deNombre("OTROS INGRESOS");
+      return {
       ...c,
       id,
+      recibido,
       propuesto: false,
       repetido: repetidos.has(id),
       conOtro: repetidos.get(id)?.TarjetaId === tarjeta.Id ? undefined : medio(repetidos.get(id)?.TarjetaId),
       billetera: usos[id],
       pago: pagos.get(id),
       corrige: malos.get(id),
-      elegido: pagos.get(id) === "anterior" || (malos.has(id) && !repetidos.has(id)) || (c.tipo !== "abono" && c.Moneda === "PEN" && !repetidos.has(id) && usos[id]?.uso !== "recarga"),
-      categoriaId: String(malos.get(id)?.CategoriaId ?? sugerirCategoria(c.Descripcion, categorias, movimientos)?.Id ?? ""),
+      elegido: pagos.get(id) === "anterior" || (malos.has(id) && !repetidos.has(id)) || ((c.tipo !== "abono" || !!ingreso) && c.Moneda === "PEN" && !repetidos.has(id) && usos[id]?.uso !== "recarga"),
+      categoriaId: ingreso || String(malos.get(id)?.CategoriaId ?? sugerirCategoria(c.Descripcion, categorias, movimientos)?.Id ?? ""),
       monto: c.Moneda === "PEN" ? c.Monto.toFixed(2) : "",
-    })).map((f) => ({ ...f, propuesto: f.elegido }));
+      };
+    }).map((f) => ({ ...f, propuesto: f.elegido }));
     if (!importarSolo || manual) return setFilas(nuevas);
 
     const marcadas = nuevas.filter((f) => f.elegido);
@@ -136,7 +146,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
       : comprobado && !comprobado.coincide ? "la suma leída no coincide con el total del banco"
       : marcadas.some((f) => f.corrige) ? "hay gastos que usted registró con datos distintos a los del banco"
       : pagoQueCubre(marcadas, tarjeta) ? "ya registró un pago que puede cubrir estos consumos"
-      : marcadas.length > 1000 ? "son más de 1000 gastos"
+      : marcadas.length > 1000 ? "son más de 1000 movimientos"
       : marcadas.some((f) => !f.categoriaId) ? "falta la categoría de algún consumo" : "";
     if (!motivo && !marcadas.length) {
       toast.info("No hay consumos nuevos", { description: `${nombreTarjeta(tarjeta)} · Todo lo del archivo ya estaba registrado.`, ...(importados.length ? { duration: 12_000, action: { label: "Retirarlo", onClick: () => void retirar(importados) } } : {}) });
@@ -148,14 +158,21 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   }
 
   const cambiar = (id: number, dato: Partial<Fila>) => setFilas((l) => l && l.map((f) => (f.id === id ? { ...f, ...dato } : f)));
-  const visibles = useMemo(() => filas?.filter((f) => !viendo || f.periodo === viendo) ?? [], [filas, viendo]);
-  const marcadasAqui = visibles.filter((f) => f.elegido).length;
+  const delEstado = useMemo(() => filas?.filter((f) => !viendo || f.periodo === viendo) ?? [], [filas, viendo]);
+  const recibidas = delEstado.filter((f) => f.recibido);
+  const visibles = soloRecibido && recibidas.length ? recibidas : delEstado;
+  const marcadasAqui = delEstado.filter((f) => f.elegido).length;
   /** Deja fuera todo el estado que se ve, o vuelve a marcar lo que se propuso */
   const alternarEstado = () => setFilas((l) => l && l.map((f) => (f.periodo === viendo ? { ...f, elegido: marcadasAqui ? false : f.propuesto } : f)));
   const sinCuadrar = periodos.filter((p) => p.total && !p.total.coincide);
   const elegidas = useMemo(() => filas?.filter((f) => f.elegido) ?? [], [filas]);
-  const total = elegidas.reduce((s, f) => s + (Number(f.monto) || 0), 0);
   const gastos = categorias.filter((c) => c.Tipo === "G");
+  const ingresos = categorias.filter((c) => c.Tipo === "I");
+  /** Una devolucion se guarda como un gasto en negativo: se resta de lo gastado */
+  const seDevolvio = (f: Fila) => f.recibido && gastos.some((c) => String(c.Id) === f.categoriaId);
+  const sumar = (lista: Fila[]) => lista.reduce((s, f) => s + (Number(f.monto) || 0), 0);
+  const grupos = (lista: Fila[]) => ({ gastos: lista.filter((f) => !f.recibido), ingresos: lista.filter((f) => f.recibido && !seDevolvio(f)), devueltos: lista.filter(seDevolvio) });
+  const total = grupos(elegidas);
   const otraTarjeta = !!ultimos4 && !!tarjeta?.Ultimos4 && !esSuNumero(tarjeta, ultimos4);
   const desconocida = otraTarjeta && !tarjetas?.some((t) => esSuNumero(t, ultimos4));
   const hayPagos = filas?.some((f) => f.pago);
@@ -183,7 +200,10 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   const porGrupos = async (ruta: string, Ids: number[], extra = {}) => {
     for (let i = 0; i < Ids.length; i += 1000) await apiRequest(ruta, { method: "POST", body: { Ids: Ids.slice(i, i + 1000), ...extra }, token });
   };
-  const resumen = (lista: Transaccion[]) => `${lista.length} gasto${lista.length === 1 ? "" : "s"} · ${formatMoney(lista.reduce((s, m) => s + m.Monto, 0))}`;
+  const resumen = (lista: Transaccion[]) => {
+    const texto = (l: Transaccion[], uno: string) => (l.length ? [`${contar(l.length, uno)} · ${formatMoney(l.reduce((s, m) => s + Math.abs(m.Monto), 0))}`] : []);
+    return [...texto(lista.filter((m) => !entra(m)), "gasto"), ...texto(lista.filter(entra), "recibido")].join(" y ");
+  };
 
   /** Elimina lo que entro con el archivo y lo muestra otra vez como nuevo, por si se importo mal */
   async function retirar(lista: Transaccion[]) {
@@ -238,7 +258,6 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   /** true si se guardo */
   async function guardar(elegidas: Fila[], omitidos = 0, tarjeta = destino, lista = filas): Promise<boolean> {
     if (!tarjeta) return false;
-    const total = elegidas.reduce((s, f) => s + (Number(f.monto) || 0), 0);
     const incompleta = elegidas.find((f) => !Number(f.monto) || !f.categoriaId);
     if (incompleta) {
       if (incompleta.periodo && periodos.length > 1) setViendo(incompleta.periodo);
@@ -248,10 +267,10 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     const correcciones = elegidas.filter((f) => f.corrige);
     const nuevos = elegidas.filter((f) => !f.corrige);
     // La API recibe hasta 1000 por vez
-    const grupos = Array.from({ length: Math.ceil(nuevos.length / 1000) }, (_, i) => nuevos.slice(i * 1000, (i + 1) * 1000));
-    const envios = grupos.map((g) => validar(importarSchema, {
+    const envioPor = Array.from({ length: Math.ceil(nuevos.length / 1000) }, (_, i) => nuevos.slice(i * 1000, (i + 1) * 1000));
+    const envios = envioPor.map((g) => validar(importarSchema, {
       TarjetaId: tarjeta.Id,
-      Movimientos: g.map((f) => ({ CategoriaId: Number(f.categoriaId), Monto: Number(f.monto), Fecha: f.Fecha, Descripcion: f.Descripcion,
+      Movimientos: g.map((f) => ({ CategoriaId: Number(f.categoriaId), Monto: seDevolvio(f) ? -Number(f.monto) : Number(f.monto), Fecha: f.Fecha, Descripcion: f.Descripcion,
         // Lo que se pago con Yape queda como Yape, no como la cuenta de donde salio
         ...(f.billetera?.uso === "gasto" ? { TarjetaId: f.billetera.billetera.Id } : {}) })),
     }));
@@ -286,13 +305,16 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
         const { Ids } = await apiRequest<{ Ids?: number[] }>("/transacciones/importar", { method: "POST", body, token });
         Ids?.forEach((id) => vistos.current.add(id));
         // Si el siguiente grupo falla, este ya no se vuelve a enviar
-        const guardados = new Set(grupos[i].map((f) => f.id));
+        const guardados = new Set(envioPor[i].map((f) => f.id));
         if (i < envios.length - 1) setFilas((l) => l && l.map((f) => (guardados.has(f.id) ? { ...f, elegido: false, propuesto: false, repetido: true } : f)));
       }
       await refrescar("transacciones");
-      const cuenta = (n: number, hecho: string) => (n ? [`${n} gasto${n === 1 ? "" : "s"} ${hecho}${n === 1 ? "" : "s"}`] : []);
-      toast.success([...cuenta(nuevos.length, "registrado"), ...cuenta(correcciones.length, "corregido")].join(" y "), {
-        description: `${nombreTarjeta(tarjeta)} · ${formatMoney(total)}${omitidos ? ` · ${omitidos} sin registrar (pagos, recargas o repetidos)` : ""}`,
+      const hecho = grupos(elegidas);
+      const recibido = hecho.ingresos.length + hecho.devueltos.length;
+      const cuenta = (n: number, como: string) => (n ? [`${contar(n, "gasto")} ${como}${n === 1 ? "" : "s"}`] : []);
+      const montos = [...(hecho.gastos.length ? [formatMoney(sumar(hecho.gastos))] : []), ...(hecho.ingresos.length ? [`Ingresos ${formatMoney(sumar(hecho.ingresos))}`] : []), ...(hecho.devueltos.length ? [`Le devolvieron ${formatMoney(sumar(hecho.devueltos))}`] : [])];
+      toast.success([...cuenta(nuevos.length - recibido, "registrado"), ...cuenta(correcciones.length, "corregido"), ...(recibido ? [`${contar(recibido, "recibido")}${nuevos.length > recibido ? "" : " registrado" + (recibido === 1 ? "" : "s")}`] : [])].join(" y "), {
+        description: `${nombreTarjeta(tarjeta)} · ${montos.join(" · ")}${omitidos ? ` · ${omitidos} sin registrar (pagos, recargas o repetidos)` : ""}`,
       });
       onCerrar();
       return true;
@@ -310,7 +332,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
         <DialogHeader>
           <DialogTitle>{filas ? "Revise sus consumos" : "Importar estado de cuenta"}</DialogTitle>
           <DialogDescription>
-            {tarjeta && nombreTarjeta(tarjeta)} · {filas ? "Marque solo lo que quiera registrar como gasto." : "Puede traer varios meses. Si es de otra tarjeta suya, se reconoce sola."}
+            {tarjeta && nombreTarjeta(tarjeta)} · {filas ? recibidas.length ? "Quite la marca de lo que no quiera registrar." : "Marque solo lo que quiera registrar como gasto." : "Puede traer varios meses. Si es de otra tarjeta suya, se reconoce sola."}
           </DialogDescription>
         </DialogHeader>
 
@@ -395,7 +417,16 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
                     })}
                   </select>
                 </div>
-                <Button type="button" variant="outline" className="h-11 px-4 max-sm:flex-1" disabled={guardando || (!marcadasAqui && !visibles.some((f) => f.propuesto))} onClick={alternarEstado}>{marcadasAqui ? "No registrar este estado" : "Incluir este estado"}</Button>
+                <Button type="button" variant="outline" className="h-11 px-4 max-sm:flex-1" disabled={guardando || (!marcadasAqui && !delEstado.some((f) => f.propuesto))} onClick={alternarEstado}>{marcadasAqui ? "No registrar este estado" : "Incluir este estado"}</Button>
+              </div>
+            )}
+            {recibidas.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-muted p-3 text-sm">
+                <p className="min-w-0 flex-1 basis-60">
+                  <strong className="font-semibold">Recibió {formatMoney(recibidas.reduce((s, f) => s + (f.Moneda === "PEN" ? f.Monto : 0), 0))}</strong> en {contar(recibidas.length, "movimiento")}.{" "}
+                  {tarjeta?.Tipo === "C" ? "Si le devolvieron una compra, márquela para restarla." : "Se guarda como ingreso. Si le devolvieron algo que usted pagó, elija «Me devolvieron»."}
+                </p>
+                <Button type="button" variant="outline" aria-pressed={soloRecibido} className="h-11 px-4 max-sm:w-full" onClick={() => setSoloRecibido(!soloRecibido)}>{soloRecibido ? "Ver todo" : "Ver solo lo recibido"}</Button>
               </div>
             )}
             <ul aria-label="Consumos encontrados" className="-mx-1 min-h-0 flex-1 divide-y divide-border overflow-y-auto px-1">
@@ -428,8 +459,17 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
                   </div>
                   <select aria-label={`Categoría de ${f.Descripcion}`} value={f.categoriaId} disabled={!f.elegido} onChange={(e) => cambiar(f.id, { categoriaId: e.target.value })}
                     className="col-start-2 h-11 w-full min-w-0 rounded-lg border border-border bg-card px-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 sm:col-start-auto md:text-sm">
-                    <option value="">Categoría</option>
-                    {gastos.map((c) => <option key={c.Id} value={c.Id}>{c.Nombre}</option>)}
+                    {f.recibido ? (
+                      <>
+                        {tarjeta?.Tipo !== "C" && ingresos.map((c) => <option key={c.Id} value={c.Id}>{c.Nombre === "Otros ingresos" ? "Ingreso" : `Ingreso: ${c.Nombre}`}</option>)}
+                        <option value={seDevolvio(f) ? f.categoriaId : (sugerirCategoria(f.Descripcion, categorias)?.Id ?? "")}>Me devolvieron</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="">Categoría</option>
+                        {gastos.map((c) => <option key={c.Id} value={c.Id}>{c.Nombre}</option>)}
+                      </>
+                    )}
                   </select>
                   <div className="relative col-start-2 sm:col-start-auto">
                   <span aria-hidden="true" className={`pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-medium text-muted-foreground ${f.elegido ? "" : "opacity-50"}`}>S/</span>
@@ -443,11 +483,16 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
             </ul>
             <DialogFooter className="flex-row flex-wrap items-center gap-2 border-t border-border pt-4 max-sm:[&>button]:flex-1 max-sm:[&>button]:px-3">
               <p aria-live="polite" className="basis-full text-sm tabular-nums sm:flex-1 sm:basis-auto">
-                <strong className="font-semibold">{formatMoney(total)}</strong> <span className="text-muted-foreground">en {elegidas.length} de {filas.length}{viendo && `, sumando los ${periodos.length} estados`}</span>
+                {total.ingresos.length + total.devueltos.length === 0 ? <strong className="font-semibold">{formatMoney(sumar(total.gastos))}</strong> : (
+                  <span className="flex flex-wrap gap-x-3">
+                    {([["Gastos", total.gastos], ["Ingresos", total.ingresos], ["Le devolvieron", total.devueltos]] as const).filter(([, l]) => l.length).map(([nombre, l]) => <span key={nombre}>{nombre} <strong className="font-semibold whitespace-nowrap">{formatMoney(sumar(l))}</strong></span>)}
+                  </span>
+                )}{" "}
+                <span className="text-muted-foreground">en {elegidas.length} de {filas.length}{viendo && `, sumando los ${periodos.length} estados`}</span>
               </p>
               <Button type="button" variant="outline" className="h-11 px-5" disabled={guardando} onClick={() => { setFilas(null); setAsignada(null); setDuda(""); }}>Otro archivo</Button>
               <Button type="button" className="h-11 px-5" disabled={guardando || !elegidas.length || sinAnio?.mes === ""} onClick={() => void guardar(elegidas)}>
-                {guardando && <Loader2 className="animate-spin" />} {elegidas.some((f) => f.corrige) ? "Guardar cambios" : "Registrar gastos"}
+                {guardando && <Loader2 className="animate-spin" />} {elegidas.some((f) => f.corrige) ? "Guardar cambios" : elegidas.some((f) => f.recibido) ? "Registrar" : "Registrar gastos"}
               </Button>
             </DialogFooter>
           </>
