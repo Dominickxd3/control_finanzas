@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 
 import { useAuth } from "@/lib/auth";
 import { cerrarSesion } from "@/lib/cerrar-sesion";
+import { usePerfil } from "@/lib/data";
 import { useUI } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
 
@@ -14,7 +15,9 @@ export function MenuUsuario({ contraido, movil, onElegir }: { contraido: boolean
   const { user } = useAuth();
   const navigate = useNavigate();
   const { tema, alternarTema } = useUI();
-  const nombre = user?.nombre ?? "Usuario";
+  const perfil = usePerfil().data; // al dia si cambio su nombre o correo; lo guardado al ingresar puede ser anterior
+  const nombre = perfil?.nombre ?? user?.nombre ?? "Usuario";
+  const email = perfil?.email ?? user?.email;
   const palabras = nombre.split(" ").filter(Boolean);
   const iniciales = palabras.slice(0, 2).map((p) => p[0].toUpperCase()).join("");
 
@@ -34,7 +37,7 @@ export function MenuUsuario({ contraido, movil, onElegir }: { contraido: boolean
           <>
             <span className="flex min-w-0 flex-1 flex-col leading-snug">
               <strong className="truncate text-sm font-semibold" title={nombre}>{palabras[0]}</strong>
-              <span className="truncate text-xs text-muted-foreground" title={user?.email}>{user?.email}</span>
+              <span className="truncate text-xs text-muted-foreground" title={email}>{email}</span>
             </span>
             <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground", movil && "-rotate-90")} aria-hidden="true" />
           </>

@@ -5,11 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { mensajeError } from "@/lib/data";
+import { leerHoja } from "@/lib/excel";
 import { leerPdf, PdfConClave } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 
-/** Elegir o soltar un PDF. Si tiene contrasena la pide; se usa solo para abrirlo aqui. */
-export function SubirPdf({ onLineas }: { onLineas: (lineas: Linea[]) => void }) {
+/** Elegir o soltar un PDF (y, con `excel`, tambien .xlsx o .csv). Si tiene contrasena la pide; se usa solo para abrirlo aqui. */
+export function SubirPdf({ onLineas, excel = false }: { onLineas: (lineas: Linea[]) => void; excel?: boolean }) {
   const id = useId();
   const [archivo, setArchivo] = useState<File | null>(null);
   const [clave, setClave] = useState("");
@@ -23,7 +24,7 @@ export function SubirPdf({ onLineas }: { onLineas: (lineas: Linea[]) => void }) 
     setLeyendo(true);
     setError("");
     try {
-      const lineas = await leerPdf(f, contrasena);
+      const lineas = excel && /\.(?:xlsx?|csv)$/i.test(f.name) ? await leerHoja(f) : await leerPdf(f, contrasena);
       setClave("");
       onLineas(lineas);
     } catch (e) {
@@ -67,10 +68,10 @@ export function SubirPdf({ onLineas }: { onLineas: (lineas: Linea[]) => void }) 
             encima && "border-primary bg-muted",
           )}
         >
-          <input type="file" accept="application/pdf,.pdf" aria-label="Elegir archivo PDF" className="sr-only" disabled={leyendo}
+          <input type="file" accept={excel ? "application/pdf,.pdf,.xlsx,.csv" : "application/pdf,.pdf"} aria-label={excel ? "Elegir archivo PDF o Excel" : "Elegir archivo PDF"} className="sr-only" disabled={leyendo}
             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void leer(f); }} />
           {leyendo ? <Loader2 className="size-8 animate-spin" aria-hidden="true" /> : <FileUp className="size-8" aria-hidden="true" />}
-          <span className="font-semibold">{leyendo ? "Leyendo el archivo..." : "Elija su PDF o suéltelo aquí"}</span>
+          <span className="font-semibold">{leyendo ? "Leyendo el archivo..." : excel ? "Elija su PDF o Excel, o suéltelo aquí" : "Elija su PDF o suéltelo aquí"}</span>
           <span className="text-xs text-muted-foreground">Hasta 15 MB. Puede tener contraseña.</span>
         </label>
       )}

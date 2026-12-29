@@ -32,7 +32,7 @@ async function preparar(page: Page, datos: Record<string, unknown> = {}) {
 }
 
 const sinDesborde = async (page: Page, nombre: string) => {
-  for (const [ancho, alto] of [[375, 812], [1280, 800]]) {
+  for (const [ancho, alto] of [[375, 812], [768, 1024], [1912, 920], [1280, 800]]) {
     await page.setViewportSize({ width: ancho, height: alto });
     await page.waitForTimeout(300);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${nombre} ${ancho}`).toBeLessThanOrEqual(0);
@@ -90,6 +90,7 @@ test("lo que se escribia y la ultima pantalla se recuperan al volver", async ({ 
   await expect(otra.getByRole("dialog")).toHaveCount(0);
 
   await otra.goto("/tarjetas");
+  await otra.getByRole("button", { name: "Agregar tarjeta" }).click();
   await otra.getByLabel("Banco").fill("Banco de ejemplo");
   await otra.reload();
   await expect(otra.getByLabel("Banco")).toHaveValue("Banco de ejemplo");
@@ -106,17 +107,52 @@ test("reportes: totales del periodo y descarga en Excel y PDF", async ({ page })
   await page.goto("/reportes");
   await expect(page.getByText("3 movimientos en el periodo")).toBeVisible();
   for (const total of ["S/ 2,000.00", "S/ 400.00", "S/ 1,600.00"]) await expect(page.locator("dd", { hasText: total }).first()).toBeVisible();
-  await expect(page.getByText("BCP •• 1111")).toBeVisible();
+  await expect(page.getByRole("button", { name: /BCP •• 1111/ })).toBeVisible();
+  await page.waitForTimeout(700);
   await sinDesborde(page, "reportes");
+  // tocar un medio de pago filtra las categorias, el grafico y la lista
+  await page.getByRole("button", { name: /BCP •• 1111/ }).click();
+  await expect(page.getByRole("button", { name: /^Alimentacion/ })).toContainText("S/ 350.50");
+  await expect(page.getByText("Mercado")).toBeVisible();
+  await expect(page.getByText("Panadería")).toBeHidden();
+  await page.getByRole("button", { name: "Quitar BCP •• 1111" }).click();
+  await expect(page.getByText("Panadería")).toBeVisible();
   for (const [boton, ext, firma] of [["Excel", "xlsx", "PK"], ["PDF", "pdf", "%PDF"]]) {
     const espera = page.waitForEvent("download");
     await page.getByRole("button", { name: boton }).click();
     const d = await espera;
+    if (ext === "xlsx") {
+      // la alerta no tapa los botones ni, en movil, el menu inferior
+      const alerta = page.locator("[data-sonner-toast]").first();
+      await expect(alerta).toBeVisible();
+      for (const [ancho, alto] of [[375, 812], [1280, 800]]) {
+        await page.setViewportSize({ width: ancho, height: alto });
+        await page.waitForTimeout(600);
+        const c = (await alerta.boundingBox())!;
+        await page.screenshot({ path: `test-results/alerta-${ancho}.png` });
+        expect(c.y).toBeGreaterThan(alto / 2);
+        if (ancho === 375) expect(c.y + c.height).toBeLessThanOrEqual(alto - 90);
+        else expect(c.x).toBeGreaterThan(ancho / 2);
+      }
+    }
     expect(d.suggestedFilename()).toMatch(new RegExp(`^finanzas_\\d{4}-\\d\\d-01_a_\\d{4}-\\d\\d-\\d\\d\\.${ext}$`));
     await d.saveAs(`test-results/reporte.${ext}`);
     expect(readFileSync(`test-results/reporte.${ext}`).subarray(0, firma.length).toString()).toBe(firma);
   }
+  const mes = page.getByLabel("Mes", { exact: true });
+  const anio = page.getByLabel("Año", { exact: true });
+  await expect(mes).toHaveValue(String(new Date().getMonth() + 1).padStart(2, "0")); // abre en el mes actual
+  await anio.selectOption("2025");
+  await mes.selectOption("Febrero");
+  await expect(page.getByText("0 movimientos en el periodo")).toBeVisible();
+  await anio.selectOption(String(new Date().getFullYear()));
+  await mes.selectOption("");
+  await expect(page.getByText("3 movimientos en el periodo")).toBeVisible();
+  await sinDesborde(page, "reportes-filtro");
   await page.getByRole("button", { name: "Fechas" }).click();
+  await expect(page.getByLabel("Desde")).toHaveValue(`${new Date().getFullYear()}-01-01`);
+  await expect(page.getByLabel("Hasta")).toHaveValue(`${new Date().getFullYear()}-12-31`);
+  await expect(mes).toBeHidden();
   await page.getByLabel("Desde").fill("2020-01-01");
   await page.getByLabel("Hasta").fill("2020-01-31");
   await expect(page.getByText("No hay movimientos en estas fechas")).toBeVisible();
@@ -124,12 +160,31 @@ test("reportes: totales del periodo y descarga en Excel y PDF", async ({ page })
   expect(errores).toEqual([]);
 });
 
-test("control de accesos: acepta, cambia permisos, ve ingresos y cierra una sesion", async ({ page }) => {
+test("reportes: el aviso de gastos sin clasificar lleva justo a esos gastos", async ({ page }) => {
+  const otros = { Id: 3, Nombre: "Otros gastos", Tipo: "G", Icono: null, Color: "#6b7280" };
+  await preparar(page, {
+    categorias: [...categorias, otros],
+    transacciones: [tx(1, 0, 2000, "Sueldo"), tx(2, 1, 50, "Mercado"), { ...tx(3, 1, 300, "Compra rara"), CategoriaId: 3, categoria: otros }, { ...tx(4, 1, 90.8, "PAGO BANCA MOVIL"), CategoriaId: 3, categoria: otros }],
+  });
+  await page.goto("/reportes");
+  await expect(page.getByText("S/ 90.80 en pagos de tarjeta")).toBeVisible();
+  await sinDesborde(page, "reportes-avisos");
+  await expect(page.getByText("S/ 300.00 sin clasificar")).toBeVisible();
+  await page.getByRole("link", { name: "Clasificar gastos" }).click();
+  await expect(page).toHaveURL(/\/transacciones$/);
+  await expect(page.getByText("Compra rara").first()).toBeVisible();
+  await expect(page.getByText("Mercado")).toBeHidden();
+  await page.getByRole("button", { name: "Quitar Otros gastos" }).click();
+  await expect(page.getByText("Mercado").first()).toBeVisible();
+});
+
+test("control de accesos: acepta, crea, edita, elimina, ve ingresos y cierra una sesion", async ({ page }) => {
   await preparar(page, {
     "auth/perfil": { ...perfil, admin: true },
     administracion: {
+      sesionActual: 10,
       usuarios: [persona(3, "Persona Nueva", "P"), persona(2, "Persona con un nombre bastante largo de verdad", "A", { Sesiones: 1, Bloqueados: ["boletas"], UltimoIngreso: new Date().toISOString() }), persona(1, "Usuario Demo", "A", { Rol: "A" })],
-      accesos: [ingreso(9, 2, { Latitud: -12.0464, Longitud: -77.0428, PrecisionM: 25 }), ingreso(8, 2, { SinUbicacion: "NO_ACEPTO", Metodo: "G", CerradaEn: new Date().toISOString() }), ingreso(7, 2, { Resultado: "CLAVE" })],
+      accesos: [ingreso(10, 1), ingreso(9, 2, { Latitud: -12.0464, Longitud: -77.0428, PrecisionM: 25 }), ingreso(8, 2, { SinUbicacion: "NO_ACEPTO", Metodo: "G", CerradaEn: new Date().toISOString() }), ingreso(7, 2, { Resultado: "CLAVE" })],
     },
   });
   const cambios: [string, string, unknown][] = [];
@@ -143,25 +198,53 @@ test("control de accesos: acepta, cambia permisos, ve ingresos y cierra una sesi
   await expect.poll(() => cambios).toEqual([["PATCH", "/api/administracion/usuarios/3", { Estado: "A" }]]);
 
   await page.getByRole("button", { name: "Personas" }).click();
-  await expect(page.getByText("Sin Mis boletas")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Módulos" }).getByRole("listitem").filter({ hasText: "Mis boletas" })).toContainText("Sin acceso");
   await sinDesborde(page, "accesos-personas");
-  await page.getByRole("button", { name: "Permisos" }).click();
+  await page.getByRole("button", { name: "Editar" }).click();
   const dialogo = page.getByRole("dialog");
   await expect(dialogo.getByLabel("Mis boletas")).not.toBeChecked();
+  await dialogo.getByLabel("Nombre").fill("Persona Dos");
   await dialogo.getByLabel("Mis boletas").check();
   await dialogo.getByLabel("Reportes").uncheck();
   await page.waitForTimeout(200);
   await page.screenshot({ path: "test-results/accesos-permisos.png" });
   await dialogo.getByRole("button", { name: "Guardar" }).click();
-  await expect.poll(() => cambios.at(-1)).toEqual(["PATCH", "/api/administracion/usuarios/2", { Rol: "U", Bloqueados: ["reportes"] }]);
+  await expect.poll(() => cambios.at(-1)).toEqual(["PATCH", "/api/administracion/usuarios/2", { Nombre: "Persona Dos", Email: "persona2@ejemplo.test", Rol: "U", Bloqueados: ["reportes"] }]);
+  await expect(dialogo).toBeHidden();
+  await page.getByRole("button", { name: "Eliminar" }).click();
+  await page.getByRole("alertdialog").or(dialogo).getByRole("button", { name: "Eliminar" }).click();
+  await expect.poll(() => cambios.at(-1)?.slice(0, 2)).toEqual(["DELETE", "/api/administracion/usuarios/2"]);
+  // lo propio: solo nombre y correo, sin bloquearse ni eliminarse
+  await page.getByRole("button", { name: /Usuario Demo \(usted\)/ }).click();
+  await expect(page.getByRole("button", { name: "Bloquear" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Eliminar" })).toBeHidden();
+  await page.getByRole("button", { name: "Editar" }).click();
+  await expect(dialogo.getByLabel("Correo")).toHaveValue("persona1@ejemplo.test");
+  await expect(dialogo.getByRole("checkbox")).toHaveCount(0);
+  await dialogo.getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("button", { name: "Nueva persona" }).click();
+  await dialogo.getByLabel("Nombre").fill("Rosa");
+  await dialogo.getByLabel("Correo").fill("rosa@ejemplo.test");
+  await dialogo.getByLabel("Contraseña").fill("clave-de-prueba");
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: "test-results/accesos-nueva.png" });
+  await dialogo.getByRole("button", { name: "Crear persona" }).click();
+  await expect.poll(() => cambios.at(-1)).toEqual(["POST", "/api/administracion/usuarios", { Nombre: "Rosa", Email: "rosa@ejemplo.test", Password: "clave-de-prueba", Rol: "U", Bloqueados: [] }]);
 
   await page.getByRole("button", { name: "Ingresos" }).click();
   await expect(page.getByRole("link", { name: /Ver en el mapa/ })).toHaveAttribute("href", "https://www.google.com/maps?q=-12.0464,-77.0428");
   await expect(page.getByText("Sin ubicación: no quiso compartirla")).toBeVisible();
-  await expect(page.getByText("Contraseña incorrecta")).toBeVisible();
+  const historial = page.getByRole("region", { name: "Historial" });
+  await expect(historial.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByText("Este equipo")).toBeVisible();
   await sinDesborde(page, "accesos-ingresos");
   await page.getByRole("button", { name: "Cerrar sesión" }).click();
   await expect.poll(() => cambios.at(-1)?.slice(0, 2)).toEqual(["POST", "/api/administracion/sesiones/9/cerrar"]);
+  await historial.getByLabel("Resultado").selectOption("Contraseña incorrecta");
+  await expect(historial.getByRole("listitem")).toHaveCount(1);
+  await historial.getByRole("button", { name: /Eliminar registro/ }).click();
+  await page.getByRole("alertdialog").or(dialogo).getByRole("button", { name: "Eliminar" }).click();
+  await expect.poll(() => cambios.at(-1)?.slice(0, 2)).toEqual(["DELETE", "/api/administracion/ingresos/7"]);
 });
 
 test("quien no es administrador no ve accesos ni los modulos que le quitaron", async ({ page }) => {
@@ -198,6 +281,26 @@ test("ubicacion: explica, la pide una vez y registra el punto o el motivo", asyn
   await aviso.getByRole("button", { name: "Ahora no" }).click();
   await expect.poll(() => enviados[1]).toEqual({ Motivo: "NO_ACEPTO" });
   await expect(page.getByText("Mercado")).toBeVisible();
+});
+
+test("ubicacion: se puede omitir mientras el navegador espera respuesta", async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.permissions.query = async () => ({ state: "prompt" }) as PermissionStatus;
+    navigator.geolocation.getCurrentPosition = (ok) => { (window as unknown as { responder: () => void }).responder = () => ok({ coords: { latitude: 1, longitude: 2, accuracy: 3 } } as GeolocationPosition); };
+  });
+  const falta = { ...perfil, pedirUbicacion: true };
+  await preparar(page, { "auth/perfil": falta });
+  const enviados: unknown[] = [];
+  await page.route("**/api/auth/ubicacion", (r) => { enviados.push(r.request().postDataJSON()); falta.pedirUbicacion = false; return r.fulfill({ json: {} }); });
+  await page.goto("/transacciones");
+  const aviso = page.getByRole("dialog", { name: "¿Desde dónde ingresa?" });
+  await aviso.getByRole("button", { name: "Compartir" }).click();
+  await expect(aviso.getByRole("button", { name: "Buscando…" })).toBeDisabled();
+  await aviso.getByRole("button", { name: "Ahora no" }).click();
+  await expect(aviso).toBeHidden();
+  await page.evaluate(() => (window as unknown as { responder: () => void }).responder()); // respuesta tardia: se ignora
+  await page.waitForTimeout(300);
+  expect(enviados).toEqual([{ Motivo: "NO_ACEPTO" }]);
 });
 
 test("Google: usa su boton oficial; sin configurar, lo explica", async ({ page }) => {

@@ -6,6 +6,7 @@ export * from "./avisos.js";
 export * from "./documentos.js";
 export * from "./formato.js";
 export * from "./neto.js";
+export * from "./pagos.js";
 
 const dinero = (min: number, mensaje: string) =>
   z
@@ -49,13 +50,17 @@ export const MODULOS = {
   reportes: "Reportes",
 } as const;
 export type Modulo = keyof typeof MODULOS;
-export const accesoUsuarioSchema = z.object({
-  Estado: z.enum(["A", "R", "B"]).optional(),
-  Rol: z.enum(["A", "U"]).optional(),
-  Bloqueados: z.array(z.enum(Object.keys(MODULOS) as [Modulo, ...Modulo[]])).max(10).optional(),
-}).refine((d) => Object.keys(d).length > 0, "Nada que cambiar");
+const permisos = {
+  Rol: z.enum(["A", "U"]),
+  Bloqueados: z.array(z.enum(Object.keys(MODULOS) as [Modulo, ...Modulo[]])).max(10),
+};
+/** Cuenta que crea un administrador: entra sin pasar por solicitud */
+export const personaSchema = registroSchema.extend(permisos);
+export const accesoUsuarioSchema = personaSchema.partial().extend({ Estado: z.enum(["A", "R", "B"]).optional() })
+  .refine((d) => Object.keys(d).length > 0, "Nada que cambiar");
 export type GoogleInput = z.infer<typeof googleSchema>;
 export type UbicacionInput = z.infer<typeof ubicacionSchema>;
+export type PersonaInput = z.infer<typeof personaSchema>;
 export type AccesoUsuarioInput = z.infer<typeof accesoUsuarioSchema>;
 
 export const tipoSchema = z.enum(["I", "G"], { error: "El tipo debe ser I o G" });
@@ -113,9 +118,11 @@ export const planMensualSchema = z
   })
   .refine((p) => totalDescuentos(p.Descuentos) < p.Sueldo, "Los descuentos deben ser menores que el sueldo");
 
-/* Una boleta por mes; el neto se calcula */
+/* Una boleta de cada tipo por mes; el neto se calcula */
 export const boletaSchema = z
   .object({
+    /* Sin tipo es la del sueldo */
+    Tipo: z.enum(["M", "G", "C"]).optional(),
     Mes: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/, "Elija el mes de la boleta"),
     Ingresos: dinero(0.01, "Los ingresos deben ser mayores a 0"),
     Descuentos: descuentos(15),
@@ -126,9 +133,15 @@ export const boletaSchema = z
 
 /* Consumos ya revisados de un estado de cuenta */
 export const importarSchema = z.object({
+  /* Con que se pagaron; un movimiento puede indicar otra (el Yape que sale de esta cuenta) */
   TarjetaId: z.number().int().positive(),
-  Movimientos: z.array(transaccionSchema.omit({ TarjetaId: true })).min(1, "Elija al menos un gasto").max(200, "Máximo 200 gastos por vez"),
+  Movimientos: z.array(transaccionSchema).min(1, "Elija al menos un gasto").max(1000, "Máximo 1000 gastos por vez"),
 });
+
+const ids = z.array(z.number().int().positive()).min(1, "Elija al menos un gasto").max(1000, "Máximo 1000 gastos por vez");
+/* Deshacer una importacion, o pasarla a la tarjeta correcta */
+export const retirarSchema = z.object({ Ids: ids });
+export const moverSchema = z.object({ Ids: ids, TarjetaId: z.number().int().positive() });
 
 export const correoAvisosSchema = z.object({ Activo: z.boolean() });
 
@@ -137,14 +150,27 @@ const dia = z.number().int().min(1, "Dia entre 1 y 31").max(31, "Dia entre 1 y 3
 export const tarjetaSchema = z.object({
   Banco: texto(2, 60, "El banco"),
   Alias: texto(2, 60, "El alias"),
-  Tipo: z.enum(["C", "D"]),
-  Ultimos4: z.string().regex(/^\d{4}$/, "Ingresa solo los ultimos 4 digitos"),
+  /* C credito, D debito, B billetera digital */
+  Tipo: z.enum(["C", "D", "B"]),
+  Ultimos4: z.string().regex(/^\d{4}$/, "Ingresa solo los ultimos 4 digitos").optional(),
   Marca: z.enum(["VISA", "MASTERCARD", "AMEX"], { error: "Marca no valida" }).optional(),
   Moneda: z.enum(["PEN", "USD"]),
   LineaCredito: dinero(0, "La linea no puede ser negativa").optional(),
   DiaCorte: dia.optional(),
   DiaPago: dia.optional(),
+  /* Solo billeteras: la tarjeta de donde sale el dinero o, con saldo propio, todo lo que se le ha puesto */
+  VinculadaId: z.number().int().positive().optional(),
+  Fondos: dinero(0, "El saldo no puede ser negativo").optional(),
+})
+  .refine((t) => t.Tipo === "B" || !!t.Ultimos4, "Ingresa solo los ultimos 4 digitos")
+  .refine((t) => t.VinculadaId === undefined || t.Fondos === undefined, "Elija saldo propio o una tarjeta vinculada, no ambos");
+
+/* Los que tuvo antes la tarjeta: reemplaza la lista completa */
+export const numerosAnterioresSchema = z.object({
+  Numeros: z.array(z.string().regex(/^\d{4}$/, "Cada número anterior debe tener 4 dígitos")).max(10, "Máximo 10 números anteriores").transform((n) => [...new Set(n)]),
 });
+
+export const recargaSchema = z.object({ Monto: dinero(0.01, "El monto debe ser mayor a 0") });
 
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RegistroInput = z.infer<typeof registroSchema>;
@@ -157,5 +183,9 @@ export type AbonoInput = z.infer<typeof abonoSchema>;
 export type PlanMensualInput = z.infer<typeof planMensualSchema>;
 export type BoletaInput = z.infer<typeof boletaSchema>;
 export type ImportarInput = z.infer<typeof importarSchema>;
+export type RetirarInput = z.infer<typeof retirarSchema>;
+export type MoverInput = z.infer<typeof moverSchema>;
 export type CorreoAvisosInput = z.infer<typeof correoAvisosSchema>;
 export type TarjetaInput = z.infer<typeof tarjetaSchema>;
+export type NumerosAnterioresInput = z.infer<typeof numerosAnterioresSchema>;
+export type RecargaInput = z.infer<typeof recargaSchema>;

@@ -1,5 +1,5 @@
 import {
-  Banknote, BusFront, Clapperboard, GraduationCap, HeartPulse, House, Laptop, Lightbulb, Tag, TrendingUp, Utensils, Wallet,
+  Banknote, BusFront, Clapperboard, Gift, GraduationCap, HeartPulse, House, Landmark, Laptop, Lightbulb, Tag, TrendingUp, Utensils, Wallet,
   type LucideIcon,
 } from "lucide-react";
 import type { Categoria } from "./types";
@@ -7,6 +7,8 @@ import type { Categoria } from "./types";
 /* Claves de dbo.Categorias.Icono (database/schema.sql) y, si falta, el nombre de la categoria. */
 const ICONOS: Record<string, LucideIcon> = {
   sueldo: Banknote,
+  gratificacion: Gift,
+  cts: Landmark,
   freelance: Laptop,
   inversiones: TrendingUp,
   comida: Utensils,

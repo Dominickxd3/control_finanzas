@@ -28,8 +28,9 @@ import {
 } from "@/components/ui/select";
 import { apiRequest } from "@/lib/api";
 import { avisarRecuperado, leerBorrador, useBorrador } from "@/lib/borrador";
-import { nombreTarjeta } from "@/lib/bancos";
-import { toDateInputValue } from "@/lib/format";
+import { nombreTarjeta, TIPOS } from "@/lib/bancos";
+import { formatMoney, toDateInputValue } from "@/lib/format";
+import { useUI } from "@/lib/ui-store";
 import type { Categoria, Tarjeta, Transaccion } from "@/lib/types";
 
 /* ============================================================================
@@ -87,11 +88,15 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
       setDescripcion(transaccion.Descripcion ?? "");
     } else {
       setCategoriaId("");
-      setTarjetaId(String(tarjetaInicial ?? SIN_TARJETA));
+      const { tarjetaPredeterminada } = useUI.getState();
+      const habitual = tarjetas.find((t) => t.Id === tarjetaPredeterminada)?.Id;
+      setTarjetaId(String(tarjetaInicial ?? habitual ?? SIN_TARJETA));
       setMonto("");
       setFecha(toDateInputValue(new Date()));
       setDescripcion("");
     }
+    // Sin `tarjetas`: si se actualizan con el formulario abierto, no debe borrarse lo escrito
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, transaccion, tarjetaInicial]);
   const id = transaccion?.Id ?? null;
   useBorrador("transaccion", open, id || categoriaId || monto || descripcion ? { id, categoriaId, tarjetaId, monto, fecha, descripcion } : null);
@@ -115,13 +120,14 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
     });
     if (!payload) return;
     setSaving(true);
+    const detalle = { description: `${categorias.find((c) => String(c.Id) === categoriaId)?.Nombre ?? ""} · ${formatMoney(payload.Monto)}` };
     try {
       if (transaccion) {
         await apiRequest(`/transacciones/${transaccion.Id}`, { method: "PATCH", body: payload, token });
-        toast.success("Transacción actualizada");
+        toast.success("Transacción actualizada", detalle);
       } else {
         await apiRequest("/transacciones", { method: "POST", body: payload, token });
-        toast.success("Transacción registrada");
+        toast.success("Transacción registrada", detalle);
       }
       onSaved();
       onOpenChange(false);
@@ -137,7 +143,7 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-seguro overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
             {transaccion ? "Editar transacción" : "Nueva transacción"}
@@ -208,7 +214,7 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
                 <SelectContent>
                   <SelectItem value={SIN_TARJETA}>Efectivo u otro medio</SelectItem>
                   {tarjetas.map((t) => (
-                    <SelectItem key={t.Id} value={String(t.Id)}>{nombreTarjeta(t)} · {t.Tipo === "C" ? "Crédito" : "Débito"}</SelectItem>
+                    <SelectItem key={t.Id} value={String(t.Id)}>{nombreTarjeta(t)} · {TIPOS[t.Tipo]}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

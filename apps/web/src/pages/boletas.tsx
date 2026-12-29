@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
-import { boletaSchema, claveMes, leerBoleta, sueldoNeto, totalDescuentos, type BoletaInput, type Linea } from "@cf/shared";
-import { CircleCheck, FileText, FileUp, Loader2, Pencil, Plus, Trash2, TrendingDown, TrendingUp, WalletCards } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { boletaSchema, claveMes, leerBoleta, sueldoNeto, totalDescuentos, type BoletaInput, type Linea, type TipoBoleta } from "@cf/shared";
+import { FileText, FileUp, Loader2, Pencil, Plus, WalletCards } from "lucide-react";
 import { toast } from "sonner";
 
+import { DetalleBoleta, FilaBoleta } from "@/components/boletas/fila";
+import { ResumenAnual } from "@/components/boletas/resumen";
 import { CampoMonto } from "@/components/campo-monto";
-import { Encabezado } from "@/components/comun";
+import { Encabezado, Segmentos } from "@/components/comun";
 import { aDescuentos, aFilas, FilasDescuentos, type FilaDescuento } from "@/components/descuentos";
 import { PlanDialog } from "@/components/plan-mensual";
 import { SubirPdf } from "@/components/subir-pdf";
@@ -14,8 +16,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { claveBoleta, nombreBoleta, tipoDe, TIPOS } from "@/lib/boletas";
 import { avisarRecuperado, useBorrador, useReabrir } from "@/lib/borrador";
 import { confirmar } from "@/lib/confirmar";
 import { mensajeError, useBoletas, usePlanMensual, useRefrescar, useTransacciones } from "@/lib/data";
@@ -24,12 +28,6 @@ import type { Boleta, PlanMensual } from "@/lib/types";
 import { validar } from "@/lib/validar";
 
 /* PAGINA: MIS BOLETAS - mes a mes, cuanto le descuentan y cuanto recibe. */
-
-const nombreMes = (mes: string) => {
-  const [a, m] = mes.split("-").map(Number);
-  const s = new Date(a, m - 1, 1).toLocaleDateString("es-PE", { month: "long", year: "numeric" });
-  return s.charAt(0).toUpperCase() + s.slice(1);
-};
 
 /** Lo que se repite cada mes: sin la canasta (entra y sale por el mismo monto) y con las partes de la AFP juntas. */
 function habitual(b: Boleta) {
@@ -42,12 +40,15 @@ function habitual(b: Boleta) {
   };
 }
 
-/** Hoy o, si el mes ya paso, su ultimo dia. */
-function fechaPago(mes: string): string {
+/** Hoy o, si el mes ya paso, su ultimo dia. La gratificacion y la CTS se pagan hasta el 15. */
+function fechaPago(mes: string, tipo: TipoBoleta): string {
   const [a, m] = mes.split("-").map(Number);
-  const fin = new Date(a, m, 0);
+  const fin = tipo === "M" ? new Date(a, m, 0) : new Date(a, m - 1, 15);
   return toDateInputValue(fin < new Date() ? fin : new Date());
 }
+
+/** La del sueldo no lleva tipo */
+const rutaDe = (b: { Tipo?: TipoBoleta; Mes: string }) => `/boletas/${b.Mes}${tipoDe(b) === "M" ? "" : `?tipo=${b.Tipo}`}`;
 
 type Borrador = Partial<BoletaInput> & { netoLeido?: number | null };
 
@@ -63,34 +64,66 @@ export default function BoletasPage() {
   const [borrador, setBorrador] = useState<Borrador | null>(null);
   const [planNuevo, setPlanNuevo] = useState<PlanMensual | null>(null);
 
+  const anios = [...new Set(boletas.map((b) => b.Mes.slice(0, 4)))].sort().reverse();
+  const [anioElegido, setAnio] = useState("");
+  const anio = anios.includes(anioElegido) ? anioElegido : (anios[0] ?? "");
+  const delAnio = boletas.filter((b) => b.Mes.startsWith(anio));
+  const sueldos = boletas.filter((b) => tipoDe(b) === "M");
+  // undefined: aun no toco ninguna, se ve la mas reciente
+  const [tocada, setTocada] = useState<string | null>();
+  const angosta = useIsMobile(1024);
+  // Al costado siempre se ve una; en la lista angosta se pueden cerrar todas
+  const elegida = delAnio.find((b) => claveBoleta(b) === tocada) ?? (tocada === undefined || !angosta ? delAnio[0] : undefined);
+  const abierta = elegida ? claveBoleta(elegida) : null;
+
+  function ver(clave: string) {
+    setTocada(clave);
+    if (angosta) requestAnimationFrame(() => document.getElementById(`boleta-${clave}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  }
+
   useReabrir<Borrador>("boleta", !!consulta.data, (b) => { setBorrador(b); avisarRecuperado(); });
 
   function recibir(lineas: Linea[]) {
     const b = leerBoleta(lineas);
     if (b.Ingresos === null && !b.Descuentos.length) toast.warning("No se reconocieron los montos. Complételos a mano.");
     setSubir(false);
-    setBorrador({ Mes: b.Mes ?? undefined, Ingresos: b.Ingresos ?? undefined, Descuentos: b.Descuentos, netoLeido: b.Neto });
+    setBorrador({ Tipo: b.Tipo, Mes: b.Mes ?? undefined, Ingresos: b.Ingresos ?? undefined, Descuentos: b.Descuentos, netoLeido: b.Neto });
   }
 
   async function eliminar(b: Boleta) {
-    if (!(await confirmar("¿Eliminar boleta?", `Se quitará ${nombreMes(b.Mes)} de su historial${b.TransaccionId ? " y el ingreso que registró" : ""}. No se puede deshacer.`))) return;
+    if (!(await confirmar("¿Eliminar boleta?", `Se quitará ${nombreBoleta(b)} de su historial${b.TransaccionId ? " y el ingreso que registró" : ""}. No se puede deshacer.`))) return;
     try {
-      await apiRequest(`/boletas/${b.Mes}`, { method: "DELETE", token });
-      toast.success("Boleta eliminada");
+      await apiRequest(rutaDe(b), { method: "DELETE", token });
+      toast.success("Boleta eliminada", { description: nombreBoleta(b) });
       await refrescar("boletas", "transacciones", "plan-mensual");
     } catch (e) {
       toast.error(mensajeError(e, "No se pudo eliminar"));
     }
   }
 
-  const n = boletas.length;
-  const promedio = (f: (b: Boleta) => number) => boletas.reduce((s, b) => s + f(b), 0) / n;
+  const detalle = (b: Boleta, conTitulo = false) => {
+    const ingreso = b.TransaccionId ? movimientos?.find((t) => t.Id === b.TransaccionId) : undefined;
+    return (
+      <DetalleBoleta b={b} conTitulo={conTitulo} anterior={tipoDe(b) === "M" ? sueldos[sueldos.indexOf(b) + 1] : undefined} ingreso={ingreso} onEditar={() => setBorrador(b)} onEliminar={() => void eliminar(b)}>
+        {!b.TransaccionId && b.Mes === mesActual && tipoDe(b) !== "C" && (
+          <Button className="h-11" onClick={() => setBorrador(b)}><Plus /> Registrar como ingreso</Button>
+        )}
+        {b === sueldos[0] && (
+          <Button variant="outline" className="h-11" disabled={!plan}
+            onClick={() => setPlanNuevo({ ...habitual(b), IngresoMes: null, Boleta: plan?.Boleta ?? null, Ingreso: b.Neto, Gasto: plan?.Gasto ?? null })}>
+            <WalletCards /> Usar también los próximos meses
+          </Button>
+        )}
+      </DetalleBoleta>
+    );
+  };
 
   return (
     <div className="flex flex-col gap-4">
       <Encabezado
+        ancha
         titulo="Mis boletas"
-        detalle="Mes a mes, cuánto le descuentan y cuánto recibe."
+        detalle="Sueldo, gratificación y CTS: cuánto le descuentan y cuánto recibe."
         accion={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="h-11 px-5" onClick={() => setBorrador({})}><Pencil /> Escribir a mano</Button>
@@ -106,62 +139,28 @@ export default function BoletasPage() {
           <p className="text-destructive">{mensajeError(consulta.error, "Error al cargar sus boletas")}</p>
           <Button className="h-11 px-5" onClick={() => void consulta.refetch()}>Reintentar</Button>
         </Card>
-      ) : n === 0 ? (
+      ) : boletas.length === 0 ? (
         <Card className="entra items-center gap-3 p-10 text-center text-muted-foreground">
           <FileText className="size-10" aria-hidden="true" />
-          Aún no hay boletas. Suba el PDF y revise los montos antes de guardar.
+          Aún no hay boletas. Suba el PDF de su sueldo, gratificación o CTS y revise los montos antes de guardar.
         </Card>
       ) : (
         <>
-          <dl aria-label="Promedio mensual" className="entra grid grid-cols-1 gap-4 rounded-xl border border-border bg-card p-5 text-sm sm:grid-cols-3 [&_dd]:text-xl [&_dd]:font-semibold [&_dd]:tabular-nums [&_dt]:text-muted-foreground">
-            <div><dt>Neto promedio</dt><dd>{formatMoney(promedio((b) => b.Neto))}</dd></div>
-            <div><dt>Descuento promedio</dt><dd className="text-destructive">{formatMoney(promedio((b) => b.Ingresos - b.Neto))}</dd></div>
-            <div><dt>Meses guardados</dt><dd>{n}</dd></div>
-          </dl>
-          <ul className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-            {boletas.map((b, i) => {
-              const anterior = boletas[i + 1];
-              const ingreso = b.TransaccionId ? movimientos?.find((t) => t.Id === b.TransaccionId) : undefined;
-              const cambio = anterior ? Math.round((b.Neto - anterior.Neto) * 100) / 100 : 0;
-              return (
-                <li key={b.Mes} style={{ "--i": i + 1 } as CSSProperties} className="entra flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-medium text-muted-foreground">{nombreMes(b.Mes)}</h2>
-                      <p className="text-2xl font-semibold tabular-nums">{formatMoney(b.Neto)}</p>
-                      {cambio !== 0 && (
-                        <p className={`flex items-center gap-1.5 text-xs tabular-nums ${cambio > 0 ? "text-positivo" : "text-destructive"}`}>
-                          {cambio > 0 ? <TrendingUp className="size-3.5" aria-hidden="true" /> : <TrendingDown className="size-3.5" aria-hidden="true" />}
-                          {formatMoney(Math.abs(cambio))} {cambio > 0 ? "más" : "menos"} que en {nombreMes(anterior.Mes).toLowerCase()}
-                        </p>
-                      )}
-                    </div>
-                    <span className="-mt-2 -mr-2 flex shrink-0">
-                      <Button variant="ghost" size="icon" className="size-11" aria-label={`Editar ${nombreMes(b.Mes)}`} onClick={() => setBorrador(b)}><Pencil /></Button>
-                      <Button variant="ghost" size="icon" className="size-11 text-destructive hover:text-destructive" aria-label={`Eliminar ${nombreMes(b.Mes)}`} onClick={() => void eliminar(b)}><Trash2 /></Button>
-                    </span>
-                  </div>
-                  <dl className="flex flex-col gap-1.5 border-t border-border pt-3 text-sm tabular-nums [&>div]:flex [&>div]:justify-between [&>div]:gap-3">
-                    <div><dt className="text-muted-foreground">Ingresos</dt><dd>{formatMoney(b.Ingresos)}</dd></div>
-                    {b.Descuentos.map((d, k) => (
-                      <div key={k}><dt className="min-w-0 truncate text-muted-foreground" title={d.Nombre}>{d.Nombre}</dt><dd className="shrink-0 text-destructive">-{formatMoney(d.Monto)}</dd></div>
-                    ))}
-                  </dl>
-                  {ingreso ? (
-                    <p className="flex items-center gap-2 text-sm font-medium text-positivo"><CircleCheck className="size-4 shrink-0" aria-hidden="true" /> Registrado como ingreso el {formatDate(ingreso.Fecha)}</p>
-                  ) : b.Mes === mesActual && !b.TransaccionId && (
-                    <Button className="h-11" onClick={() => setBorrador(b)}><Plus /> Registrar como ingreso</Button>
-                  )}
-                  {i === 0 && (
-                    <Button variant="outline" className="h-11" disabled={!plan}
-                      onClick={() => setPlanNuevo({ ...habitual(b), IngresoMes: null, Boleta: plan?.Boleta ?? null, Ingreso: b.Neto, Gasto: plan?.Gasto ?? null })}>
-                      <WalletCards /> Usar también los próximos meses
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          {anios.length > 1 && <Segmentos etiqueta="Año" className="self-start" opciones={anios.map((a) => ({ valor: a, etiqueta: a }))} valor={anio} onChange={(a) => { setAnio(a); setTocada(undefined); }} />}
+          <div className="entra grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_26rem]">
+            <div className="flex min-w-0 flex-col gap-4">
+              <ResumenAnual anio={anio} boletas={delAnio} abierta={abierta} onVer={ver} />
+              <ul aria-label={`Boletas de ${anio}`} className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                {delAnio.map((b) => {
+                  const clave = claveBoleta(b);
+                  return <FilaBoleta key={clave} b={b} abierta={abierta === clave} alCostado={!angosta} onAbrir={() => setTocada(angosta && abierta === clave ? null : clave)}>{detalle(b)}</FilaBoleta>;
+                })}
+              </ul>
+            </div>
+            {!angosta && elegida && (
+              <section aria-label={`Detalle de ${nombreBoleta(elegida)}`} className="sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-border bg-card p-5 xl:p-6">{detalle(elegida, true)}</section>
+            )}
+          </div>
         </>
       )}
 
@@ -169,7 +168,7 @@ export default function BoletasPage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Subir boleta</DialogTitle>
-            <DialogDescription>Suba una boleta por vez. Podrá corregir los montos antes de guardar.</DialogDescription>
+            <DialogDescription>Sueldo, gratificación o CTS de cualquier mes: se reconoce sola. Podrá corregirla antes de guardar.</DialogDescription>
           </DialogHeader>
           <SubirPdf onLineas={recibir} />
         </DialogContent>
@@ -183,6 +182,7 @@ export default function BoletasPage() {
 function BoletaDialog({ borrador, guardadas, onCerrar }: { borrador: Borrador | null; guardadas: Boleta[]; onCerrar: () => void }) {
   const token = useAuth((s) => s.token);
   const refrescar = useRefrescar();
+  const [tipo, setTipo] = useState<TipoBoleta>("M");
   const [mes, setMes] = useState("");
   const [ingresos, setIngresos] = useState("");
   const [filas, setFilas] = useState<FilaDescuento[]>([]);
@@ -193,6 +193,7 @@ function BoletaDialog({ borrador, guardadas, onCerrar }: { borrador: Borrador | 
 
   useEffect(() => {
     if (!borrador) return;
+    setTipo(tipoDe(borrador));
     setMes(borrador.Mes ?? "");
     setIngresos(borrador.Ingresos ? String(borrador.Ingresos) : "");
     setFilas(aFilas(borrador.Descuentos));
@@ -200,11 +201,13 @@ function BoletaDialog({ borrador, guardadas, onCerrar }: { borrador: Borrador | 
 
   // Al elegir el mes: si la boleta ya tiene su ingreso, lo mantiene; si no, lo propone solo
   // en el mes en curso y cuando no hay otro sueldo registrado, para no contarlo dos veces
-  const enlazado = guardadas.find((b) => b.Mes === mes)?.TransaccionId ?? null;
+  const guardada = guardadas.find((b) => b.Mes === mes && tipoDe(b) === tipo);
+  const enlazado = guardada?.TransaccionId ?? null;
   const propio = movimientos?.find((t) => t.Id === enlazado);
-  const otro = movimientos?.find((t) => t.Id !== enlazado && t.categoria?.Nombre === "Sueldo" && t.categoria.Tipo === "I" && claveMes(parseDate(t.Fecha)) === mes);
-  const propuesta = !!enlazado || (mes === claveMes(new Date()) && !!movimientos && !otro);
-  const fechaInicial = propio ? toDateInputValue(propio.Fecha) : mes ? fechaPago(mes) : "";
+  const otro = movimientos?.find((t) => t.Id !== enlazado && t.categoria?.Nombre === TIPOS[tipo].categoria && t.categoria.Tipo === "I" && claveMes(parseDate(t.Fecha)) === mes);
+  // La CTS queda en su cuenta CTS: solo se suma a lo disponible si la persona lo decide
+  const propuesta = !!enlazado || (tipo !== "C" && mes === claveMes(new Date()) && !!movimientos && !otro);
+  const fechaInicial = propio ? toDateInputValue(propio.Fecha) : mes ? fechaPago(mes, tipo) : "";
   useEffect(() => {
     if (!borrador) return;
     setRegistrar(propuesta);
@@ -215,23 +218,24 @@ function BoletaDialog({ borrador, guardadas, onCerrar }: { borrador: Borrador | 
   const leido = borrador?.netoLeido;
   const distinto = leido != null && Math.abs(leido - neto) > 0.009;
   const editando = !!borrador && guardadas.includes(borrador as Boleta);
-  const reemplaza = guardadas.some((b) => b.Mes === mes) && !(editando && borrador?.Mes === mes);
+  const cambioClave = editando && claveBoleta(borrador as Boleta) !== claveBoleta({ Tipo: tipo, Mes: mes });
+  const reemplaza = !!guardada && !(editando && !cambioClave);
 
-  // Si al editar cambia el mes no se conserva: al volver no se sabria que boleta era
-  const conservar = (ingresos || filas.length > 0) && !(editando && borrador?.Mes !== mes);
-  useBorrador("boleta", !!borrador, conservar ? { Mes: mes, Ingresos: Number(ingresos) || undefined, Descuentos: aDescuentos(filas), netoLeido: leido } : null);
+  // Si al editar cambia el mes o el tipo no se conserva: al volver no se sabria que boleta era
+  const conservar = (ingresos || filas.length > 0) && !cambioClave;
+  useBorrador("boleta", !!borrador, conservar ? { Tipo: tipo, Mes: mes, Ingresos: Number(ingresos) || undefined, Descuentos: aDescuentos(filas), netoLeido: leido } : null);
 
   async function guardar(e: FormEvent) {
     e.preventDefault();
-    const datos = validar(boletaSchema, { Mes: mes, Ingresos: Number(ingresos), Descuentos: aDescuentos(filas), ...(registrar ? { FechaIngreso: fecha } : {}) });
+    const datos = validar(boletaSchema, { ...(tipo === "M" ? {} : { Tipo: tipo }), Mes: mes, Ingresos: Number(ingresos), Descuentos: aDescuentos(filas), ...(registrar ? { FechaIngreso: fecha } : {}) });
     if (!datos) return;
     setGuardando(true);
     try {
       const { pendiente } = await apiRequest<{ pendiente?: string }>("/boletas", { method: "PUT", body: datos, token });
-      // Si al editar cambio el mes, el anterior ya no corresponde
-      if (editando && borrador?.Mes !== mes) await apiRequest(`/boletas/${borrador!.Mes}`, { method: "DELETE", token });
+      // Si al editar cambio el mes o el tipo, la anterior ya no corresponde
+      if (cambioClave) await apiRequest(rutaDe(borrador as Boleta), { method: "DELETE", token });
       if (pendiente) toast.warning(`Boleta guardada: "Le queda" ya usa ${formatMoney(neto)}. Para registrar también el ingreso, ejecute database/${pendiente}.`, { duration: 10000 });
-      else toast.success(registrar ? `Boleta guardada y ${formatMoney(neto)} registrados como ingreso` : "Boleta guardada");
+      else toast.success(registrar ? `Boleta guardada y ${formatMoney(neto)} registrados como ingreso` : "Boleta guardada", { description: nombreBoleta({ Tipo: tipo, Mes: mes }) });
       onCerrar();
     } catch (err) {
       toast.error(mensajeError(err, "No se pudo guardar"));
@@ -243,16 +247,17 @@ function BoletaDialog({ borrador, guardadas, onCerrar }: { borrador: Borrador | 
 
   return (
     <Dialog open={!!borrador} onOpenChange={(a) => !a && onCerrar()}>
-      <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-seguro overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{editando ? "Editar boleta" : "Revise su boleta"}</DialogTitle>
           <DialogDescription>Compare los montos con su boleta antes de guardar.</DialogDescription>
         </DialogHeader>
         <form onSubmit={guardar} className="flex flex-col gap-5">
+          <Segmentos etiqueta="De qué es" opciones={(["M", "G", "C"] as const).map((t) => ({ valor: t, etiqueta: TIPOS[t].nombre }))} valor={tipo} onChange={setTipo} />
           <div className="flex flex-col gap-2">
             <Label htmlFor="boleta-mes" className="font-semibold">Mes</Label>
             <Input id="boleta-mes" type="month" required max={claveMes(new Date())} value={mes} onChange={(e) => setMes(e.target.value)} className="h-12" />
-            {reemplaza && <p className="text-xs text-destructive">Ya guardó una boleta de este mes: se reemplazará.</p>}
+            {reemplaza && <p className="text-xs text-destructive">{tipo === "M" ? "Ya guardó una boleta de este mes" : `Ya guardó su ${TIPOS[tipo].nombre} de este mes`}: se reemplazará.</p>}
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="boleta-ingresos" className="font-semibold">Total de ingresos</Label>
@@ -274,7 +279,8 @@ function BoletaDialog({ borrador, guardadas, onCerrar }: { borrador: Borrador | 
                 <Input id="boleta-fecha" type="date" required value={fecha} onChange={(e) => setFecha(e.target.value)} className="h-12" />
               </>
             )}
-            {otro && <p className="text-xs text-destructive">Ya tiene {formatMoney(otro.Monto)} como Sueldo en este mes{registrar ? ": se sumarían los dos" : ", por eso no se registra otra vez"}.</p>}
+            {otro && <p className="text-xs text-destructive">Ya tiene {formatMoney(otro.Monto)} como {TIPOS[tipo].nombre} en este mes{registrar ? ": se sumarían los dos" : ", por eso no se registra otra vez"}.</p>}
+            {tipo === "C" && !enlazado && <p className="text-xs text-muted-foreground">La CTS se deposita en su cuenta CTS. Márquelo solo si va a usar ese dinero.</p>}
             {!registrar && enlazado && <p className="text-xs text-destructive">Se quitará el ingreso que registró esta boleta.</p>}
           </div>
           <DialogFooter className="gap-2 sm:gap-2">

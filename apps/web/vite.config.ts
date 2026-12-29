@@ -20,13 +20,14 @@ export default defineConfig({
       // Workbox guarda solo la aplicacion (archivos estaticos). Las respuestas de la API
       // NO se almacenan: son datos financieros.
       workbox: {
-        globPatterns: ["**/*.{js,css,html,png,woff2}"],
+        globPatterns: ["**/*.{js,css,html,png,webp,woff2}"],
         navigateFallbackDenylist: [/^\/api\//],
       },
       manifest: {
         name: "ControlFinanzas",
         short_name: "Finanzas",
         lang: "es",
+        id: "/",
         start_url: "/",
         display: "standalone",
         background_color: "#ffffff",

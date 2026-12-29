@@ -1,65 +1,49 @@
-import {
-  Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, HttpCode, Injectable,
-  NotFoundException, Param, ParseIntPipe, Patch, Post, UseGuards,
-} from '@nestjs/common';
-import { accesoUsuarioSchema, type AccesoUsuarioInput } from '@cf/shared';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { accesoUsuarioSchema, personaSchema, type AccesoUsuarioInput, type PersonaInput } from '@cf/shared';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ZodPipe } from '../common/pipes/zod.pipe';
-import { EventsService } from '../events/events.service';
 import type { Usuario } from '../usuarios/entities/usuario.entity';
-import { UsuariosService } from '../usuarios/usuarios.service';
-import { AccesosService } from './accesos.service';
+import { AdministracionService } from './administracion.service';
+import { AdministradorGuard } from './administrador.guard';
 
-@Injectable()
-export class AdministradorGuard implements CanActivate {
-  canActivate(ctx: ExecutionContext): boolean {
-    if (ctx.switchToHttp().getRequest<{ user?: Usuario }>().user?.Rol === 'A') return true;
-    throw new ForbiddenException('Solo un administrador puede ver esta sección');
-  }
-}
-
-/** /api/administracion: solicitudes, permisos por persona, ingresos y sesiones. */
+/** /api/administracion: solicitudes, personas con sus permisos, ingresos y sesiones. Las reglas estan en el servicio. */
 @Controller('administracion')
 @UseGuards(AdministradorGuard)
 export class AdministracionController {
-  constructor(
-    private readonly usuarios: UsuariosService,
-    private readonly accesos: AccesosService,
-    private readonly events: EventsService,
-  ) {}
+  constructor(private readonly administracion: AdministracionService) {}
 
   @Get()
-  async ver() {
-    const [usuarios, resumen, accesos] = await Promise.all([this.usuarios.listar(), this.accesos.resumen(), this.accesos.listar(90)]);
-    const de = new Map(resumen.map((r) => [r.UsuarioId, r]));
-    return {
-      usuarios: usuarios.map((u) => ({
-        Id: u.Id, Nombre: u.Nombre, Email: u.Email, FechaCreacion: u.FechaCreacion, Estado: u.Estado, Rol: u.Rol,
-        Bloqueados: u.Bloqueados?.split(',').filter(Boolean) ?? [],
-        UltimoIngreso: de.get(u.Id)?.Ultimo ?? null,
-        Sesiones: de.get(u.Id)?.Sesiones ?? 0,
-      })),
-      accesos,
-    };
+  ver(@CurrentUser() yo: Usuario) {
+    return this.administracion.ver(yo);
+  }
+
+  @Post('usuarios')
+  async crear(@Body(new ZodPipe(personaSchema)) dto: PersonaInput) {
+    return { Id: await this.administracion.crear(dto) };
   }
 
   @Patch('usuarios/:id')
   async cambiar(@CurrentUser() yo: Usuario, @Param('id', ParseIntPipe) id: number, @Body(new ZodPipe(accesoUsuarioSchema)) dto: AccesoUsuarioInput) {
-    // Asi siempre queda un administrador que pueda entrar
-    if (id === yo.Id) throw new ConflictException('No puede cambiar su propio acceso');
-    if (!(await this.usuarios.cambiarAcceso(id, dto))) throw new NotFoundException('Usuario no encontrado');
-    if (dto.Estado && dto.Estado !== 'A') await this.accesos.cerrar({ UsuarioId: id });
-    this.events.emitir(id, 'perfil'); // sus pantallas abiertas toman el cambio
+    await this.administracion.cambiar(yo, id, dto);
     return { mensaje: 'Acceso actualizado' };
+  }
+
+  @Delete('usuarios/:id')
+  async eliminar(@CurrentUser() yo: Usuario, @Param('id', ParseIntPipe) id: number) {
+    await this.administracion.eliminar(yo, id);
+    return { mensaje: 'Cuenta eliminada' };
   }
 
   @Post('sesiones/:id/cerrar')
   @HttpCode(200)
-  async cerrar(@Param('id', ParseIntPipe) id: number) {
-    const acceso = await this.accesos.porId(id);
-    if (!acceso) throw new NotFoundException('Sesión no encontrada');
-    await this.accesos.cerrar({ Id: id });
-    this.events.emitir(acceso.UsuarioId, 'perfil');
+  async cerrarSesion(@Param('id', ParseIntPipe) id: number) {
+    await this.administracion.cerrarSesion(id);
     return { mensaje: 'Sesión cerrada' };
+  }
+
+  @Delete('ingresos/:id')
+  async eliminarIngreso(@Param('id', ParseIntPipe) id: number) {
+    await this.administracion.eliminarIngreso(id);
+    return { mensaje: 'Registro eliminado' };
   }
 }

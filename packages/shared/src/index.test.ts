@@ -15,6 +15,9 @@ describe("neto y tarjetas", () => {
     expect(el(10, new Date(2026, 11, 10))).toBe(1); // el dia del corte aun es el periodo anterior
     expect(el(null, new Date(2026, 11, 28))).toBe(321);
     expect(consumoTarjeta({ Id: 1, DiaCorte: 31 }, [], new Date(2027, 2, 5)).desde).toEqual(new Date(2027, 2, 1)); // corte 28 feb
+    expect(consumoTarjeta({ Id: 1, DiaCorte: 10 }, lista, new Date(2027, 0, 20)).anterior).toEqual({ total: 320, desde: new Date(2026, 11, 11), hasta: new Date(2027, 0, 10) });
+    expect(consumoTarjeta({ Id: 1, DiaCorte: 31 }, [], new Date(2027, 2, 5)).anterior).toMatchObject({ desde: new Date(2027, 1, 1), hasta: new Date(2027, 1, 28) });
+    expect(consumoTarjeta({ Id: 1, DiaCorte: null }, lista, new Date(2027, 0, 20)).anterior.total).toBe(321);
   });
 });
 

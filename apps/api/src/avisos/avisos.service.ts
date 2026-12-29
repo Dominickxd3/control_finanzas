@@ -7,6 +7,7 @@ import { Between, In, Repository } from 'typeorm';
 import { calcularAvisos } from '@cf/shared';
 import { MetasAhorroService } from '../metas-ahorro/metas-ahorro.service';
 import { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
+import { listarTarjetas } from '../tarjetas/tarjetas.service';
 import { Transaccion } from '../transacciones/entities/transaccion.entity';
 import type { Usuario } from '../usuarios/entities/usuario.entity';
 import { UsuariosService } from '../usuarios/usuarios.service';
@@ -98,10 +99,15 @@ export class AvisosService implements OnApplicationBootstrap, OnApplicationShutd
         this.log.warn(`Usuario ${UsuarioId}, aviso omitido: ${mensaje(e)}`);
         return undefined;
       });
-    const mes = Between(new Date(ahora.getFullYear(), ahora.getMonth(), 1), new Date(ahora.getFullYear(), ahora.getMonth() + 1, 0, 23, 59, 59));
+    // Un año hacia atras: el monto por pagar depende del periodo de la tarjeta y de sus cuotas
+    const rango = Between(new Date(ahora.getFullYear() - 1, ahora.getMonth(), 1), new Date(ahora.getFullYear(), ahora.getMonth() + 1, 0, 23, 59, 59));
     const [transacciones, tarjetas, metas, plan] = await Promise.all([
-      parte(this.transacciones.find({ where: { UsuarioId, Fecha: mes }, relations: { categoria: true } })),
-      parte(this.tarjetas.find({ where: { UsuarioId } })),
+      parte(this.transacciones.find({
+        where: { UsuarioId, Fecha: rango }, relations: { categoria: true },
+        // TarjetaId no viene por defecto, y sin ella el correo no sabria cuanto pagar
+        select: { Id: true, Monto: true, Fecha: true, Descripcion: true, TarjetaId: true, categoria: { Id: true, Tipo: true } },
+      })),
+      parte(listarTarjetas(this.tarjetas, UsuarioId)),
       parte(this.metas.listar(UsuarioId)),
       parte(this.usuarios.planMensual(UsuarioId)),
     ]);

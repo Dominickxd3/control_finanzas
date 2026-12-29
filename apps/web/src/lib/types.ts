@@ -101,6 +101,8 @@ export interface PlanMensual {
 }
 
 export interface Boleta {
+  /** M: sueldo del mes (o sin dato), G: gratificacion, C: CTS */
+  Tipo?: "M" | "G" | "C";
   /** AAAA-MM */
   Mes: string;
   Ingresos: number;
@@ -121,11 +123,19 @@ export interface Tarjeta {
   Id: number;
   Banco: string;
   Alias: string;
-  Tipo: "C" | "D";
-  Ultimos4: string;
+  /** C credito, D debito, B billetera digital */
+  Tipo: "C" | "D" | "B";
+  /** null en las billeteras */
+  Ultimos4: string | null;
   Marca: "VISA" | "MASTERCARD" | "AMEX" | null;
   Moneda: "PEN" | "USD";
   LineaCredito: number | null;
   DiaCorte: number | null;
   DiaPago: number | null;
+  /** Billeteras: la tarjeta de donde sale el dinero */
+  VinculadaId?: number | null;
+  /** Billeteras con saldo propio: todo lo que se le ha puesto (ver saldoBilletera) */
+  Fondos?: number | null;
+  /** Los que tuvo antes de renovarla: sus estados antiguos los llevan */
+  NumerosAnteriores?: string[];
 }

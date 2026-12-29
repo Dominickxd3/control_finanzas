@@ -7,7 +7,7 @@ import { Campana } from "@/components/layout/campana";
 import { BotonTema } from "@/components/layout/boton-tema";
 import { useUI } from "@/lib/ui-store";
 
-const ANCHOS = { "--sidebar-width": "248px", "--sidebar-width-icon": "64px" } as CSSProperties;
+const ANCHOS = { "--sidebar-width": "calc(248px + env(safe-area-inset-left))", "--sidebar-width-icon": "calc(64px + env(safe-area-inset-left))" } as CSSProperties;
 
 /* ============================================================================
    APPELLADO PRINCIPAL (AppShell) - shell con shadcn/ui Sidebar
@@ -34,9 +34,9 @@ export default function AppShell({
     <SidebarProvider open={menuAbierto} onOpenChange={setMenuAbierto} style={ANCHOS} className="overflow-x-clip">
       <AppSidebar />
 
-      <SidebarInset>
+      <SidebarInset className="min-w-0">
         {/* ======= Header movil (<768px): abre el drawer y muestra la marca ======= */}
-        <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-border bg-card/90 px-4 backdrop-blur-md md:hidden">
+        <header className="sticky top-0 z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 border-b border-border bg-card/90 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur-md md:hidden">
           <SidebarTrigger className="h-12 w-12" aria-label="Abrir menú" />
           <Separator orientation="vertical" className="h-5 data-[orientation=vertical]:self-center" />
           <span className="truncate text-sm font-semibold text-foreground">
@@ -47,7 +47,7 @@ export default function AppShell({
         </header>
 
         {/* ======= Contenido principal ======= */}
-        <div className="flex w-full flex-1 flex-col px-4 pb-32 pt-4 sm:px-6 md:pb-6">
+        <div className="flex w-full flex-1 flex-col pt-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(8rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] md:pt-[calc(1rem+env(safe-area-inset-top))] md:pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:pl-6">
           {children}
         </div>
       </SidebarInset>

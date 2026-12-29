@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Put, Query } from '@nestjs/common';
 import { boletaSchema, type BoletaInput } from '@cf/shared';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ZodPipe } from '../common/pipes/zod.pipe';
@@ -21,7 +21,8 @@ export class BoletasController {
   }
 
   @Delete(':mes')
-  eliminar(@CurrentUser() usuario: Usuario, @Param('mes') mes: string) {
-    return this.service.eliminar(usuario.Id, mes);
+  eliminar(@CurrentUser() usuario: Usuario, @Param('mes') mes: string, @Query('tipo') tipo = 'M') {
+    if (tipo !== 'M' && tipo !== 'G' && tipo !== 'C') throw new BadRequestException('Tipo de boleta no válido');
+    return this.service.eliminar(usuario.Id, mes, tipo);
   }
 }

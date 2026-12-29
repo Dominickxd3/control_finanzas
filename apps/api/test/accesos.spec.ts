@@ -10,6 +10,7 @@ import type { FindOperator } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AccesosService } from '../src/accesos/accesos.service';
 import { AdministracionController } from '../src/accesos/administracion.controller';
+import { AdministracionService } from '../src/accesos/administracion.service';
 import { Acceso } from '../src/accesos/entities/acceso.entity';
 import { configurarApp } from '../src/app.setup';
 import { AuthController } from '../src/auth/auth.controller';
@@ -36,10 +37,11 @@ const cumple = (f: Fila, w: object = {}) =>
 
 function tabla(porDefecto: () => object) {
   const filas: Fila[] = [];
+  let ultimo = 0;
   return {
     filas,
     create: (x: object) => x,
-    save: async (x: object) => { const f = { Id: filas.length + 1, ...porDefecto(), ...x } as Fila; filas.push(f); return { ...f }; },
+    save: async (x: object) => { const f = { Id: ++ultimo, ...porDefecto(), ...x } as Fila; filas.push(f); return { ...f }; },
     find: async ({ where, order, take }: { where?: object; order?: { Id?: string }; take?: number } = {}) => {
       const r = filas.filter((f) => cumple(f, where)).map((f) => ({ ...f }));
       return (order?.Id === 'DESC' ? r.reverse() : r).slice(0, take);
@@ -47,11 +49,14 @@ function tabla(porDefecto: () => object) {
     findOne: async ({ where }: { where: object }) => { const f = filas.find((x) => cumple(x, where)); return f ? { ...f } : null; },
     findOneBy: async (where: object) => { const f = filas.find((x) => cumple(x, where)); return f ? { ...f } : null; },
     update: async (where: object, datos: object) => { const r = filas.filter((f) => cumple(f, where)); r.forEach((f) => Object.assign(f, datos)); return { affected: r.length }; },
+    delete: async (where: object) => { const i = filas.findIndex((f) => cumple(f, where)); if (i >= 0) filas.splice(i, 1); return { affected: i >= 0 ? 1 : 0 }; },
   };
 }
 
 const usuarios = tabla(() => ({ Estado: 'P', Rol: 'U', Bloqueados: null, FechaCreacion: new Date() }));
 const accesos = tabla(() => ({ Fecha: new Date(), Latitud: null, Longitud: null, SinUbicacion: null, CerradaEn: null }));
+
+const boletas = { countBy: vi.fn(async () => 0) };
 
 let app: NestFastifyApplication;
 let base: string;
@@ -69,10 +74,10 @@ beforeAll(async () => {
     ],
     controllers: [AuthController, AdministracionController, TarjetasController],
     providers: [
-      AuthService, AccesosService, GoogleService, JwtStrategy, UsuariosService,
+      AuthService, AccesosService, AdministracionService, GoogleService, JwtStrategy, UsuariosService,
       { provide: TarjetasService, useValue: { listar: async () => [], crear: async () => ({ Id: 1 }) } },
       { provide: getRepositoryToken(Usuario), useValue: usuarios },
-      { provide: getRepositoryToken(Boleta), useValue: {} },
+      { provide: getRepositoryToken(Boleta), useValue: boletas },
       { provide: getRepositoryToken(Acceso), useValue: accesos },
       { provide: APP_GUARD, useClass: JwtAuthGuard },
     ],
@@ -167,6 +172,46 @@ describe('control de accesos', () => {
     expect(usuarios.filas[2]).toMatchObject({ Email: luis.email, Nombre: 'Luis', Estado: 'P' });
     Object.assign(usuarios.filas[2], { Estado: 'A' });
     expect((await google(firmar(luis))).json.user.nombre).toBe('Luis');
+  });
+
+  it('el administrador crea, corrige y elimina cuentas', async () => {
+    admin = (await entrar('Jefe')).json.accessToken;
+    const nueva = { ...cuenta('Rosa'), Rol: 'U', Bloqueados: ['reportes'] };
+    const crear = (body: object) => pedir('/administracion/usuarios', { token: admin, body });
+    const { status, json: { Id } } = await crear(nueva);
+    expect(status).toBe(201);
+    expect((await crear(nueva)).status).toBe(409); // el correo ya existe
+    expect((await crear({ ...nueva, Email: 'otra@ejemplo.test', Password: '123' })).status).toBe(400);
+    const rosa = (await entrar('Rosa')).json.accessToken; // entra sin esperar aprobacion
+    expect((await pedir('/auth/perfil', { token: rosa })).json).toMatchObject({ nombre: 'Rosa', bloqueados: ['reportes'] });
+    expect((await pedir('/administracion/usuarios', { token: rosa, body: { ...nueva, Email: 'x@ejemplo.test' } })).status).toBe(403);
+
+    const cambiar = (id: number, body: object) => pedir(`/administracion/usuarios/${id}`, { token: admin, method: 'PATCH', body });
+    expect((await cambiar(Id, { Email: cuenta('Jefe').Email })).status).toBe(409);
+    expect((await cambiar(Id, { Nombre: 'Rosa Luz', Email: nueva.Email })).status).toBe(200);
+    expect((await pedir('/auth/perfil', { token: rosa })).json.nombre).toBe('Rosa Luz');
+    expect((await cambiar(Id, { Password: 'otra-clave' })).status).toBe(200); // cierra lo que tenia abierto
+    expect((await pedir('/auth/perfil', { token: rosa })).status).toBe(401);
+    expect((await entrar('Rosa')).status).toBe(401);
+    expect((await cambiar(1, { Nombre: 'Jefa' })).status).toBe(200); // lo suyo: el nombre si, el acceso no
+    expect((await cambiar(1, { Password: 'otra-clave' })).status).toBe(409);
+    expect((await cambiar(99, { Nombre: 'Nadie' })).status).toBe(404);
+
+    const eliminar = (ruta: string) => pedir(`/administracion/${ruta}`, { token: admin, method: 'DELETE' });
+    expect((await eliminar('usuarios/1')).status).toBe(409);
+    boletas.countBy.mockResolvedValueOnce(2);
+    expect((await eliminar(`usuarios/${Id}`)).json.message).toContain('Bloquéela');
+    vi.spyOn(usuarios, 'delete').mockRejectedValueOnce(Object.assign(new Error('FK'), { number: 547 }));
+    expect((await eliminar(`usuarios/${Id}`)).status).toBe(409);
+    expect(usuarios.filas.some((u) => u.Id === Id)).toBe(true);
+    expect((await eliminar(`usuarios/${Id}`)).status).toBe(200);
+    expect(usuarios.filas.some((u) => u.Id === Id)).toBe(false);
+    expect((await eliminar(`usuarios/${Id}`)).status).toBe(404);
+
+    const { sesionActual } = (await pedir('/administracion', { token: admin })).json;
+    expect((await eliminar(`ingresos/${sesionActual}`)).status).toBe(409); // sigue abierta
+    expect((await eliminar('ingresos/1')).status).toBe(200);
+    expect(accesos.filas.some((a) => a.Id === 1)).toBe(false);
   });
 
   it('sin el script 010 no crea cuentas', async () => {

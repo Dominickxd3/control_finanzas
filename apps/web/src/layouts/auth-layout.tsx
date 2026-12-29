@@ -6,7 +6,7 @@ import { Ilustracion } from "@/components/auth/ilustracion";
 export default function AuthLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <main className="grid min-h-dvh bg-background lg:h-dvh lg:grid-cols-2">
-      <section className="flex min-w-0 flex-col px-6 pt-8 pb-5 lg:overflow-y-auto">
+      <section className="flex min-w-0 flex-col pt-[calc(2rem+env(safe-area-inset-top))] pr-[max(1.5rem,env(safe-area-inset-right))] pb-[calc(1.25rem+env(safe-area-inset-bottom))] pl-[max(1.5rem,env(safe-area-inset-left))] lg:overflow-y-auto">
         <div className="mb-6 flex items-center gap-3">
           <span className="flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
             <TrendingUp className="size-6" aria-hidden="true" />

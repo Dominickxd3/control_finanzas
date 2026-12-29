@@ -10,6 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AbonoDialog } from "@/components/ahorros/meta-form";
 import { Anillo } from "@/components/ahorros/anillo";
+import { ProximosPagos } from "@/components/tarjetas/por-pagar";
 import { Wallet } from "@/components/tarjetas/wallet";
 import { useReabrir } from "@/lib/borrador";
 import { TransaccionForm } from "@/components/transacciones/transaccion-form";
@@ -19,14 +20,14 @@ import { confirmar } from "@/lib/confirmar";
 import { useAuth } from "@/lib/auth";
 import { mensajeError, useCategorias, useMetas, usePlanMensual, useRefrescar, useTarjetas, useTransacciones } from "@/lib/data";
 import { formatDate, formatMoney, parseDate } from "@/lib/format";
-import { proximaFecha, proximoDia, variacion, rango } from "@/lib/periodo";
+import { variacion, rango } from "@/lib/periodo";
 import { limiteGasto } from "@/lib/plan";
 import { useUI, type Periodo } from "@/lib/ui-store";
 import type { MetaAhorro, Transaccion } from "@/lib/types";
 
 /* ============================================================================
    PANEL PRINCIPAL: indicadores, flujo de caja, categorias, movimientos,
-   tarjetas, vencimientos y metas. Ocupa todo el ancho disponible.
+   tarjetas, proximos pagos y metas. Ocupa todo el ancho disponible.
 ============================================================================ */
 
 type Filtro = "todos" | "I" | "G";
@@ -164,15 +165,11 @@ export default function Inicio() {
     [transacciones, filtro],
   );
 
-  const vencimientos = (tarjetas ?? [])
-    .filter((t) => t.Tipo === "C" && t.DiaPago)
-    .sort((a, b) => proximoDia(a.DiaPago!).getTime() - proximoDia(b.DiaPago!).getTime());
-
   async function eliminar(t: Transaccion) {
     if (!(await confirmar("¿Eliminar movimiento?", `${t.Descripcion || t.categoria?.Nombre || "Movimiento"} · ${formatMoney(t.Monto)} · ${formatDate(t.Fecha)}. No se puede deshacer.`))) return;
     try {
       await apiRequest(`/transacciones/${t.Id}`, { method: "DELETE", token });
-      toast.success("Movimiento eliminado");
+      toast.success("Movimiento eliminado", { description: `${t.Descripcion || t.categoria?.Nombre || "Sin descripción"} · ${formatMoney(t.Monto)}` });
       await refrescar("transacciones");
     } catch (err) {
       toast.error(mensajeError(err, "No se pudo eliminar"));
@@ -220,6 +217,8 @@ export default function Inicio() {
             <Indicador icono={PiggyBank} titulo="Ahorrado en metas" valor={ahorrado}
               nota={`${metas.length} meta${metas.length === 1 ? "" : "s"}`} />
           </section>
+
+          <ProximosPagos tarjetas={tarjetas ?? []} />
 
           {limite ? <DelMes limite={limite} gastado={meses[11].gastos} /> : null}
 
@@ -333,19 +332,6 @@ export default function Inicio() {
                 <Vacio texto="Aún no tiene tarjetas." />
               ) : (
                 <Wallet tarjetas={tarjetas} />
-              )}
-              {vencimientos.length > 0 && (
-                <div>
-                  <h3 className="t-nota text-muted-foreground">Próximos vencimientos</h3>
-                  <ul className="divide-y divide-border">
-                    {vencimientos.slice(0, 3).map((t) => (
-                      <li key={t.Id} className="flex h-10 items-center justify-between gap-2">
-                        <span className="t-nota truncate">{t.Alias} · •••• {t.Ultimos4}</span>
-                        <span className="t-nota font-medium">{proximaFecha(t.DiaPago!)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
               )}
             </Panel>
 

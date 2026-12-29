@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aliasSinBanco, colorBanco, disenoTarjeta, fondoTarjeta, productoDe } from "./bancos";
+import { aliasSinBanco, colorBanco, disenoTarjeta, fondoTarjeta, productoDe, tarjetaDelArchivo } from "./bancos";
 import { iconoCategoria } from "./categorias";
 import { armarReporte } from "./reporte";
 import { leerSSE } from "./events";
@@ -102,9 +102,22 @@ describe("plan del mes y avisos", () => {
     expect(ids({ plan: { Ingreso: null, Gasto: null }, transacciones: [mov("G", 5)] })).toEqual(["plan-2026-12"]);
     expect(ids({ transacciones: [mov("G", 5)] })).toEqual([]); // el plan no cargo
   });
-  it("tarjeta por vencer hasta 5 dias antes, tambien al cambiar de ano", () => {
+  it("tarjeta: resumen a los 7 dias, aviso a los 3 y el mismo dia, tambien al cambiar de ano", () => {
     const t = (DiaPago: number, Tipo = "C") => ({ Id: DiaPago, Tipo, DiaPago, Banco: "B", Alias: "A", Ultimos4: "1" }) as Tarjeta;
-    expect(ids({ tarjetas: [t(28), t(2), t(3), t(29, "D")] })).toEqual(["pago-28-2026-12", "pago-2-2027-1"]);
+    expect(ids({ tarjetas: [t(28), t(31), t(29, "D")] })).toEqual(["pago-28-2026-12-0", "pago-31-2026-12-3"]);
+    expect(ids({ tarjetas: [t(4), t(3), t(5)] })).toEqual(["pagos-proximos-2027-01-03"]);
+    expect(ids({ tarjetas: [t(5)] })).toEqual([]);
+    // Un pago genera tres claves en toda la semana: tres avisos, no uno por dia
+    const claves = new Set(Array.from({ length: 12 }, (_, i) => ids({ tarjetas: [t(5)] }, new Date(2026, 11, 25 + i))).flat());
+    expect([...claves]).toEqual(["pagos-proximos-2027-01-05", "pago-5-2027-1-3", "pago-5-2027-1-0"]);
+  });
+  it("tarjeta: dice cuanto falta y calla si ya se pago", () => {
+    const tarjetas = [{ Id: 1, Tipo: "C", DiaCorte: 25, DiaPago: 12, Banco: "BCP", Alias: "A", Ultimos4: "2468" } as Tarjeta];
+    const transacciones = [{ ...mov("G", 100.2), TarjetaId: 1, Descripcion: "UBER" }] as Transaccion[];
+    const el = (f: Date, pagos = {}) => calcularAvisos({ tarjetas, transacciones, pagos }, f);
+    expect(el(new Date(2027, 0, 5))[0].titulo).toContain("100.20");
+    expect(el(new Date(2027, 0, 9), { "1:2027-01-12": 0.2 })[0].detalle).toContain("100.00");
+    expect(el(new Date(2027, 0, 12), { "1:2027-01-12": 100.2 })).toEqual([]);
   });
   it("metas cumplidas, por vencer y vencidas", () => {
     const m = (Id: number, Progreso: number, FechaLimite: string | null) => ({ Id, Nombre: "M", MontoObjetivo: 10, MontoActual: 1, Progreso, FechaLimite }) as MetaAhorro;
@@ -121,5 +134,29 @@ describe("periodos", () => {
   it("no inventa una variacion sin datos previos", () => {
     expect(variacion(100, 0)).toBeNull();
     expect(variacion(150, 100)).toBe(50);
+  });
+});
+
+describe("tarjeta del archivo", () => {
+  const t = (Id: number, Tipo: "C" | "D" | "B", Ultimos4: string | null, Banco = "BCP") => ({ Id, Tipo, Ultimos4, Banco });
+  const [oro, clasica, ahorro, otro, yape] = [t(1, "C", "1111"), t(2, "C", "2222"), t(3, "D", "3333"), t(4, "D", "4444", "Interbank"), t(5, "B", null, "Yape")];
+  const todas = [oro, clasica, ahorro, otro, yape];
+  const de = (textos: string[], elegida = oro, lista = todas) => { const r = tarjetaDelArchivo(textos, lista, elegida); return r && [r.tarjeta.Id, r.segura]; };
+  it("la reconoce por sus digitos, no por los que nombra un movimiento", () => {
+    expect(de(["Estado de Cuenta Tarjeta Visa", "4000-00XX-XXXX-2222 28/09/26 25/10/26"])).toEqual([2, true]);
+    expect(de(["03/12/2026 PAGO TARJETA ****2222 80.00", "PAGO ****2222 80.00"])).toBeNull();
+    expect(de(["4000-00XX-XXXX-9999"])).toBeNull(); // no esta en el Wallet
+    expect(de(["****2222"], oro, [oro, clasica, t(6, "D", "2222")])).toBeNull(); // dos con los mismos digitos
+  });
+  it("reconoce la que se renovo por su numero anterior, y el actual manda", () => {
+    const renovada = { ...clasica, Id: 8, Ultimos4: "8888", NumerosAnteriores: ["9999", "1111"] };
+    expect(de(["****9999"], oro, [oro, renovada])).toEqual([8, true]);
+    expect(de(["****1111"], renovada, [oro, renovada])).toEqual([1, true]);
+  });
+  it("una cuenta de ahorros va a la de debito de su banco, si es una sola", () => {
+    const textos = ["Estado de Cuenta de Ahorros Cuenta Digital BCP", "05DIC PAGO ****2222 9.00"];
+    expect([de(textos), de(textos, ahorro)]).toEqual([[3, false], [3, false]]);
+    expect(de(textos, oro, [...todas, t(7, "D", "7777")])).toBeNull();
+    expect(de(["Estado de Cuenta de Ahorros"])).toBeNull();
   });
 });

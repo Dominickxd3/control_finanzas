@@ -94,7 +94,7 @@ export function MetaDialog({ meta, open, onOpenChange, token, onSaved }: MetaDia
     setSaving(true);
     try {
       await apiRequest(meta ? `/metas-ahorro/${meta.Id}` : "/metas-ahorro", { method: meta ? "PATCH" : "POST", body: payload, token });
-      toast.success(meta ? "Meta actualizada" : "Meta creada");
+      toast.success(meta ? "Meta actualizada" : "Meta creada", { description: payload.Nombre });
       onSaved();
       onOpenChange(false);
     } catch (err) {
@@ -106,7 +106,7 @@ export function MetaDialog({ meta, open, onOpenChange, token, onSaved }: MetaDia
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-seguro overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{meta ? "Editar meta" : "Nueva meta de ahorro"}</DialogTitle>
           <DialogDescription>
@@ -230,7 +230,7 @@ export function AbonoDialog({ meta, open, onOpenChange, token, onSaved }: AbonoP
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-seguro overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Abonar a la meta</DialogTitle>
           <DialogDescription>

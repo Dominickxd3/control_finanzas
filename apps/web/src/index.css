@@ -192,6 +192,10 @@
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom);
   }
+  /* Alto maximo de un dialogo centrado sin quedar bajo el notch ni la barra de gestos */
+  .max-h-seguro {
+    max-height: calc(100dvh - 2 * max(env(safe-area-inset-top), env(safe-area-inset-bottom)));
+  }
 
   /* Fondo general: blanco plano */
   .bg-app {
@@ -221,4 +225,12 @@
       linear-gradient(to bottom, rgb(39 39 42 / 0.12) 1px, transparent 1px);
     background-size: 8px 8px;
   }
+}
+
+/* Graficos del Wallet con el color de la tarjeta elegida (--tarjeta-base). La claridad se acota para que se lea en cada tema */
+.color-tarjeta {
+  --tarjeta: oklch(from var(--tarjeta-base) clamp(0.38, l, 0.58) c h);
+}
+.dark .color-tarjeta {
+  --tarjeta: oklch(from var(--tarjeta-base) clamp(0.68, l, 0.82) c h);
 }

@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
-import type { FiltrosTransaccion, ImportarInput, TransaccionInput } from '@cf/shared';
+import { In, IsNull, Not, Repository, type EntityManager } from 'typeorm';
+import type { FiltrosTransaccion, ImportarInput, MoverInput, TransaccionInput } from '@cf/shared';
 import { exigirScript, faltaColumna } from '../common/columna';
 import { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
 import { diaLocal } from '../common/fecha';
@@ -89,18 +89,72 @@ export class TransaccionesService {
   }
 
   /** Guarda todos los gastos del estado de cuenta o ninguno. */
-  async importar(usuarioId: number, { TarjetaId, Movimientos }: ImportarInput): Promise<{ guardados: number }> {
-    await this.exigirTarjeta(usuarioId, TarjetaId);
-    await this.transaccionesRepository.manager
+  async importar(usuarioId: number, { TarjetaId, Movimientos }: ImportarInput): Promise<{ guardados: number; Ids: number[] }> {
+    const medio = (d: { TarjetaId?: number | null }) => d.TarjetaId ?? TarjetaId;
+    const ids = [...new Set(Movimientos.map(medio))];
+    const medios = await this.tarjetasRepository.find({ where: { Id: In(ids), UsuarioId: usuarioId }, select: { Id: true, Tipo: true } });
+    if (medios.length !== ids.length) throw new NotFoundException('Tarjeta no encontrada');
+    const Ids = await this.transaccionesRepository.manager
       .transaction(async (m) => {
-        const filas = Movimientos.map((d) =>
+        const filas = Movimientos.map(({ TarjetaId: _t, ...d }) =>
           this.transaccionesRepository.create({ ...d, UsuarioId: usuarioId, Fecha: diaLocal(d.Fecha), Descripcion: d.Descripcion || null }),
         );
-        const guardadas = await m.save(Transaccion, filas);
-        await m.update(Transaccion, { Id: In(guardadas.map((g) => g.Id)), UsuarioId: usuarioId }, { TarjetaId });
+        const guardadas = await m.save(Transaccion, filas, { chunk: 200 }); // SQL Server admite 2100 parametros por consulta
+        for (const { Id, Tipo } of medios) {
+          const suyos = Movimientos.flatMap((d, i) => (medio(d) === Id ? [i] : []));
+          await m.update(Transaccion, { Id: In(suyos.map((i) => guardadas[i].Id)), UsuarioId: usuarioId }, { TarjetaId: Id });
+          // El saldo anotado ya incluia estos gastos pasados: se compensa para que no cambie
+          if (Tipo === 'B') {
+            const total = Math.round(suyos.reduce((s, i) => s + Movimientos[i].Monto, 0) * 100) / 100;
+            await m.increment(Tarjeta, { Id, UsuarioId: usuarioId, Fondos: Not(IsNull()) }, 'Fondos', total);
+          }
+        }
+        return guardadas.map((g) => g.Id);
       })
       .catch((e) => exigirScript(e, SCRIPT));
-    return { guardados: Movimientos.length };
+    return { guardados: Movimientos.length, Ids };
+  }
+
+  /** Deshace una importacion: elimina todos o ninguno. */
+  async retirar(usuarioId: number, Ids: number[]): Promise<{ retirados: number }> {
+    const retirados = await this.transaccionesRepository.manager
+      .transaction(async (m) => {
+        const suyos = await m.find(Transaccion, { where: { Id: In(Ids), UsuarioId: usuarioId }, select: { Id: true, Monto: true, TarjetaId: true } });
+        if (!suyos.length) return 0;
+        await this.compensarFondos(m, usuarioId, suyos);
+        await m.delete(Transaccion, { Id: In(suyos.map((t) => t.Id)), UsuarioId: usuarioId });
+        return suyos.length;
+      })
+      .catch((e) => exigirScript(e, SCRIPT));
+    return { retirados };
+  }
+
+  /** Pasa a una tarjeta lo que se importo en otra. Conserva categorias y montos. */
+  async mover(usuarioId: number, { Ids, TarjetaId }: MoverInput): Promise<{ movidos: number }> {
+    if (!(await this.tarjetasRepository.existsBy({ Id: TarjetaId, UsuarioId: usuarioId, Tipo: In(['C', 'D']) }))) {
+      throw new NotFoundException('Tarjeta no encontrada');
+    }
+    const movidos = await this.transaccionesRepository.manager
+      .transaction(async (m) => {
+        const suyos = await m.find(Transaccion, { where: { Id: In(Ids), UsuarioId: usuarioId }, select: { Id: true, Monto: true, TarjetaId: true } });
+        if (!suyos.length) return 0;
+        await this.compensarFondos(m, usuarioId, suyos);
+        await m.update(Transaccion, { Id: In(suyos.map((t) => t.Id)), UsuarioId: usuarioId }, { TarjetaId });
+        return suyos.length;
+      })
+      .catch((e) => exigirScript(e, SCRIPT));
+    return { movidos };
+  }
+
+  /** Al importar en una billetera con saldo anotado se le sumo el gasto; al sacarlo se le resta, y su saldo no cambia. */
+  private async compensarFondos(m: EntityManager, usuarioId: number, gastos: Transaccion[]): Promise<void> {
+    const totales = new Map<number, number>();
+    for (const g of gastos) if (g.TarjetaId) totales.set(g.TarjetaId, (totales.get(g.TarjetaId) ?? 0) + g.Monto);
+    if (!totales.size) return;
+    const billeteras = await m.find(Tarjeta, { where: { Id: In([...totales.keys()]), UsuarioId: usuarioId, Tipo: 'B' }, select: { Id: true } });
+    for (const { Id } of billeteras) {
+      await m.decrement(Tarjeta, { Id, UsuarioId: usuarioId, Fondos: Not(IsNull()) }, 'Fondos', Math.round(totales.get(Id)! * 100) / 100);
+    }
   }
 
   async actualizar(usuarioId: number, id: number, dto: Partial<TransaccionInput>) {

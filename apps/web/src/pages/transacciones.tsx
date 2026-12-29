@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { ArrowDownRight, ArrowUpRight, List, Pencil, Plus, ReceiptText, Trash2 } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, List, Pencil, Plus, ReceiptText, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { Encabezado, Estado, Segmentos } from "@/components/comun";
+import { FiltroMes } from "@/components/filtro-mes";
 import { IconoCategoria } from "@/components/icono-categoria";
-import { PlanMes } from "@/components/plan-mes";
+import { PlanMes, ResumenPeriodo } from "@/components/plan-mes";
+import { GastoPorTarjeta, SIN_TARJETA } from "@/components/transacciones/gasto-tarjeta";
 import { TransaccionForm, type BorradorTransaccion } from "@/components/transacciones/transaccion-form";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -19,6 +21,7 @@ import { mensajeError, useCategorias, useRefrescar, useTarjetas, useTransaccione
 import { nombreTarjeta } from "@/lib/bancos";
 import { useReabrir } from "@/lib/borrador";
 import { formatDate, formatMoney } from "@/lib/format";
+import { mesDe, useFiltroMes } from "@/lib/filtro-mes";
 import type { Transaccion } from "@/lib/types";
 
 /* ============================================================================
@@ -32,15 +35,22 @@ type FilaProps = { t: Transaccion; tarjeta?: string; indice: number; cuantas: nu
 
 export default function TransaccionesPage() {
   const { token } = useAuth();
-  const movil = useIsMobile();
+  const movil = useIsMobile(1024); // en tablet, con el menu abierto, la tabla no cabe
   const qTx = useTransacciones();
   const qCat = useCategorias();
   const { data: tarjetas = [] } = useTarjetas();
   const navigate = useNavigate();
-  const pagarCon = (useLocation().state as { tarjetaId?: number } | null)?.tarjetaId;
+  /** Del Wallet llega la tarjeta; de Reportes, la categoria y el periodo que se estaban viendo */
+  const entrada = useLocation().state as { tarjetaId?: number; categoria?: string; clave?: string } | null;
+  const pagarCon = entrada?.tarjetaId;
+  const [categoria, setCategoria] = useState(entrada?.categoria ?? null);
+  const [medio, setMedio] = useState<number | null>(null);
   const refrescar = useRefrescar();
   const transacciones = useMemo(() => qTx.data ?? [], [qTx.data]);
   const [filtro, setFiltro] = useState<Filtro>("TODAS");
+  const periodo = useFiltroMes(transacciones, entrada?.clave);
+  const { anio, nombre: nombreMes, clave } = periodo;
+  const delMes = useMemo(() => transacciones.filter((t) => mesDe(t).startsWith(clave)), [transacciones, clave]);
   const loading = qTx.isLoading || qCat.isLoading;
   const fallo = qTx.error ?? qCat.error;
   const cargar = () => refrescar("transacciones", "categorias");
@@ -62,24 +72,27 @@ export default function TransaccionesPage() {
     if (!(await confirmar("¿Eliminar movimiento?", `${nombre} · ${formatMoney(item.Monto)} · ${formatDate(item.Fecha)}. No se puede deshacer.`))) return;
     try {
       await apiRequest(`/transacciones/${item.Id}`, { method: "DELETE", token });
-      toast.success("Transacción eliminada");
+      toast.success("Transacción eliminada", { description: `${item.Descripcion || item.categoria?.Nombre || "Sin descripción"} · ${formatMoney(item.Monto)}` });
       await cargar();
     } catch (err) {
       toast.error(mensajeError(err, "No se pudo eliminar"));
     }
   }
 
+  const conTarjeta = new Map(tarjetas.map((t) => [t.Id, nombreTarjeta(t)]));
+  const delMedio = useMemo(
+    () => (medio === null ? delMes : delMes.filter((t) => t.categoria?.Tipo === "G" && (tarjetas.some((x) => x.Id === t.TarjetaId) ? t.TarjetaId : SIN_TARJETA) === medio)),
+    [delMes, medio, tarjetas],
+  );
   const visibles = useMemo(
-    () => (filtro === "TODAS" ? transacciones : transacciones.filter((t) => t.categoria?.Tipo === filtro)),
-    [transacciones, filtro],
+    () => delMedio.filter((t) => (filtro === "TODAS" || t.categoria?.Tipo === filtro) && (!categoria || t.categoria?.Nombre === categoria)),
+    [delMedio, filtro, categoria],
   );
   const total = useMemo(
     () => visibles.reduce((acc, t) => acc + (t.categoria?.Tipo === "I" ? t.Monto : -t.Monto), 0),
     [visibles],
   );
-  const cuantas = (tipo: "I" | "G") => transacciones.filter((t) => t.categoria?.Tipo === tipo).length;
-
-  const conTarjeta = new Map(tarjetas.map((t) => [t.Id, nombreTarjeta(t)]));
+  const cuantas = (tipo: "I" | "G") => delMedio.filter((t) => t.categoria?.Tipo === tipo).length;
 
   const acciones = (t: Transaccion, indice: number) => ({
     t,
@@ -107,19 +120,34 @@ export default function TransaccionesPage() {
         }
       />
 
-      {!loading && !fallo && <PlanMes transacciones={transacciones} />}
+      {!loading && !fallo && (periodo.esActual
+        ? <PlanMes transacciones={transacciones} />
+        : <ResumenPeriodo key={clave} transacciones={delMes} titulo={nombreMes || `Todo ${anio}`} />)}
 
+      {!loading && !fallo && (
+        <GastoPorTarjeta transacciones={delMes} tarjetas={tarjetas} elegida={medio} onElegir={(id) => { setMedio(id); if (id !== null) setFiltro("TODAS"); }} />
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 max-sm:*:w-full">
       <Segmentos
         etiqueta="Tipo"
-        className="sm:self-start"
         opciones={[
-          { valor: "TODAS", etiqueta: `Todas (${transacciones.length})`, icono: List },
+          { valor: "TODAS", etiqueta: `Todas (${delMedio.length})`, icono: List },
           { valor: "I", etiqueta: `Ingresos (${cuantas("I")})`, icono: ArrowUpRight },
           { valor: "G", etiqueta: `Gastos (${cuantas("G")})`, icono: ArrowDownRight },
         ]}
         valor={filtro}
         onChange={setFiltro}
       />
+        <FiltroMes filtro={periodo} />
+      </div>
+      {(categoria || medio !== null) && (
+        <div role="group" aria-label="Filtros aplicados" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          Viendo solo
+          {categoria && <Button variant="outline" className="h-11 px-4" aria-label={`Quitar ${categoria}`} onClick={() => setCategoria(null)}>{categoria} <X /></Button>}
+          {medio !== null && <Button variant="outline" className="h-11 px-4" aria-label={`Quitar ${conTarjeta.get(medio) ?? "Sin tarjeta"}`} onClick={() => setMedio(null)}>{conTarjeta.get(medio) ?? "Sin tarjeta"} <X /></Button>}
+        </div>
+      )}
 
       {loading ? (
         <div className="space-y-2">
@@ -133,10 +161,10 @@ export default function TransaccionesPage() {
       ) : visibles.length === 0 ? (
         <Card className="entra items-center gap-3 p-10 text-center text-muted-foreground">
           <ReceiptText className="size-10" aria-hidden="true" />
-          No hay transacciones para mostrar.
+          No hay transacciones en {nombreMes.toLowerCase() || anio}.
         </Card>
       ) : movil ? (
-        <ul key={filtro} className="flex flex-col gap-2">
+        <ul key={filtro + clave} className="flex flex-col gap-2">
           <AnimatePresence>
             {visibles.map((t, i) => <FilaMovil key={t.Id} {...acciones(t, i)} />)}
           </AnimatePresence>
@@ -148,13 +176,13 @@ export default function TransaccionesPage() {
               <tr className="text-left text-xs [&>th]:h-10 [&>th]:border-b [&>th]:border-border [&>th]:bg-muted [&>th]:px-4 [&>th]:font-semibold">
                 <th className="w-32 rounded-tl-xl">Fecha</th>
                 <th>Descripción</th>
-                <th className="hidden w-48 lg:table-cell">Categoría</th>
-                <th className="hidden w-32 lg:table-cell">Tipo</th>
+                <th className="hidden w-48 xl:table-cell">Categoría</th>
+                <th className="hidden w-32 xl:table-cell">Tipo</th>
                 <th className="w-40 text-right!">Importe</th>
                 <th className="w-28 rounded-tr-xl"><span className="sr-only">Acciones</span></th>
               </tr>
             </thead>
-            <tbody key={filtro} className="divide-y divide-border">
+            <tbody key={filtro + clave} className="divide-y divide-border">
               <AnimatePresence>
                 {visibles.map((t, i) => <Fila key={t.Id} {...acciones(t, i)} />)}
               </AnimatePresence>
@@ -200,14 +228,14 @@ function Fila(props: FilaProps) {
             <p className="truncate font-medium" title={t.Descripcion ?? undefined}>
               {t.Descripcion || <span className="font-normal text-muted-foreground">Sin descripción</span>}
             </p>
-            <p className={`truncate text-xs text-muted-foreground ${tarjeta ? "" : "lg:hidden"}`}>
-              <span className="lg:hidden">{categoria}{tarjeta && " · "}</span>{tarjeta}
+            <p className={`truncate text-xs text-muted-foreground ${tarjeta ? "" : "xl:hidden"}`}>
+              <span className="xl:hidden">{categoria}{tarjeta && " · "}</span>{tarjeta}
             </p>
           </div>
         </div>
       </td>
-      <td className="hidden truncate lg:table-cell" title={categoria}>{categoria}</td>
-      <td className="hidden lg:table-cell"><Tipo t={t} /></td>
+      <td className="hidden truncate xl:table-cell" title={categoria}>{categoria}</td>
+      <td className="hidden xl:table-cell"><Tipo t={t} /></td>
       <td className="text-right"><Importe t={t} /></td>
       <td className="px-2!"><Botones {...props} /></td>
     </motion.tr>

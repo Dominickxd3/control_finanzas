@@ -1,8 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { claveMes, sueldoNeto, type AccesoUsuarioInput, type Descuento, type PlanMensualInput } from '@cf/shared';
-import { exigirScript, faltaColumna } from '../common/columna';
+import { exigirScript, faltaColumna, tieneDependientes } from '../common/columna';
 import { Boleta } from '../boletas/entities/boleta.entity';
 import { Usuario } from './entities/usuario.entity';
 
@@ -68,9 +68,25 @@ export class UsuariosService {
     return (await this.usuariosRepository.find({ select: { Id: true }, where: { Rol: 'A', Estado: 'A' } })).map((u) => u.Id);
   }
 
-  async cambiarAcceso(id: number, { Bloqueados, ...resto }: AccesoUsuarioInput): Promise<boolean> {
+  async cambiarAcceso(id: number, { Bloqueados, ...resto }: Omit<AccesoUsuarioInput, 'Password'>): Promise<boolean> {
     const r = await this.usuariosRepository.update({ Id: id }, { ...resto, ...(Bloqueados ? { Bloqueados: Bloqueados.join(',') || null } : {}) });
     return !!r.affected;
+  }
+
+  /** Solo cuentas sin informacion guardada: con datos lanza 409 y no borra nada. */
+  async eliminar(Id: number): Promise<boolean> {
+    const conDatos = () => new ConflictException('Esta persona ya tiene información guardada. Bloquéela: no podrá ingresar y sus datos se conservan.');
+    // La base borraria las boletas junto con la cuenta, asi que se revisan antes; lo demas lo impide ella misma
+    const boletas = await this.boletasRepository.countBy({ UsuarioId: Id }).catch((e) => {
+      if (!faltaColumna(e)) throw e;
+      return 0;
+    });
+    if (boletas) throw conDatos();
+    try {
+      return !!(await this.usuariosRepository.delete({ Id })).affected;
+    } catch (e) {
+      throw tieneDependientes(e) ? conDatos() : e;
+    }
   }
 
   async cambiarClave(id: number, PasswordHash: string): Promise<void> {

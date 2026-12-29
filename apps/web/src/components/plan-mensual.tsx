@@ -52,7 +52,7 @@ export function PlanDialog({ open, onOpenChange, actual }: Props) {
     try {
       await apiRequest("/plan-mensual", { method: "PUT", body: datos, token });
       await refrescar("plan-mensual");
-      toast.success("Plan del mes guardado");
+      toast.success("Plan del mes guardado", { description: gasto ? `Gasto máximo: ${formatMoney(Number(gasto))}` : undefined });
       onOpenChange(false);
     } catch (err) {
       toast.error(mensajeError(err, "No se pudo guardar"));
@@ -71,7 +71,7 @@ export function PlanDialog({ open, onOpenChange, actual }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-seguro overflow-y-auto sm:max-w-md">
         <DialogHeader className="flex-row items-center gap-3 pr-10">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground" aria-hidden="true">
             <WalletCards className="size-5" />
@@ -126,7 +126,7 @@ export function PlanDialog({ open, onOpenChange, actual }: Props) {
             <div role="group" aria-label="Porcentaje de lo que recibe" className="grid grid-cols-4 gap-2">
               {RAPIDOS.map((pct) => (
                 <button key={pct} type="button" disabled={!recibe} aria-pressed={!!recibe && gasto === parte(pct)} onClick={() => setGasto(parte(pct))}
-                  className="h-11 rounded-full border border-border text-sm font-medium tabular-nums transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+                  className="h-11 rounded-full border border-border text-sm font-medium tabular-nums transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 aria-pressed:border-foreground aria-pressed:bg-muted aria-pressed:font-semibold">
                   {pct} %
                 </button>
               ))}

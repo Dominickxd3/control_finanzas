@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { importarSchema, leerEstado, sugerirCategoria, yaRegistrados, type Consumo, type Linea } from "@cf/shared";
-import { Loader2, TriangleAlert } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, esPagoTarjeta, importadosDe, importarSchema, leerEstado, porCorregir, situacionPagos, sugerirCategoria, type Consumo, type Linea, type SituacionPago } from "@cf/shared";
+import { CircleCheck, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Estado } from "@/components/comun";
@@ -8,71 +8,297 @@ import { SubirPdf } from "@/components/subir-pdf";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { nombreTarjeta } from "@/lib/bancos";
-import { mensajeError, useCategorias, useRefrescar, useTransacciones } from "@/lib/data";
+import { esSuNumero, nombreTarjeta, tarjetaDelArchivo } from "@/lib/bancos";
+import { mensajeError, useCategorias, useRefrescar, useTarjetas, useTransacciones } from "@/lib/data";
 import { formatDate, formatMoney } from "@/lib/format";
-import type { Tarjeta } from "@/lib/types";
+import type { Tarjeta, Transaccion } from "@/lib/types";
+import { useUI } from "@/lib/ui-store";
+import { confirmar } from "@/lib/confirmar";
 import { validar } from "@/lib/validar";
 
-type Fila = Consumo & { id: number; elegido: boolean; repetido: boolean; categoriaId: string; monto: string };
+type Fila = Consumo & { id: number; elegido: boolean; /** Si se marco sola al leer */ propuesto: boolean; repetido: boolean; pago?: SituacionPago; corrige?: Transaccion; categoriaId: string; monto: string;
+  /** Medio del gasto ya registrado con el que coincide, si fue otro */ conOtro?: Tarjeta;
+  /** El banco nombra una billetera suya */ billetera?: ReturnType<typeof billeteraDelConsumo<Tarjeta>>;
+};
 
-/** Lee el estado de cuenta, deja revisar la lista y guarda solo lo marcado. */
-export function ImportarEstado({ tarjeta, onCerrar }: { tarjeta: Tarjeta | null; onCerrar: () => void }) {
+const PAGOS: Record<SituacionPago, string> = {
+  registrado: "Pago ya registrado",
+  incluido: "Pago de los consumos de esta lista",
+  anterior: "Paga consumos anteriores: se resta",
+  revisar: "Pago de tarjeta: revise",
+};
+const DIA = 86_400_000;
+/** "2/6" -> " · quedan 4" */
+const quedan = (cuota: string) => {
+  const [n, de] = cuota.split("/").map(Number);
+  return n === de ? " · última" : ` · queda${de - n === 1 ? "" : "n"} ${de - n}`;
+};
+
+/**
+ * Lee el estado de cuenta, deja revisar la lista y guarda solo lo marcado. En automatico guarda
+ * de frente lo nuevo y muestra la lista solo si hay algo que decidir.
+ */
+export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjeta | null; onCerrar: () => void }) {
+  /** La del archivo, si no es la que se eligio; "manual" si la cambio el usuario */
+  const [asignada, setAsignada] = useState<{ tarjeta: Tarjeta; manual: boolean } | null>(null);
+  /** Para volver a leerlo si se cambia de tarjeta */
+  const [leidas, setLeidas] = useState<Linea[]>([]);
   const token = useAuth((s) => s.token);
   const refrescar = useRefrescar();
   const { data: categorias = [] } = useCategorias();
-  const { data: movimientos } = useTransacciones();
+  const { data: todos } = useTransacciones();
+  const { data: tarjetas } = useTarjetas();
+  const usada = elegida && (asignada?.tarjeta ?? elegida);
+  const tarjeta = usada && (tarjetas?.find((t) => t.Id === usada.Id) ?? usada); // con sus datos al dia
+  // Lo pagado con una billetera vinculada tambien sale en el estado de esta tarjeta
+  const movimientos = useMemo(() => todos && conBilleteras(tarjeta?.Id ?? 0, tarjetas ?? [], todos), [todos, tarjetas, tarjeta]);
   const [filas, setFilas] = useState<Fila[] | null>(null);
   const [ultimos4, setUltimos4] = useState<string | null>(null);
   const [vacio, setVacio] = useState(false);
+  /** Solo si el archivo trae fechas sin anio y no dice de cuando es: se pregunta el mes */
+  const [sinAnio, setSinAnio] = useState<{ lineas: Linea[]; mes: string } | null>(null);
   const [guardando, setGuardando] = useState(false);
+  /** Gastos que ya entraron con este mismo archivo, en cualquier tarjeta */
+  const [yaImportados, setYaImportados] = useState<Transaccion[]>([]);
+  /** Movimientos que ya se conocian al leer el archivo */
+  const vistos = useRef(new Set<number>());
+  const { importarSolo, setImportarSolo } = useUI();
+  /** Por que el modo automatico se detuvo a preguntar */
+  const [duda, setDuda] = useState("");
+  const [cuadre, setCuadre] = useState<ReturnType<typeof leerEstado>["total"]>(null);
+  /** Estados que trae el archivo y el que se esta viendo; la lista muestra uno por vez */
+  const [periodos, setPeriodos] = useState<ReturnType<typeof leerEstado>["periodos"]>([]);
+  const [viendo, setViendo] = useState("");
 
   useEffect(() => {
     setFilas(null);
     setUltimos4(null);
     setVacio(false);
-  }, [tarjeta]);
+    setSinAnio(null);
+    setDuda("");
+    setAsignada(null);
+    setLeidas([]);
+  }, [elegida]);
 
-  function recibir(lineas: Linea[]) {
-    const { consumos, ultimos4: leidos } = leerEstado(lineas);
+  /** base: los movimientos, si se acaban de cambiar y la pantalla aun no los trae */
+  function recibir(lineas: Linea[], mes?: string, manual?: Tarjeta, base = todos ?? []) {
+    if (!elegida) return;
+    const hallada = manual ? null : tarjetaDelArchivo(lineas.map((l) => l.texto), tarjetas ?? [], elegida);
+    const tarjeta = manual ?? hallada?.tarjeta ?? elegida;
+    setAsignada(manual || tarjeta.Id !== elegida.Id ? { tarjeta, manual: !!manual } : null);
+    setLeidas(lineas);
+    const movimientos = conBilleteras(tarjeta.Id, tarjetas ?? [], base);
+    const [a, m] = (mes ?? claveMes(new Date())).split("-").map(Number);
+    const { consumos, ultimos4: leidos, anioSupuesto, saldoAnterior, total: comprobado, periodos: estados } = leerEstado(lineas, new Date(Math.min(new Date(a, m, 0).getTime(), Date.now())), tarjeta.Tipo !== "C");
+    setSinAnio(anioSupuesto ? { lineas, mes: mes ?? "" } : null);
     setVacio(consumos.length === 0);
     if (!consumos.length) return;
-    const repetidos = yaRegistrados(consumos, movimientos ?? []);
+    const repetidos = coincidencias(consumos, base);
+    const importados = importadosDe(consumos, base);
+    setYaImportados(importados);
+    vistos.current = new Set(base.map((m) => m.Id));
+    const varios = estados.length > 1;
+    // En una cuenta, pagar la tarjeta no es un gasto: ya lo son sus consumos
+    const pagos = tarjeta.Tipo === "C" ? situacionPagos(consumos, movimientos, tarjeta.Id, saldoAnterior, varios ? estados.at(-1)!.hasta : undefined) : new Map<number, SituacionPago>();
+    const malos = porCorregir(consumos, movimientos, tarjeta.Id);
+    const medio = (id?: number | null) => tarjetas?.find((t) => t.Id === id);
+    // Un gasto ya anotado con una billetera se queda en ella, aunque tambien salga en esta cuenta
+    for (const [i, m] of malos) if (tarjeta.Tipo !== "B" && medio(m.TarjetaId)?.Tipo === "B") malos.delete(i);
+    const usos = consumos.map((c) => (tarjeta.Tipo !== "B" && c.tipo === "compra" ? billeteraDelConsumo(c.Descripcion, tarjetas ?? [], tarjeta.Id) : null));
     setUltimos4(leidos);
-    setFilas(consumos.map((c, id) => ({
+    setCuadre(comprobado);
+    setPeriodos(estados);
+    setViendo(varios ? estados[0].hasta : "");
+    const nuevas: Fila[] = consumos.map((c, id) => ({
       ...c,
       id,
+      propuesto: false,
       repetido: repetidos.has(id),
-      elegido: c.tipo !== "abono" && c.Moneda === "PEN" && !repetidos.has(id),
-      categoriaId: String(sugerirCategoria(c.Descripcion, categorias, movimientos)?.Id ?? ""),
-      monto: c.Moneda === "PEN" ? String(c.Monto) : "",
-    })));
+      conOtro: repetidos.get(id)?.TarjetaId === tarjeta.Id ? undefined : medio(repetidos.get(id)?.TarjetaId),
+      billetera: usos[id],
+      pago: pagos.get(id),
+      corrige: malos.get(id),
+      elegido: pagos.get(id) === "anterior" || (malos.has(id) && !repetidos.has(id)) || (c.tipo !== "abono" && c.Moneda === "PEN" && !repetidos.has(id) && usos[id]?.uso !== "recarga"),
+      categoriaId: String(malos.get(id)?.CategoriaId ?? sugerirCategoria(c.Descripcion, categorias, movimientos)?.Id ?? ""),
+      monto: c.Moneda === "PEN" ? c.Monto.toFixed(2) : "",
+    })).map((f) => ({ ...f, propuesto: f.elegido }));
+    if (!importarSolo || manual) return setFilas(nuevas);
+
+    const marcadas = nuevas.filter((f) => f.elegido);
+    const motivo = anioSupuesto ? "el archivo no indica el año"
+      : leidos && tarjeta.Ultimos4 && !esSuNumero(tarjeta, leidos) ? "el archivo parece de otra tarjeta"
+      : hallada && !hallada.segura && tarjeta.Id !== elegida.Id ? "el archivo es de una cuenta de ahorros y eligió otra tarjeta"
+      : varios && nuevas.some((f) => f.elegido) ? `el archivo trae ${estados.length} estados de cuenta`
+      : nuevas.some((f) => f.Moneda === "USD" && f.tipo !== "abono") ? "hay consumos en dólares y falta su monto en soles"
+      : comprobado && !comprobado.coincide ? "la suma leída no coincide con el total del banco"
+      : marcadas.some((f) => f.corrige) ? "hay gastos que usted registró con datos distintos a los del banco"
+      : pagoQueCubre(marcadas, tarjeta) ? "ya registró un pago que puede cubrir estos consumos"
+      : marcadas.length > 1000 ? "son más de 1000 gastos"
+      : marcadas.some((f) => !f.categoriaId) ? "falta la categoría de algún consumo" : "";
+    if (!motivo && !marcadas.length) {
+      toast.info("No hay consumos nuevos", { description: `${nombreTarjeta(tarjeta)} · Todo lo del archivo ya estaba registrado.`, ...(importados.length ? { duration: 12_000, action: { label: "Retirarlo", onClick: () => void retirar(importados) } } : {}) });
+      return onCerrar();
+    }
+    setDuda(motivo);
+    if (motivo) return setFilas(nuevas);
+    void guardar(marcadas, nuevas.length - marcadas.length, tarjeta, nuevas).then((ok) => !ok && setFilas((l) => l ?? nuevas));
   }
 
   const cambiar = (id: number, dato: Partial<Fila>) => setFilas((l) => l && l.map((f) => (f.id === id ? { ...f, ...dato } : f)));
+  const visibles = useMemo(() => filas?.filter((f) => !viendo || f.periodo === viendo) ?? [], [filas, viendo]);
+  const marcadasAqui = visibles.filter((f) => f.elegido).length;
+  /** Deja fuera todo el estado que se ve, o vuelve a marcar lo que se propuso */
+  const alternarEstado = () => setFilas((l) => l && l.map((f) => (f.periodo === viendo ? { ...f, elegido: marcadasAqui ? false : f.propuesto } : f)));
+  const sinCuadrar = periodos.filter((p) => p.total && !p.total.coincide);
   const elegidas = useMemo(() => filas?.filter((f) => f.elegido) ?? [], [filas]);
   const total = elegidas.reduce((s, f) => s + (Number(f.monto) || 0), 0);
   const gastos = categorias.filter((c) => c.Tipo === "G");
+  const otraTarjeta = !!ultimos4 && !!tarjeta?.Ultimos4 && !esSuNumero(tarjeta, ultimos4);
+  const desconocida = otraTarjeta && !tarjetas?.some((t) => esSuNumero(t, ultimos4));
+  const hayPagos = filas?.some((f) => f.pago);
+  // Un pago guardado antes puede ser de los consumos que ahora se importan: se contarian dos veces
+  const pagoQueCubre = (lista: Fila[], de = tarjeta) => conBilleteras(de?.Id ?? 0, tarjetas ?? [], todos ?? []).find((m) => m.TarjetaId === de?.Id && esPagoTarjeta(m.Descripcion)
+    && lista.some((f) => f.tipo !== "abono" && f.Fecha <= m.Fecha.slice(0, 10) && Date.parse(m.Fecha.slice(0, 10)) - Date.parse(f.Fecha) <= 45 * DIA));
+  const pagoPrevio = pagoQueCubre(elegidas);
 
-  async function guardar() {
-    if (!tarjeta) return;
-    const incompleta = elegidas.find((f) => !Number(f.monto) || !f.categoriaId);
-    if (incompleta) return void toast.error(`Complete el monto en soles y la categoría de "${incompleta.Descripcion}"`);
-    const datos = validar(importarSchema, {
-      TarjetaId: tarjeta.Id,
-      Movimientos: elegidas.map((f) => ({ CategoriaId: Number(f.categoriaId), Monto: Number(f.monto), Fecha: f.Fecha, Descripcion: f.Descripcion })),
-    });
-    if (!datos) return;
+  /** La tarjeta se renovo: sus estados con el numero anterior ya se reconocen solos */
+  async function recordarNumero() {
+    if (!tarjeta || !ultimos4) return;
     setGuardando(true);
     try {
-      await apiRequest("/transacciones/importar", { method: "POST", body: datos, token });
+      await apiRequest(`/tarjetas/${tarjeta.Id}/numeros-anteriores`, { method: "PUT", body: { Numeros: [...(tarjeta.NumerosAnteriores ?? []), ultimos4] }, token });
+      await refrescar("tarjetas");
+      toast.success("Número anterior guardado", { description: `•• ${ultimos4} ahora es ${nombreTarjeta(tarjeta)}` });
+    } catch (e) {
+      toast.error(mensajeError(e, "No se pudo guardar el número anterior"));
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  /** En grupos, por el limite de la API */
+  const porGrupos = async (ruta: string, Ids: number[], extra = {}) => {
+    for (let i = 0; i < Ids.length; i += 1000) await apiRequest(ruta, { method: "POST", body: { Ids: Ids.slice(i, i + 1000), ...extra }, token });
+  };
+  const resumen = (lista: Transaccion[]) => `${lista.length} gasto${lista.length === 1 ? "" : "s"} · ${formatMoney(lista.reduce((s, m) => s + m.Monto, 0))}`;
+
+  /** Elimina lo que entro con el archivo y lo muestra otra vez como nuevo, por si se importo mal */
+  async function retirar(lista: Transaccion[]) {
+    const donde = [...new Set(lista.map((m) => m.TarjetaId))].map((id) => tarjetas?.find((t) => t.Id === id)).flatMap((t) => (t ? [nombreTarjeta(t)] : []));
+    if (!(await confirmar("¿Retirar lo importado?", `${resumen(lista)}${donde.length ? `, en ${donde.join(" y ")}` : ""}. Se eliminan todos los que entraron con este archivo; lo que anotó a mano se queda. No se puede deshacer.`, "Retirar"))) return;
+    setGuardando(true);
+    try {
+      await porGrupos("/transacciones/retirar", lista.map((m) => m.Id));
+      toast.success("Importación retirada", { description: resumen(lista) });
+      const fuera = new Set(lista.map((m) => m.Id));
+      if (tarjeta && leidas.length) recibir(leidas, sinAnio?.mes || undefined, tarjeta, todos?.filter((m) => !fuera.has(m.Id)));
+    } catch (e) {
+      toast.error(mensajeError(e, "No se pudo retirar"));
+    } finally {
       await refrescar("transacciones");
-      toast.success(`${datos.Movimientos.length} gasto${datos.Movimientos.length === 1 ? "" : "s"} registrado${datos.Movimientos.length === 1 ? "" : "s"}`);
+      setGuardando(false);
+    }
+  }
+
+  /** Lo que entro con este archivo en otra tarjeta. Lo de una billetera se queda en ella: ahi se pago */
+  const enOtra = yaImportados.filter((m) => m.TarjetaId !== tarjeta?.Id && tarjetas?.find((t) => t.Id === m.TarjetaId)?.Tipo !== "B");
+  const origenes = [...new Set(enOtra.map((m) => m.TarjetaId))].map((id) => tarjetas?.find((t) => t.Id === id)).map((t) => (t ? nombreTarjeta(t) : "ninguna tarjeta"));
+
+  async function pasarAqui() {
+    if (!tarjeta) return;
+    setGuardando(true);
+    try {
+      await porGrupos("/transacciones/mover", enOtra.map((m) => m.Id), { TarjetaId: tarjeta.Id });
+      toast.success(`Gastos pasados a ${nombreTarjeta(tarjeta)}`, { description: resumen(enOtra) });
+      const movidos = new Set(enOtra.map((m) => m.Id));
+      recibir(leidas, sinAnio?.mes || undefined, tarjeta, todos?.map((m) => (movidos.has(m.Id) ? { ...m, TarjetaId: tarjeta.Id } : m)));
+    } catch (e) {
+      toast.error(mensajeError(e, "No se pudieron pasar"));
+    } finally {
+      await refrescar("transacciones");
+      setGuardando(false);
+    }
+  }
+
+  async function quitarPago(pago: NonNullable<typeof pagoPrevio>) {
+    if (!(await confirmar("¿Eliminar el pago?", `${pago.Descripcion} · ${formatMoney(pago.Monto)} · ${formatDate(pago.Fecha)}. Ya no se restará por separado, solo con sus consumos. No se puede deshacer.`))) return;
+    try {
+      await apiRequest(`/transacciones/${pago.Id}`, { method: "DELETE", token });
+      await refrescar("transacciones");
+      toast.success("Pago eliminado", { description: formatMoney(pago.Monto) });
+    } catch (e) {
+      toast.error(mensajeError(e, "No se pudo eliminar"));
+    }
+  }
+
+  const destino = tarjeta;
+  /** true si se guardo */
+  async function guardar(elegidas: Fila[], omitidos = 0, tarjeta = destino, lista = filas): Promise<boolean> {
+    if (!tarjeta) return false;
+    const total = elegidas.reduce((s, f) => s + (Number(f.monto) || 0), 0);
+    const incompleta = elegidas.find((f) => !Number(f.monto) || !f.categoriaId);
+    if (incompleta) {
+      if (incompleta.periodo && periodos.length > 1) setViendo(incompleta.periodo);
+      toast.error(`Complete el monto en soles y la categoría de "${incompleta.Descripcion}"`);
+      return false;
+    }
+    const correcciones = elegidas.filter((f) => f.corrige);
+    const nuevos = elegidas.filter((f) => !f.corrige);
+    // La API recibe hasta 1000 por vez
+    const grupos = Array.from({ length: Math.ceil(nuevos.length / 1000) }, (_, i) => nuevos.slice(i * 1000, (i + 1) * 1000));
+    const envios = grupos.map((g) => validar(importarSchema, {
+      TarjetaId: tarjeta.Id,
+      Movimientos: g.map((f) => ({ CategoriaId: Number(f.categoriaId), Monto: Number(f.monto), Fecha: f.Fecha, Descripcion: f.Descripcion,
+        // Lo que se pago con Yape queda como Yape, no como la cuenta de donde salio
+        ...(f.billetera?.uso === "gasto" ? { TarjetaId: f.billetera.billetera.Id } : {}) })),
+    }));
+    if (envios.some((d) => !d)) return false;
+    setGuardando(true);
+    try {
+      // Pudo registrarse desde otra ventana mientras esta lista seguia abierta
+      const ahora = await apiRequest<Transaccion[]>("/transacciones", { token });
+      let llegados = ahora.filter((m) => !vistos.current.has(m.Id));
+      const hallados: Transaccion[] = [];
+      const repetidas = new Set<number>();
+      for (const f of nuevos) {
+        const [m] = importadosDe([f], llegados);
+        if (!m) continue;
+        llegados = llegados.filter((x) => x !== m);
+        hallados.push(m);
+        repetidas.add(f.id);
+      }
+      vistos.current = new Set(ahora.map((m) => m.Id));
+      if (hallados.length) {
+        setFilas(lista && lista.map((f) => (repetidas.has(f.id) ? { ...f, elegido: false, propuesto: false, repetido: true } : f)));
+        setYaImportados((l) => [...l, ...hallados]);
+        await refrescar("transacciones");
+        toast.warning(`${resumen(hallados)} ya se registr${hallados.length === 1 ? "ó" : "aron"} desde otra ventana`, { description: "No se guardó nada ahora. Revise la lista antes de continuar." });
+        return false;
+      }
+      // Primero lo corregido: si algo falla, repetirlo no duplica nada
+      for (const f of correcciones) {
+        await apiRequest(`/transacciones/${f.corrige!.Id}`, { method: "PATCH", body: { Monto: Number(f.monto), Fecha: f.Fecha, CategoriaId: Number(f.categoriaId), ...(f.corrige!.TarjetaId === tarjeta.Id ? {} : { TarjetaId: tarjeta.Id }) }, token });
+      }
+      for (const [i, body] of envios.entries()) {
+        const { Ids } = await apiRequest<{ Ids?: number[] }>("/transacciones/importar", { method: "POST", body, token });
+        Ids?.forEach((id) => vistos.current.add(id));
+        // Si el siguiente grupo falla, este ya no se vuelve a enviar
+        const guardados = new Set(grupos[i].map((f) => f.id));
+        if (i < envios.length - 1) setFilas((l) => l && l.map((f) => (guardados.has(f.id) ? { ...f, elegido: false, propuesto: false, repetido: true } : f)));
+      }
+      await refrescar("transacciones");
+      const cuenta = (n: number, hecho: string) => (n ? [`${n} gasto${n === 1 ? "" : "s"} ${hecho}${n === 1 ? "" : "s"}`] : []);
+      toast.success([...cuenta(nuevos.length, "registrado"), ...cuenta(correcciones.length, "corregido")].join(" y "), {
+        description: `${nombreTarjeta(tarjeta)} · ${formatMoney(total)}${omitidos ? ` · ${omitidos} sin registrar (pagos, recargas o repetidos)` : ""}`,
+      });
       onCerrar();
+      return true;
     } catch (e) {
       toast.error(mensajeError(e, "No se pudo registrar"));
+      return false;
     } finally {
       setGuardando(false);
     }
@@ -80,29 +306,100 @@ export function ImportarEstado({ tarjeta, onCerrar }: { tarjeta: Tarjeta | null;
 
   return (
     <Dialog open={!!tarjeta} onOpenChange={(a) => !a && !guardando && onCerrar()}>
-      <DialogContent className={`flex max-h-[92dvh] flex-col overflow-hidden ${filas ? "sm:max-w-3xl" : "sm:max-w-md"}`}>
+      <DialogContent className={`flex max-h-[min(92dvh,calc(100dvh-2*env(safe-area-inset-top)))] flex-col overflow-hidden ${filas ? "sm:max-w-3xl" : "sm:max-w-md"}`}>
         <DialogHeader>
           <DialogTitle>{filas ? "Revise sus consumos" : "Importar estado de cuenta"}</DialogTitle>
           <DialogDescription>
-            {tarjeta && nombreTarjeta(tarjeta)} · {filas ? "Marque solo lo que quiera registrar como gasto." : "Podrá revisar todo antes de guardar."}
+            {tarjeta && nombreTarjeta(tarjeta)} · {filas ? "Marque solo lo que quiera registrar como gasto." : "Puede traer varios meses. Si es de otra tarjeta suya, se reconoce sola."}
           </DialogDescription>
         </DialogHeader>
 
         {!filas ? (
           <>
-            {movimientos && categorias.length > 0 ? <SubirPdf onLineas={recibir} /> : <p className="py-8 text-center text-sm text-muted-foreground">Cargando sus movimientos...</p>}
+            <button type="button" role="switch" aria-checked={importarSolo} aria-describedby="importar-solo" disabled={guardando} onClick={() => setImportarSolo(!importarSolo)}
+              className="group flex min-h-14 items-center justify-between gap-4 rounded-xl border border-border px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold">Registrar automáticamente</span>
+                <span id="importar-solo" className="block text-xs text-muted-foreground">{importarSolo ? "Guarda lo nuevo al subir el archivo. Solo le pregunta si hay una duda." : "Verá la lista para revisarla antes de guardar."}</span>
+              </span>
+              <span aria-hidden="true" className="flex h-7 w-12 shrink-0 items-center rounded-full bg-zinc-400 p-0.5 transition-colors duration-200 group-aria-checked:bg-primary dark:bg-zinc-600">
+                <span className="size-6 rounded-full bg-white shadow-sm transition-transform duration-200 group-aria-checked:translate-x-5 dark:group-aria-checked:bg-zinc-900" />
+              </span>
+            </button>
+            {guardando ? <p role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Registrando sus consumos…</p> : movimientos && categorias.length > 0 ? <SubirPdf excel onLineas={(l) => recibir(l)} /> : <p className="py-8 text-center text-sm text-muted-foreground">Cargando sus movimientos...</p>}
+            {tarjeta?.Tipo === "B" && !guardando && <p className="rounded-xl bg-muted p-3 text-sm">{/yape/i.test(tarjeta.Banco) ? "En Yape: Mostrar movimientos, Ver todos y el ícono del sobre. Se lo envía a su correo; descárguelo y súbalo aquí." : `Descargue sus movimientos desde ${tarjeta.Banco} en PDF o Excel y súbalos aquí.`}</p>}
+            {!guardando && <p className="text-xs text-muted-foreground">¿Importó uno por error o en otra tarjeta? Súbalo otra vez para pasarlo o retirarlo.</p>}
             {vacio && <p role="alert" className="text-sm text-destructive">No se encontraron consumos en este archivo. Verifique que sea el estado de cuenta con el detalle de movimientos.</p>}
           </>
         ) : (
           <>
-            {ultimos4 && tarjeta && ultimos4 !== tarjeta.Ultimos4 && (
-              <p role="alert" className="flex gap-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
-                <TriangleAlert className="mt-px size-4 shrink-0" aria-hidden="true" />
-                El archivo menciona la tarjeta •• {ultimos4}, pero eligió la •• {tarjeta.Ultimos4}.
+            {otraTarjeta && (
+              <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+                <p className="flex min-w-0 flex-1 basis-60 gap-2">
+                  <TriangleAlert className="mt-px size-4 shrink-0" aria-hidden="true" />
+                  El archivo es de la tarjeta •• {ultimos4}, pero se registrará en la •• {tarjeta?.Ultimos4}.{desconocida && " ¿Es la misma, con el número que tenía antes de renovarla?"}
+                </p>
+                {desconocida && <Button type="button" variant="outline" className="h-11 px-4 text-foreground max-sm:w-full" disabled={guardando} onClick={() => void recordarNumero()}>Sí, es la misma</Button>}
+              </div>
+            )}
+            {(otraTarjeta || asignada) && tarjeta && (
+              <div className="flex flex-col gap-2 rounded-xl bg-muted p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <Label htmlFor="estado-tarjeta" className="leading-snug">{asignada && !asignada.manual ? "El archivo es de otra tarjeta. Se registrará en:" : "Se registrará en:"}</Label>
+                <select id="estado-tarjeta" value={tarjeta.Id} disabled={guardando} onChange={(e) => { const t = tarjetas?.find((x) => x.Id === Number(e.target.value)); if (t) recibir(leidas, sinAnio?.mes || undefined, t); }}
+                  className="h-11 min-w-0 rounded-lg border border-border bg-card px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-60 md:text-sm">
+                  {tarjetas?.map((t) => <option key={t.Id} value={t.Id}>{nombreTarjeta(t)}</option>)}
+                </select>
+              </div>
+            )}
+            {yaImportados.length > 0 && tarjeta && (
+              <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-muted p-3 text-sm">
+                <p className="min-w-0 flex-1 basis-60">
+                  {enOtra.length ? <>Este archivo ya se importó en <strong className="font-semibold">{origenes.join(" y ")}</strong>: {resumen(enOtra)}.</> : <>Este archivo ya se importó: {resumen(yaImportados)}.</>}
+                </p>
+                <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:*:flex-1">
+                  {enOtra.length > 0 && tarjeta.Tipo !== "B" && <Button type="button" className="h-11 px-4" disabled={guardando} onClick={() => void pasarAqui()}>Pasar a {nombreTarjeta(tarjeta)}</Button>}
+                  <Button type="button" variant="outline" className="h-11 px-4" disabled={guardando} onClick={() => void retirar(yaImportados)}>Retirar</Button>
+                </div>
+              </div>
+            )}
+            {duda && <p role="status" className="rounded-xl bg-muted p-3 text-sm">No se registró en automático porque {duda}. Revise y confirme.</p>}
+            {cuadre && (cuadre.coincide ? (
+              <p className="flex items-center gap-2 text-sm text-positivo"><CircleCheck className="size-4 shrink-0" aria-hidden="true" /> {periodos.length > 1 ? `La lectura coincide con los totales del banco en los ${periodos.length} estados` : `La lectura coincide con el total del banco: ${formatMoney(cuadre.banco)}`}</p>
+            ) : (
+              <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+                {periodos.length > 1 ? `No cuadra con el banco el estado que cierra el ${sinCuadrar.map((p) => formatDate(p.hasta)).join(", ")}.` : `Se leyeron ${formatMoney(cuadre.leido)} en consumos, pero el banco indica ${formatMoney(cuadre.banco)}.`} Puede faltar o sobrar algo: compare la lista con su PDF antes de guardar.
               </p>
+            ))}
+            {pagoPrevio && (
+              <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+                <p className="min-w-0 flex-1 basis-60">Ya registró un pago de {formatMoney(pagoPrevio.Monto)} del {formatDate(pagoPrevio.Fecha)}. Si cubre estos consumos, elimínelo para no restarlo dos veces.</p>
+                <Button type="button" variant="outline" className="h-11 px-4" disabled={guardando} onClick={() => void quitarPago(pagoPrevio)}>Eliminar ese pago</Button>
+              </div>
+            )}
+            {hayPagos && <p className="text-sm text-muted-foreground">Un pago de tarjeta se marca solo si paga consumos anteriores que no están en la lista. Los demás ya se restan con sus consumos.</p>}
+            {sinAnio && (
+              <div className="flex flex-col gap-2 rounded-xl bg-muted p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <Label htmlFor="estado-mes" className="leading-snug">El archivo no indica el año. ¿De qué mes es?</Label>
+                <Input id="estado-mes" type="month" max={claveMes(new Date())} value={sinAnio.mes} disabled={guardando} onChange={(e) => e.target.value && recibir(sinAnio.lineas, e.target.value, asignada?.manual ? asignada.tarjeta : undefined)} className="h-11 bg-card sm:w-48" />
+              </div>
+            )}
+            {viendo && (
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-0 flex-1 basis-56 space-y-1.5">
+                  <Label htmlFor="estado-periodo">Estado de cuenta que está viendo</Label>
+                  <select id="estado-periodo" value={viendo} onChange={(e) => setViendo(e.target.value)}
+                    className="h-11 w-full rounded-lg border border-border bg-card px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm">
+                    {periodos.map((p) => {
+                      const suyas = filas.filter((f) => f.periodo === p.hasta);
+                      return <option key={p.hasta} value={p.hasta}>Cierre {formatDate(p.hasta)} · {suyas.filter((f) => f.elegido).length} de {suyas.length} marcados</option>;
+                    })}
+                  </select>
+                </div>
+                <Button type="button" variant="outline" className="h-11 px-4 max-sm:flex-1" disabled={guardando || (!marcadasAqui && !visibles.some((f) => f.propuesto))} onClick={alternarEstado}>{marcadasAqui ? "No registrar este estado" : "Incluir este estado"}</Button>
+              </div>
             )}
             <ul aria-label="Consumos encontrados" className="-mx-1 min-h-0 flex-1 divide-y divide-border overflow-y-auto px-1">
-              {filas.map((f) => (
+              {visibles.map((f) => (
                 <li key={f.id} className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 py-3 sm:grid-cols-[auto_minmax(0,1fr)_11rem_8rem] sm:items-center ${f.elegido ? "" : "text-muted-foreground"}`}>
                   <label className="flex size-11 cursor-pointer items-center justify-center">
                     <input type="checkbox" checked={f.elegido} onChange={(e) => cambiar(f.id, { elegido: e.target.checked })} aria-label={`Registrar ${f.Descripcion}`} className="size-5 accent-primary" />
@@ -111,31 +408,46 @@ export function ImportarEstado({ tarjeta, onCerrar }: { tarjeta: Tarjeta | null;
                     <p className="truncate text-sm font-medium" title={f.Descripcion}>{f.Descripcion}</p>
                     <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
                       {formatDate(f.Fecha)}
-                      {f.repetido && <Estado tono="neutro">Ya registrado</Estado>}
-                      {f.tipo === "abono" && <Estado tono="bien">Pago o devolución</Estado>}
+                      {f.repetido && <Estado tono="neutro">Ya registrado{f.conOtro && ` con ${nombreTarjeta(f.conOtro)}`}</Estado>}
+                      {!f.repetido && f.billetera && <Estado tono="neutro">{f.billetera.uso === "gasto" ? `Pagado con ${nombreTarjeta(f.billetera.billetera)}` : `Recarga de ${nombreTarjeta(f.billetera.billetera)}: no es un gasto`}</Estado>}
+                      {f.pago ? <Estado tono={f.pago === "anterior" ? "mal" : "neutro"}>{PAGOS[f.pago]}</Estado> : f.interno ? <Estado tono="neutro">{f.interno === "tarjeta" ? "Pago de su tarjeta: no es un gasto" : "Entre sus cuentas: no es un gasto"}</Estado> : f.tipo === "abono" && <Estado tono="bien">{tarjeta?.Tipo === "C" ? "Pago o devolución" : "Dinero recibido"}</Estado>}
                       {f.tipo === "cargo" && <Estado tono="mal">Interés o comisión</Estado>}
-                      {f.cuota && <Estado tono="neutro">Cuota {f.cuota}</Estado>}
+                      {f.cuota && <Estado tono="neutro">Cuota {f.cuota}{quedan(f.cuota)}</Estado>}
                       {f.Moneda === "USD" && <Estado tono="neutro">US$ {f.Monto.toFixed(2)}</Estado>}
                     </p>
+                    {f.corrige && (
+                      <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-foreground">
+                        <span>
+                          <strong className="font-semibold">{f.repetido ? `Marque para ponerle esta ${tarjeta?.Tipo === "B" ? "billetera" : "tarjeta"}:` : "Corrige lo que registró:"}</strong> {formatMoney(f.corrige.Monto)} · {formatDate(f.corrige.Fecha)}
+                          {f.corrige.TarjetaId !== tarjeta?.Id && (f.corrige.TarjetaId ? " · otra tarjeta" : " · sin tarjeta")}
+                        </span>
+                        {/* Dos compras iguales el mismo dia con dos tarjetas son dos gastos */}
+                        <button type="button" aria-label={`Es otro gasto: ${f.Descripcion}`} onClick={() => cambiar(f.id, { corrige: undefined, ...(f.repetido ? { repetido: false, conOtro: undefined, elegido: true } : {}) })} className="min-h-11 font-semibold underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8">Es otro gasto</button>
+                      </p>
+                    )}
                   </div>
                   <select aria-label={`Categoría de ${f.Descripcion}`} value={f.categoriaId} disabled={!f.elegido} onChange={(e) => cambiar(f.id, { categoriaId: e.target.value })}
                     className="col-start-2 h-11 w-full min-w-0 rounded-lg border border-border bg-card px-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 sm:col-start-auto md:text-sm">
                     <option value="">Categoría</option>
                     {gastos.map((c) => <option key={c.Id} value={c.Id}>{c.Nombre}</option>)}
                   </select>
-                  <Input aria-label={`Monto en soles de ${f.Descripcion}`} type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="En soles" value={f.monto} disabled={!f.elegido}
+                  <div className="relative col-start-2 sm:col-start-auto">
+                  <span aria-hidden="true" className={`pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-medium text-muted-foreground ${f.elegido ? "" : "opacity-50"}`}>S/</span>
+                  <Input aria-label={`Monto en soles de ${f.Descripcion}`} type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="0.00" value={f.monto} disabled={!f.elegido}
                     onChange={(e) => cambiar(f.id, { monto: e.target.value })}
-                    className="col-start-2 h-11 text-right font-semibold tabular-nums [appearance:textfield] sm:col-start-auto [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
+                    onBlur={() => Number(f.monto) && cambiar(f.id, { monto: Number(f.monto).toFixed(2) })}
+                    className="h-11 pl-9 text-right font-semibold tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
+                  </div>
                 </li>
               ))}
             </ul>
             <DialogFooter className="flex-row flex-wrap items-center gap-2 border-t border-border pt-4 max-sm:[&>button]:flex-1 max-sm:[&>button]:px-3">
               <p aria-live="polite" className="basis-full text-sm tabular-nums sm:flex-1 sm:basis-auto">
-                <strong className="font-semibold">{formatMoney(total)}</strong> <span className="text-muted-foreground">en {elegidas.length} de {filas.length}</span>
+                <strong className="font-semibold">{formatMoney(total)}</strong> <span className="text-muted-foreground">en {elegidas.length} de {filas.length}{viendo && `, sumando los ${periodos.length} estados`}</span>
               </p>
-              <Button type="button" variant="outline" className="h-11 px-5" disabled={guardando} onClick={() => setFilas(null)}>Otro archivo</Button>
-              <Button type="button" className="h-11 px-5" disabled={guardando || !elegidas.length} onClick={() => void guardar()}>
-                {guardando && <Loader2 className="animate-spin" />} Registrar gastos
+              <Button type="button" variant="outline" className="h-11 px-5" disabled={guardando} onClick={() => { setFilas(null); setAsignada(null); setDuda(""); }}>Otro archivo</Button>
+              <Button type="button" className="h-11 px-5" disabled={guardando || !elegidas.length || sinAnio?.mes === ""} onClick={() => void guardar(elegidas)}>
+                {guardando && <Loader2 className="animate-spin" />} {elegidas.some((f) => f.corrige) ? "Guardar cambios" : "Registrar gastos"}
               </Button>
             </DialogFooter>
           </>

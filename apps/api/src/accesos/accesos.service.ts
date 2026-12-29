@@ -45,6 +45,15 @@ export class AccesosService {
     await this.repo.update({ ...donde, Resultado: 'INGRESO', CerradaEn: IsNull() }, { CerradaEn: new Date() });
   }
 
+  /** Aun sirve para entrar: es un ingreso, nadie lo cerro y el token no vencio. */
+  vigente(a: Acceso): boolean {
+    return a.Resultado === 'INGRESO' && !a.CerradaEn && Date.now() - a.Fecha.getTime() < VIGENCIA_MS;
+  }
+
+  async eliminar(Id: number): Promise<void> {
+    await this.repo.delete({ Id });
+  }
+
   porId(Id: number): Promise<Acceso | null> {
     return this.repo.findOneBy({ Id });
   }

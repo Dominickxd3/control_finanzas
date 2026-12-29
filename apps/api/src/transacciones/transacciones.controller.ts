@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   ParseIntPipe,
   Patch,
@@ -12,10 +13,14 @@ import {
 import {
   filtrosTransaccionSchema,
   importarSchema,
+  moverSchema,
+  retirarSchema,
   transaccionParcialSchema,
   transaccionSchema,
   type FiltrosTransaccion,
   type ImportarInput,
+  type MoverInput,
+  type RetirarInput,
   type TransaccionInput,
 } from '@cf/shared';
 import { ZodPipe } from '../common/pipes/zod.pipe';
@@ -30,6 +35,8 @@ import { Usuario } from '../usuarios/entities/usuario.entity';
    GET    /transacciones/:id  : detalle
    POST   /transacciones      : crear
    POST   /transacciones/importar : crear varios gastos de una tarjeta
+   POST   /transacciones/retirar  : eliminar varios
+   POST   /transacciones/mover    : pasar varios a otra tarjeta
    PATCH  /transacciones/:id  : actualizar
    DELETE /transacciones/:id  : eliminar
 ============================================================================ */
@@ -65,6 +72,18 @@ export class TransaccionesController {
   @Post('importar')
   importar(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(importarSchema)) dto: ImportarInput) {
     return this.transaccionesService.importar(usuario.Id, dto);
+  }
+
+  @Post('retirar')
+  @HttpCode(200)
+  retirar(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(retirarSchema)) dto: RetirarInput) {
+    return this.transaccionesService.retirar(usuario.Id, dto.Ids);
+  }
+
+  @Post('mover')
+  @HttpCode(200)
+  mover(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(moverSchema)) dto: MoverInput) {
+    return this.transaccionesService.mover(usuario.Id, dto);
   }
 
   @Patch(':id')

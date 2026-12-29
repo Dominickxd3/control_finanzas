@@ -1,5 +1,7 @@
 /* Sincronizacion con la API (TanStack Query). La clave es el nombre del recurso,
    el mismo que envia el servidor por SSE. */
+import { useMemo } from "react";
+import { conBilleteras } from "@cf/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -22,9 +24,15 @@ export const usePerfil = () => useRecurso<Usuario>("perfil", "/auth/perfil");
 export const usePlanMensual = () => useRecurso<PlanMensual>("plan-mensual");
 export const useBoletas = () => useRecurso<Boleta[]>("boletas");
 export const useCorreoAvisos = () => useRecurso<CorreoAvisos>("correo-avisos");
+/** Todos los movimientos, con lo pagado por sus billeteras vinculadas a nombre de esta tarjeta */
+export function useMovimientosDe(tarjetaId: number) {
+  const { data: movimientos } = useTransacciones();
+  const { data: tarjetas } = useTarjetas();
+  return useMemo(() => conBilleteras(tarjetaId, tarjetas ?? [], movimientos ?? []), [tarjetaId, tarjetas, movimientos]);
+}
 /** Solo se pide si la cuenta es de administrador */
 export const useAdministracion = () =>
-  useRecurso<{ usuarios: Persona[]; accesos: IngresoRegistrado[] }>("administracion", "/administracion", !!usePerfil().data?.admin);
+  useRecurso<{ usuarios: Persona[]; accesos: IngresoRegistrado[]; sesionActual: number | null }>("administracion", "/administracion", !!usePerfil().data?.admin);
 
 /** Vuelve a pedir los recursos indicados (o todos). */
 export function useRefrescar() {

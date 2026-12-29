@@ -1,7 +1,6 @@
 /* Archivos del reporte. Se arman en el navegador: los datos no salen del equipo.
    Las bibliotecas se cargan recien al exportar. */
 import type { Reporte } from "@/lib/reporte";
-import { formatMoney } from "@/lib/format";
 
 const dia = (f: string) => f.split("-").reverse().join("/");
 
@@ -54,31 +53,6 @@ export async function exportarExcel(r: Reporte) {
 }
 
 export async function exportarPdf(r: Reporte, usuario: string) {
-  const [{ jsPDF }, { default: tabla }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
-  const doc = new jsPDF();
-  const negro: [number, number, number] = [0, 0, 0];
-  let y = 0;
-  const comun = {
-    theme: "grid" as const, margin: { left: 14, right: 14 },
-    styles: { fontSize: 9, cellPadding: 2 }, headStyles: { fillColor: negro, textColor: 255 },
-    didDrawPage: ({ cursor }: { cursor: { y: number } | null }) => { y = cursor?.y ?? y; },
-  };
-  doc.setFontSize(16).setFont("helvetica", "bold").text("Reporte de finanzas", 14, 18);
-  doc.setFontSize(10).setFont("helvetica", "normal").text(`${usuario} · del ${dia(r.desde)} al ${dia(r.hasta)}`, 14, 25);
-  tabla(doc, {
-    ...comun, startY: 31, head: [["Ingresos", "Gastos", "Balance"]], body: [[r.ingresos, r.gastos, r.balance].map(formatMoney)],
-    bodyStyles: { fontStyle: "bold", fontSize: 12 },
-  });
-  for (const [nombre, lista] of [["Gastos por categoría", r.categorias], ["Gastos por medio de pago", r.medios]] as const) {
-    if (!lista.length) continue;
-    tabla(doc, { ...comun, startY: y + 6, head: [[nombre, "Movimientos", "Total"]], body: lista.map((g) => [g.nombre, g.cuantos, formatMoney(g.total)]), columnStyles: { 1: { halign: "right" }, 2: { halign: "right" } } });
-  }
-  tabla(doc, {
-    ...comun, startY: y + 6, head: [["Fecha", "Descripción", "Categoría", "Pagado con", "Monto"]],
-    body: r.filas.map((f) => [dia(f.fecha), f.descripcion, f.categoria, f.medio, `${f.tipo === "Gasto" ? "-" : "+"}${formatMoney(f.monto)}`]),
-    columnStyles: { 4: { halign: "right", cellWidth: 32 } },
-  });
-  const paginas = doc.getNumberOfPages();
-  for (let i = 1; i <= paginas; i++) doc.setPage(i).setFontSize(8).text(`Página ${i} de ${paginas}`, 196, 290, { align: "right" });
-  descargar(doc.output("blob"), archivo(r, "pdf"));
+  const { crearPdf } = await import("@/lib/pdf-reporte");
+  descargar(crearPdf(r, usuario), archivo(r, "pdf"));
 }

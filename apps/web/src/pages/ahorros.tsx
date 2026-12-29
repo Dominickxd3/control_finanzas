@@ -63,7 +63,7 @@ export default function AhorrosPage() {
     if (!(await confirmar("¿Eliminar meta?", `Se eliminará "${meta.Nombre}" con ${formatMoney(meta.MontoActual)} ahorrados. No se puede deshacer.`))) return;
     try {
       await apiRequest(`/metas-ahorro/${meta.Id}`, { method: "DELETE", token });
-      toast.success("Meta eliminada");
+      toast.success("Meta eliminada", { description: meta.Nombre });
       await cargar();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "No se pudo eliminar");

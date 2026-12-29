@@ -16,10 +16,11 @@ export class Tarjeta {
   Alias: string;
 
   @Column({ type: 'char', length: 1 })
-  Tipo: 'C' | 'D';
+  Tipo: 'C' | 'D' | 'B';
 
-  @Column({ type: 'char', length: 4 })
-  Ultimos4: string;
+  /** Vacio en las billeteras */
+  @Column({ type: 'char', length: 4, nullable: true })
+  Ultimos4: string | null;
 
   @Column({ type: 'varchar', length: 10, nullable: true })
   Marca: 'VISA' | 'MASTERCARD' | 'AMEX' | null;
@@ -35,4 +36,18 @@ export class Tarjeta {
 
   @Column({ type: 'tinyint', nullable: true })
   DiaPago: number | null;
+
+  // Solo billeteras. Fuera de las consultas normales: las tarjetas funcionan aunque falte 011_billeteras.sql
+  @Column({ type: 'int', nullable: true, select: false, insert: false })
+  VinculadaId?: number | null;
+
+  @Column({ type: 'decimal', precision: 18, scale: 2, nullable: true, transformer: decimalTransformer, select: false, insert: false })
+  Fondos?: number | null;
+
+  /** Los que tuvo antes de renovarla. Tambien aparte: puede faltar 012_numeros_anteriores.sql */
+  @Column({
+    type: 'varchar', length: 100, nullable: true, select: false, insert: false,
+    transformer: { to: (v?: string[] | null) => (v?.length ? v.join(',') : null), from: (v?: string | null) => (v ? v.split(',') : []) },
+  })
+  NumerosAnteriores?: string[] | null;
 }

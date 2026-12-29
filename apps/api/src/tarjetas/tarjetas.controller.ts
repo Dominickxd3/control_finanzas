@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put } from '@nestjs/common';
-import { tarjetaSchema, type TarjetaInput } from '@cf/shared';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Post, Put } from '@nestjs/common';
+import { numerosAnterioresSchema, recargaSchema, tarjetaSchema, type NumerosAnterioresInput, type RecargaInput, type TarjetaInput } from '@cf/shared';
 import { ZodPipe } from '../common/pipes/zod.pipe';
 import { TarjetasService } from './tarjetas.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -26,6 +26,17 @@ export class TarjetasController {
     @Body(new ZodPipe(tarjetaSchema)) dto: TarjetaInput,
   ) {
     return this.service.actualizar(usuario.Id, id, dto);
+  }
+
+  @Put(':id/numeros-anteriores')
+  numerosAnteriores(@CurrentUser() usuario: Usuario, @Param('id', ParseIntPipe) id: number, @Body(new ZodPipe(numerosAnterioresSchema)) dto: NumerosAnterioresInput) {
+    return this.service.numerosAnteriores(usuario.Id, id, dto.Numeros);
+  }
+
+  @Post(':id/recargar')
+  @HttpCode(200)
+  recargar(@CurrentUser() usuario: Usuario, @Param('id', ParseIntPipe) id: number, @Body(new ZodPipe(recargaSchema)) dto: RecargaInput) {
+    return this.service.recargar(usuario.Id, id, dto.Monto);
   }
 
   @Delete(':id')

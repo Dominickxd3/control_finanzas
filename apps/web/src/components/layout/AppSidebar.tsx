@@ -103,7 +103,7 @@ function Opcion({ item, cuenta, contraido, onElegir }: { item: NavItem; cuenta: 
           className={cn(
             "relative flex items-center gap-3 text-sm font-medium transition-colors duration-150",
             contraido ? "size-10 justify-center rounded-[10px]" : "min-h-11 rounded-lg px-3",
-            activa ? "bg-sidebar-primary text-sidebar-primary-foreground" : "hover:bg-sidebar-accent",
+            activa ? "bg-card font-semibold text-foreground shadow-xs ring-1 ring-foreground/25 ring-inset" : "hover:bg-sidebar-accent",
             FOCO,
             "focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
           )}

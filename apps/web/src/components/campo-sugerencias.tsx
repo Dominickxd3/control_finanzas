@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { normalizar } from "@/lib/bancos";
 import { cn } from "@/lib/utils";
 
-export type Opcion = { texto: string; /** Fondo CSS de la muestra */ muestra?: string; /** Aclaracion a la derecha */ detalle?: string };
+export type Opcion = { texto: string; /** Fondo CSS de la muestra */ muestra?: string; /** Imagen cuadrada, en lugar de la muestra */ icono?: string; /** Aclaracion a la derecha */ detalle?: string };
 type Props<O extends Opcion> = Omit<ComponentProps<typeof Input>, "onChange" | "value"> & {
   value: string;
   opciones: O[];
@@ -80,6 +80,7 @@ export function CampoSugerencias<O extends Opcion>({ value, opciones, onEscribir
               onClick={() => elegir(o)}
               className={cn("flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2.5 text-sm hover:bg-muted", i === activa && "bg-muted")}
             >
+              {o.icono && <img src={o.icono} alt="" width={32} height={32} className="size-8 shrink-0 rounded-lg" />}
               {o.muestra && <span aria-hidden="true" className="h-5 w-8 shrink-0 rounded-[4px] ring-1 ring-black/10 ring-inset" style={{ background: o.muestra }} />}
               <span className="min-w-0 truncate">{o.texto}</span>
               {o.detalle && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{o.detalle}</span>}

@@ -46,6 +46,28 @@ export function PlanMes({ transacciones }: { transacciones: Transaccion[] }) {
   );
 }
 
+/** Un mes ya cerrado o un año entero: solo lo registrado. El plan es del mes en curso, asi que no se compara con el. */
+export function ResumenPeriodo({ transacciones, titulo }: { transacciones: Transaccion[]; titulo: string }) {
+  let ingresos = 0;
+  let gastos = 0;
+  for (const t of transacciones) {
+    if (t.categoria?.Tipo === "I") ingresos += t.Monto;
+    else gastos += t.Monto;
+  }
+  const balance = Math.round((ingresos - gastos) * 100) / 100;
+  return (
+    <section aria-label="Resumen del periodo" className="flex flex-col gap-2">
+      <h2 className="flex min-h-11 items-center text-sm font-semibold">{titulo}</h2>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3">
+        <Parte indice={0} icono={ArrowUpRight} titulo="Ingresos" valor={ingresos} color="text-positivo" nota={ingresos ? "Recibido en el periodo" : "Sin ingresos registrados"} />
+        <Parte indice={1} icono={ArrowDownRight} titulo="Gastos" valor={gastos} color="text-destructive" nota={gastos ? "Gastado en el periodo" : "Sin gastos registrados"} />
+        <Parte indice={2} icono={WalletCards} titulo="Balance" valor={balance} color={balance < 0 ? "text-destructive" : ""}
+          nota={!ingresos && gastos ? "Falta registrar lo que recibió" : "Ingresos menos gastos"} />
+      </div>
+    </section>
+  );
+}
+
 function Parte({ indice, icono: Icono, titulo, valor, color, nota, pct, barra }: {
   indice: number; icono: LucideIcon; titulo: string; valor: number; color: string; nota: ReactNode; pct?: number | null; barra?: string;
 }) {
@@ -56,7 +78,7 @@ function Parte({ indice, icono: Icono, titulo, valor, color, nota, pct, barra }:
         {titulo}
         {pct != null && <span className="ml-auto font-medium tabular-nums">{Math.round(pct)} %</span>}
       </p>
-      <p className={`truncate text-lg font-semibold tabular-nums md:text-2xl ${color}`} title={formatMoney(valor)}>{formatMoney(valor)}</p>
+      <p className={`truncate text-lg font-semibold tabular-nums lg:text-2xl ${color}`} title={formatMoney(valor)}>{formatMoney(valor)}</p>
       {pct != null && <Progress value={Math.min(pct, 100)} aria-label={titulo} className={`h-2 ${barra}`} />}
       <p className="t-nota text-muted-foreground tabular-nums">{nota}</p>
     </div>

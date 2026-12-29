@@ -21,3 +21,10 @@ export class Boleta {
   @Column({ type: 'int', nullable: true, select: false, insert: false })
   TransaccionId?: number | null;
 }
+
+/** Gratificacion y CTS (013_gratificacion_cts.sql): tabla aparte para no cambiar la clave de Boletas. */
+@Entity('BoletasExtra')
+export class BoletaExtra extends Boleta {
+  @PrimaryColumn({ type: 'char', length: 1 })
+  Tipo: 'G' | 'C';
+}

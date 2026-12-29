@@ -30,12 +30,19 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--normal-bg": "var(--popover)",
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
-          "--border-radius": "var(--radius)",
+          "--border-radius": "1rem",
+          "--width": "400px",
         } as React.CSSProperties
       }
       toastOptions={{
         classNames: {
-          toast: "cn-toast",
+          // Mas visible: icono grande con el color del resultado y espacio para el detalle
+          toast: "cn-toast gap-3! p-4! text-sm! shadow-xl! [&_[data-icon]]:m-0! [&_[data-icon]]:size-10! [&_[data-icon]]:justify-center! [&_[data-icon]]:rounded-full [&_[data-icon]]:bg-muted [&_[data-icon]_svg]:m-0! [&_[data-icon]_svg]:size-5!",
+          title: "text-base! leading-snug! font-semibold!",
+          description: "text-sm! text-muted-foreground!",
+          content: "min-w-0 break-words",
+          success: "[&_[data-icon]]:bg-positivo/12 [&_[data-icon]]:text-positivo",
+          error: "[&_[data-icon]]:bg-destructive/10 [&_[data-icon]]:text-destructive",
         },
       }}
       {...props}
