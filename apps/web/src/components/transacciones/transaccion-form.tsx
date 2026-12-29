@@ -1,0 +1,262 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { transaccionSchema } from "@cf/shared";
+import { validar } from "@/lib/validar";
+
+import { IconoCategoria } from "@/components/icono-categoria";
+import { CampoMonto } from "@/components/campo-monto";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { apiRequest } from "@/lib/api";
+import { avisarRecuperado, leerBorrador, useBorrador } from "@/lib/borrador";
+import { nombreTarjeta } from "@/lib/bancos";
+import { toDateInputValue } from "@/lib/format";
+import type { Categoria, Tarjeta, Transaccion } from "@/lib/types";
+
+/* ============================================================================
+   TRANSACCION FORM
+   ----------------------------------------------------------------------------
+   Dialog que crea o edita una transaccion (POST/PATCH /api/transacciones).
+   Las categorias vienen del catalogo global (con tipo I/G agrupadas).
+============================================================================ */
+
+const SIN_TARJETA = "0"; // efectivo, transferencia, etc.
+
+/** Lo que se estaba escribiendo; `id` es la transaccion que se editaba */
+export type BorradorTransaccion = { id: number | null; categoriaId: string; tarjetaId: string; monto: string; fecha: string; descripcion: string };
+
+type Props = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Categorias ya cargadas por el padre */
+  categorias: Categoria[];
+  tarjetas: Tarjeta[];
+  /** Tarjeta ya elegida al crear (desde el Wallet) */
+  tarjetaInicial?: number | null;
+  /** Si viene una transaccion, edita; si no, crea */
+  transaccion?: Transaccion | null;
+  token: string;
+  onSaved: () => void;
+};
+
+export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarjetaInicial, transaccion, token, onSaved }: Props) {
+  const [categoriaId, setCategoriaId] = useState("");
+  const [tarjetaId, setTarjetaId] = useState(SIN_TARJETA);
+  const [monto, setMonto] = useState("");
+  const [fecha, setFecha] = useState("");
+  const [descripcion, setDescripcion] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  // Al abrir: precarga los valores (edicion) o valores por defecto (creacion)
+  useEffect(() => {
+    if (!open) return;
+    const b = leerBorrador<BorradorTransaccion>("transaccion");
+    if (b && b.id === (transaccion?.Id ?? null) && !tarjetaInicial) {
+      setCategoriaId(b.categoriaId);
+      setTarjetaId(b.tarjetaId);
+      setMonto(b.monto);
+      setFecha(b.fecha);
+      setDescripcion(b.descripcion);
+      avisarRecuperado();
+      return;
+    }
+    if (transaccion) {
+      setCategoriaId(String(transaccion.CategoriaId));
+      setTarjetaId(String(transaccion.TarjetaId ?? SIN_TARJETA));
+      setMonto(String(transaccion.Monto));
+      setFecha(toDateInputValue(transaccion.Fecha));
+      setDescripcion(transaccion.Descripcion ?? "");
+    } else {
+      setCategoriaId("");
+      setTarjetaId(String(tarjetaInicial ?? SIN_TARJETA));
+      setMonto("");
+      setFecha(toDateInputValue(new Date()));
+      setDescripcion("");
+    }
+  }, [open, transaccion, tarjetaInicial]);
+  const id = transaccion?.Id ?? null;
+  useBorrador("transaccion", open, id || categoriaId || monto || descripcion ? { id, categoriaId, tarjetaId, monto, fecha, descripcion } : null);
+
+  const esIngreso = categorias.find((c) => String(c.Id) === categoriaId)?.Tipo === "I";
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!categoriaId || !monto || !fecha) {
+      toast.error("Completa los campos obligatorios");
+      return;
+    }
+    // Un ingreso no se paga con tarjeta. Solo se envia si cambio
+    const tarjeta = esIngreso ? null : Number(tarjetaId) || null;
+    const payload = validar(transaccionSchema, {
+      CategoriaId: Number(categoriaId),
+      Monto: Number(monto),
+      Fecha: new Date(fecha).toISOString(),
+      Descripcion: descripcion.trim(), // vacia: la API la borra
+      ...(tarjeta !== (transaccion?.TarjetaId ?? null) ? { TarjetaId: tarjeta } : {}),
+    });
+    if (!payload) return;
+    setSaving(true);
+    try {
+      if (transaccion) {
+        await apiRequest(`/transacciones/${transaccion.Id}`, { method: "PATCH", body: payload, token });
+        toast.success("Transacción actualizada");
+      } else {
+        await apiRequest("/transacciones", { method: "POST", body: payload, token });
+        toast.success("Transacción registrada");
+      }
+      onSaved();
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo guardar");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const ingresos = categorias.filter((c) => c.Tipo === "I");
+  const gastos = categorias.filter((c) => c.Tipo === "G");
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {transaccion ? "Editar transacción" : "Nueva transacción"}
+          </DialogTitle>
+          <DialogDescription>
+            El tipo (ingreso o gasto) lo define la categoría elegida.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {/* Categoria (agrupada por tipo) */}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="categoria">Categoría</Label>
+            <Select value={categoriaId} onValueChange={setCategoriaId} required>
+              <SelectTrigger id="categoria" className="w-full data-[size=default]:h-14 rounded-xl px-4 text-base">
+                <SelectValue placeholder="Elija una categoría" />
+              </SelectTrigger>
+              <SelectContent>
+                {ingresos.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Ingresos</SelectLabel>
+                    {ingresos.map((c) => (
+                      <SelectItem key={c.Id} value={String(c.Id)}>
+                        <span className="flex items-center gap-2">
+                          <IconoCategoria categoria={c} className="size-7 rounded-md [&>svg]:size-4" />
+                          {c.Nombre}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+                {gastos.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Gastos</SelectLabel>
+                    {gastos.map((c) => (
+                      <SelectItem key={c.Id} value={String(c.Id)}>
+                        <span className="flex items-center gap-2">
+                          <IconoCategoria categoria={c} className="size-7 rounded-md [&>svg]:size-4" />
+                          {c.Nombre}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Monto */}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="monto">Monto</Label>
+            <CampoMonto
+              id="monto"
+              required
+              value={monto}
+              onChange={(e) => setMonto(e.target.value)}
+            />
+          </div>
+
+          {/* Con que se pago (solo gastos) */}
+          {!esIngreso && tarjetas.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="tarjeta">Pagado con</Label>
+              <Select value={tarjetaId} onValueChange={setTarjetaId}>
+                <SelectTrigger id="tarjeta" className="w-full min-w-0 rounded-xl px-4 text-base data-[size=default]:h-14">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={SIN_TARJETA}>Efectivo u otro medio</SelectItem>
+                  {tarjetas.map((t) => (
+                    <SelectItem key={t.Id} value={String(t.Id)}>{nombreTarjeta(t)} · {t.Tipo === "C" ? "Crédito" : "Débito"}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {/* Fecha */}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="fecha">Fecha</Label>
+            <Input
+              id="fecha"
+              type="date"
+              required
+              className="h-12"
+              value={fecha}
+              onChange={(e) => setFecha(e.target.value)}
+            />
+          </div>
+
+          {/* Descripcion (opcional) */}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="descripcion">Descripción (opcional)</Label>
+            <Input
+              id="descripcion"
+              maxLength={255}
+              placeholder="Ej: mercado de la semana"
+              className="h-12"
+              value={descripcion}
+              onChange={(e) => setDescripcion(e.target.value)}
+            />
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-12 flex-1"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={saving} className="h-12 flex-1">
+              {saving && <Loader2 className="animate-spin" />}
+              {saving ? "Guardando..." : "Guardar"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

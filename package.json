@@ -1,40 +1,20 @@
 {
   "name": "control-finanzas",
-  "version": "0.1.0",
   "private": true,
-  "description": "App de control de gastos personales y metas de ahorro - Fase 1",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
-    "node": ">=18.17.0"
+    "node": ">=22.22.0"
   },
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint",
-    "typecheck": "tsc --noEmit"
-  },
-  "dependencies": {
-    "chart.js": "^4.5.1",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
-    "lucide-react": "^1.31.0",
-    "next": "^15.5.23",
-    "next-themes": "^0.4.6",
-    "radix-ui": "^1.6.7",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
-    "shadcn": "^4.18.0",
-    "sonner": "^2.0.8",
-    "tailwind-merge": "^3.6.0",
-    "tw-animate-css": "^1.4.0"
+    "dev": "turbo run dev",
+    "dev:web": "turbo run dev --filter=@cf/web",
+    "dev:api": "turbo run dev --filter=@cf/api",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "e2e": "pnpm --filter @cf/web e2e"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.3",
-    "@types/node": "^20.14.11",
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
-    "postcss": "^8.4.39",
-    "tailwindcss": "^4.3.3",
-    "typescript": "^5.5.4"
+    "turbo": "^2.11.17"
   }
 }

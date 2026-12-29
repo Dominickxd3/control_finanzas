@@ -32,3 +32,15 @@ next-env.d.ts
 # Editor
 .vscode/
 .idea/
+# Registros de arranque local
+api.log
+web.log
+node_modules/
+
+# Monorepo y pruebas
+.turbo/
+test-results/
+playwright-report/
+dev-dist/
+_respaldo/
+graphify-out/cache/

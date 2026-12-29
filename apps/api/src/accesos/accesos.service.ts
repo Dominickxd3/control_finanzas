@@ -1,0 +1,71 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { IsNull, MoreThan, Repository } from 'typeorm';
+import type { UbicacionInput } from '@cf/shared';
+import { exigirScript, faltaColumna } from '../common/columna';
+import { Acceso, type Resultado } from './entities/acceso.entity';
+
+export const SCRIPT_ACCESOS = '010_control_accesos.sql';
+/** Lo mismo que dura el token */
+const VIGENCIA_MS = 7 * 86_400_000;
+
+export type Origen = { ip?: string; navegador?: string };
+export type ResumenAcceso = { UsuarioId: number; Ultimo: Date | null; Sesiones: number };
+
+@Injectable()
+export class AccesosService {
+  constructor(@InjectRepository(Acceso) private readonly repo: Repository<Acceso>) {}
+
+  /** Anota el intento y devuelve su Id; sin la tabla (falta 010) no anota nada. */
+  async registrar(UsuarioId: number, Resultado: Resultado, Metodo: 'C' | 'G', { ip, navegador }: Origen): Promise<number | null> {
+    try {
+      const fila = await this.repo.save(this.repo.create({
+        UsuarioId, Resultado, Metodo, Ip: ip?.slice(0, 45) ?? null, Navegador: navegador?.slice(0, 300) ?? null,
+      }));
+      return fila.Id;
+    } catch (e) {
+      if (!faltaColumna(e)) throw e;
+      return null;
+    }
+  }
+
+  /** La sesion del token, si sigue abierta. */
+  abierta(Id: number, UsuarioId: number): Promise<Acceso | null> {
+    return this.repo.findOneBy({ Id, UsuarioId, Resultado: 'INGRESO', CerradaEn: IsNull() });
+  }
+
+  async ubicar(Id: number, UsuarioId: number, u: UbicacionInput): Promise<void> {
+    await this.repo.update({ Id, UsuarioId }, 'Motivo' in u
+      ? { SinUbicacion: u.Motivo }
+      : { Latitud: u.Latitud, Longitud: u.Longitud, PrecisionM: Math.round(u.PrecisionM), SinUbicacion: null });
+  }
+
+  /** Cierra una sesion o, sin Id, todas las del usuario. */
+  async cerrar(donde: { Id: number } | { UsuarioId: number }): Promise<void> {
+    await this.repo.update({ ...donde, Resultado: 'INGRESO', CerradaEn: IsNull() }, { CerradaEn: new Date() });
+  }
+
+  porId(Id: number): Promise<Acceso | null> {
+    return this.repo.findOneBy({ Id });
+  }
+
+  /** Los ultimos 200, del mas reciente al mas antiguo. */
+  listar(dias: number): Promise<Acceso[]> {
+    return this.repo
+      .find({ where: { Fecha: MoreThan(new Date(Date.now() - dias * 86_400_000)) }, order: { Id: 'DESC' }, take: 200 })
+      .catch((e) => exigirScript(e, SCRIPT_ACCESOS));
+  }
+
+  /** Ultimo ingreso y sesiones abiertas de cada usuario. */
+  resumen(): Promise<ResumenAcceso[]> {
+    return this.repo
+      .createQueryBuilder('a')
+      .select('a.UsuarioId', 'UsuarioId')
+      .addSelect('MAX(a.Fecha)', 'Ultimo')
+      .addSelect('SUM(CASE WHEN a.CerradaEn IS NULL AND a.Fecha > :desde THEN 1 ELSE 0 END)', 'Sesiones')
+      .where("a.Resultado = 'INGRESO'")
+      .setParameter('desde', new Date(Date.now() - VIGENCIA_MS))
+      .groupBy('a.UsuarioId')
+      .getRawMany<ResumenAcceso>();
+  }
+}

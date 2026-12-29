@@ -1,0 +1,223 @@
+/* Conexion, borradores, reportes, Google y control de accesos, con la API simulada. */
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+
+const hoy = new Date().toLocaleDateString("sv-SE");
+const categorias = [{ Id: 1, Nombre: "Sueldo", Tipo: "I", Icono: null, Color: "#16734b" }, { Id: 2, Nombre: "Alimentacion", Tipo: "G", Icono: null, Color: "#1e3a8a" }];
+const tx = (Id: number, c: number, Monto: number, Descripcion: string, TarjetaId: number | null = null) =>
+  ({ Id, UsuarioId: 1, CategoriaId: categorias[c].Id, Monto, Fecha: `${hoy}T00:00:00.000Z`, Descripcion, TarjetaId, categoria: categorias[c] });
+const persona = (Id: number, Nombre: string, Estado: string, extra = {}) =>
+  ({ Id, Nombre, Email: `persona${Id}@ejemplo.test`, FechaCreacion: `${hoy}T15:00:00.000Z`, Estado, Rol: "U", Bloqueados: [], UltimoIngreso: null, Sesiones: 0, ...extra });
+const ingreso = (Id: number, UsuarioId: number, extra = {}) => ({
+  Id, UsuarioId, Fecha: new Date().toISOString(), Resultado: "INGRESO", Metodo: "C", Ip: "192.0.2.10", Latitud: null, Longitud: null, PrecisionM: null, SinUbicacion: null, CerradaEn: null,
+  Navegador: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36", ...extra,
+});
+const perfil = { id: 1, nombre: "Usuario Demo", email: "demo@ejemplo.test", admin: false, bloqueados: [] as string[], pedirUbicacion: false };
+
+async function preparar(page: Page, datos: Record<string, unknown> = {}) {
+  await page.addInitScript(() => {
+    localStorage.setItem("cf_token", "prueba");
+    localStorage.setItem("cf_user", JSON.stringify({ id: 1, nombre: "Usuario Demo", email: "demo@ejemplo.test" }));
+  });
+  const todo: Record<string, unknown> = {
+    transacciones: [tx(1, 0, 2000, "Sueldo"), tx(2, 1, 350.5, "Mercado", 1), tx(3, 1, 49.5, "Panadería")], categorias, boletas: [], "metas-ahorro": [],
+    tarjetas: [{ Id: 1, Banco: "BCP", Alias: "ORO", Tipo: "C", Ultimos4: "1111", Marca: "VISA", Moneda: "PEN", LineaCredito: null, DiaCorte: null, DiaPago: null }],
+    "plan-mensual": { Ingreso: 2000, Gasto: 1000 }, "auth/perfil": perfil, ...datos,
+  };
+  await page.route("**/api/**", (route) => {
+    const ruta = new URL(route.request().url()).pathname.replace("/api/", "");
+    if (ruta === "events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
+    return route.fulfill({ json: todo[ruta] ?? {} });
+  });
+}
+
+const sinDesborde = async (page: Page, nombre: string) => {
+  for (const [ancho, alto] of [[375, 812], [1280, 800]]) {
+    await page.setViewportSize({ width: ancho, height: alto });
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${nombre} ${ancho}`).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/${nombre}-${ancho}.png` });
+  }
+};
+
+test("al perder la conexion avisa; al volver, reconecta y trae lo nuevo", async ({ page }) => {
+  let caido = false;
+  await preparar(page);
+  await page.route("**/api/transacciones", (r) => (caido ? r.abort() : r.fulfill({ json: [tx(1, 0, 2000, "Sueldo")] })));
+  await page.route("**/api/events", (r) => (caido ? r.abort() : r.fulfill({ status: 200, contentType: "text/event-stream", body: "" })));
+  await page.goto("/transacciones");
+  await expect(page.getByText("1 movimiento ·")).toBeVisible();
+  caido = true;
+  await expect(page.getByText("Sin conexión con el servidor. Reconectando…")).toBeVisible({ timeout: 15_000 });
+  await page.screenshot({ path: "test-results/conexion-perdida.png" });
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [tx(1, 0, 2000, "Sueldo"), tx(2, 1, 10, "Desde otro equipo")] }));
+  caido = false;
+  await expect(page.getByText("Conexión recuperada")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Desde otro equipo")).toBeVisible();
+  await expect(page.getByText(/Reconectando/)).toBeHidden();
+});
+
+test("sin internet avisa al instante", async ({ page, context }) => {
+  await preparar(page);
+  await page.goto("/transacciones");
+  await expect(page.getByText("Mercado")).toBeVisible();
+  await context.setOffline(true);
+  await expect(page.getByText("Sin internet. Reconectando…")).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText("Conexión recuperada")).toBeVisible();
+});
+
+test("lo que se escribia y la ultima pantalla se recuperan al volver", async ({ page, context }) => {
+  await preparar(page);
+  await page.goto("/transacciones");
+  await page.getByRole("button", { name: "Nueva transacción" }).click();
+  await page.getByLabel("Monto").fill("37.5");
+  await page.getByLabel("Descripción (opcional)").fill("Taxi al trabajo");
+  await page.close(); // se cerro la ventana sin guardar
+
+  const otra = await context.newPage();
+  await preparar(otra);
+  await otra.goto("/");
+  await expect(otra).toHaveURL(/\/transacciones$/);
+  await expect(otra.getByLabel("Descripción (opcional)")).toHaveValue("Taxi al trabajo");
+  await expect(otra.getByLabel("Monto")).toHaveValue("37.5");
+  await expect(otra.getByText("Recuperamos lo que estaba escribiendo")).toBeVisible();
+  await otra.screenshot({ path: "test-results/borrador.png" });
+  await otra.getByRole("button", { name: "Cancelar" }).click();
+  await otra.reload();
+  await expect(otra.getByText("Mercado")).toBeVisible();
+  await otra.waitForTimeout(400);
+  await expect(otra.getByRole("dialog")).toHaveCount(0);
+
+  await otra.goto("/tarjetas");
+  await otra.getByLabel("Banco").fill("Banco de ejemplo");
+  await otra.reload();
+  await expect(otra.getByLabel("Banco")).toHaveValue("Banco de ejemplo");
+  // Dentro de la misma ventana, Inicio sigue siendo Inicio
+  await otra.goto("/");
+  await expect(otra.getByRole("heading", { name: "Resumen financiero" })).toBeVisible();
+  await expect(otra).toHaveURL(/3000\/$/);
+});
+
+test("reportes: totales del periodo y descarga en Excel y PDF", async ({ page }) => {
+  const errores: string[] = [];
+  page.on("pageerror", (e) => errores.push(e.message));
+  await preparar(page);
+  await page.goto("/reportes");
+  await expect(page.getByText("3 movimientos en el periodo")).toBeVisible();
+  for (const total of ["S/ 2,000.00", "S/ 400.00", "S/ 1,600.00"]) await expect(page.locator("dd", { hasText: total }).first()).toBeVisible();
+  await expect(page.getByText("BCP •• 1111")).toBeVisible();
+  await sinDesborde(page, "reportes");
+  for (const [boton, ext, firma] of [["Excel", "xlsx", "PK"], ["PDF", "pdf", "%PDF"]]) {
+    const espera = page.waitForEvent("download");
+    await page.getByRole("button", { name: boton }).click();
+    const d = await espera;
+    expect(d.suggestedFilename()).toMatch(new RegExp(`^finanzas_\\d{4}-\\d\\d-01_a_\\d{4}-\\d\\d-\\d\\d\\.${ext}$`));
+    await d.saveAs(`test-results/reporte.${ext}`);
+    expect(readFileSync(`test-results/reporte.${ext}`).subarray(0, firma.length).toString()).toBe(firma);
+  }
+  await page.getByRole("button", { name: "Fechas" }).click();
+  await page.getByLabel("Desde").fill("2020-01-01");
+  await page.getByLabel("Hasta").fill("2020-01-31");
+  await expect(page.getByText("No hay movimientos en estas fechas")).toBeVisible();
+  await expect(page.getByRole("button", { name: "PDF" })).toBeDisabled();
+  expect(errores).toEqual([]);
+});
+
+test("control de accesos: acepta, cambia permisos, ve ingresos y cierra una sesion", async ({ page }) => {
+  await preparar(page, {
+    "auth/perfil": { ...perfil, admin: true },
+    administracion: {
+      usuarios: [persona(3, "Persona Nueva", "P"), persona(2, "Persona con un nombre bastante largo de verdad", "A", { Sesiones: 1, Bloqueados: ["boletas"], UltimoIngreso: new Date().toISOString() }), persona(1, "Usuario Demo", "A", { Rol: "A" })],
+      accesos: [ingreso(9, 2, { Latitud: -12.0464, Longitud: -77.0428, PrecisionM: 25 }), ingreso(8, 2, { SinUbicacion: "NO_ACEPTO", Metodo: "G", CerradaEn: new Date().toISOString() }), ingreso(7, 2, { Resultado: "CLAVE" })],
+    },
+  });
+  const cambios: [string, string, unknown][] = [];
+  page.on("request", (r) => { if (!["GET", "OPTIONS"].includes(r.method()) && r.url().includes("/administracion")) cambios.push([r.method(), new URL(r.url()).pathname, r.postDataJSON()]); });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await page.getByRole("link", { name: "Control de Accesos: 1 por revisar" }).click();
+  await expect(page.getByText("Persona Nueva", { exact: true })).toBeVisible();
+  await sinDesborde(page, "accesos-solicitudes");
+  await page.getByRole("button", { name: "Aceptar" }).click();
+  await expect.poll(() => cambios).toEqual([["PATCH", "/api/administracion/usuarios/3", { Estado: "A" }]]);
+
+  await page.getByRole("button", { name: "Personas" }).click();
+  await expect(page.getByText("Sin Mis boletas")).toBeVisible();
+  await sinDesborde(page, "accesos-personas");
+  await page.getByRole("button", { name: "Permisos" }).click();
+  const dialogo = page.getByRole("dialog");
+  await expect(dialogo.getByLabel("Mis boletas")).not.toBeChecked();
+  await dialogo.getByLabel("Mis boletas").check();
+  await dialogo.getByLabel("Reportes").uncheck();
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: "test-results/accesos-permisos.png" });
+  await dialogo.getByRole("button", { name: "Guardar" }).click();
+  await expect.poll(() => cambios.at(-1)).toEqual(["PATCH", "/api/administracion/usuarios/2", { Rol: "U", Bloqueados: ["reportes"] }]);
+
+  await page.getByRole("button", { name: "Ingresos" }).click();
+  await expect(page.getByRole("link", { name: /Ver en el mapa/ })).toHaveAttribute("href", "https://www.google.com/maps?q=-12.0464,-77.0428");
+  await expect(page.getByText("Sin ubicación: no quiso compartirla")).toBeVisible();
+  await expect(page.getByText("Contraseña incorrecta")).toBeVisible();
+  await sinDesborde(page, "accesos-ingresos");
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await expect.poll(() => cambios.at(-1)?.slice(0, 2)).toEqual(["POST", "/api/administracion/sesiones/9/cerrar"]);
+});
+
+test("quien no es administrador no ve accesos ni los modulos que le quitaron", async ({ page }) => {
+  await preparar(page, { "auth/perfil": { ...perfil, bloqueados: ["tarjetas"] } });
+  const pedidos: string[] = [];
+  page.on("request", (r) => pedidos.push(r.url()));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/accesos");
+  await expect(page.getByText("No tiene acceso a esta sección")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Módulos" }).getByRole("link")).toHaveText(["Inicio", "Transacciones", "Metas de Ahorro", "Mis Boletas", "Reportes"]);
+  await page.goto("/tarjetas");
+  await expect(page.getByText("No tiene acceso a esta sección")).toBeVisible();
+  expect(pedidos.filter((u) => u.includes("/administracion"))).toEqual([]);
+});
+
+test("ubicacion: explica, la pide una vez y registra el punto o el motivo", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: -12.05, longitude: -77.04, accuracy: 30 });
+  await page.addInitScript(() => { navigator.permissions.query = async () => ({ state: "prompt" }) as PermissionStatus; });
+  const falta = { ...perfil, pedirUbicacion: true };
+  await preparar(page, { "auth/perfil": falta });
+  const enviados: unknown[] = [];
+  await page.route("**/api/auth/ubicacion", (r) => { enviados.push(r.request().postDataJSON()); falta.pedirUbicacion = false; return r.fulfill({ json: {} }); });
+  await page.goto("/transacciones");
+  const aviso = page.getByRole("dialog", { name: "¿Desde dónde ingresa?" });
+  await expect(aviso).toBeVisible();
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: "test-results/ubicacion.png" });
+  await aviso.getByRole("button", { name: "Compartir" }).click();
+  await expect.poll(() => enviados).toEqual([{ Latitud: -12.05, Longitud: -77.04, PrecisionM: 30 }]);
+  await expect(aviso).toBeHidden();
+  falta.pedirUbicacion = true;
+  await page.reload();
+  await aviso.getByRole("button", { name: "Ahora no" }).click();
+  await expect.poll(() => enviados[1]).toEqual({ Motivo: "NO_ACEPTO" });
+  await expect(page.getByText("Mercado")).toBeVisible();
+});
+
+test("Google: usa su boton oficial; sin configurar, lo explica", async ({ page }) => {
+  let google: string | null = null;
+  await page.route("**/api/**", (r) => {
+    const ruta = new URL(r.request().url()).pathname;
+    if (ruta === "/api/auth/config") return r.fulfill({ json: { google } });
+    if (ruta === "/api/auth/google") return r.fulfill({ status: 403, json: { message: "Solicitud enviada. Podrá ingresar cuando el administrador la acepte." } });
+    return r.fulfill({ json: {} });
+  });
+  await page.route("https://accounts.google.com/**", (r) => r.fulfill({ contentType: "text/javascript", body: `
+    let cb; window.google = { accounts: { id: { initialize: (c) => { cb = c.callback; }, renderButton: (n) => { const b = document.createElement("button"); b.textContent = "Google oficial"; b.onclick = () => cb({ credential: "token-de-google-de-prueba" }); n.append(b); } } } };` }));
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Continuar con Google" }).click();
+  await expect(page.getByRole("alert")).toContainText("aún no está configurado");
+  google = "mi-app";
+  await page.reload();
+  const envio = page.waitForRequest("**/api/auth/google");
+  await page.getByRole("button", { name: "Google oficial" }).click();
+  expect((await envio).postDataJSON()).toEqual({ Token: "token-de-google-de-prueba" });
+  await expect(page.getByRole("status").filter({ hasText: "Solicitud enviada" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Registrarse" })).toBeVisible();
+});

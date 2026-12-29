@@ -1,0 +1,224 @@
+/* ============================================================================
+   ESTILOS GLOBALES - Tailwind CSS v4 + shadcn/ui
+   ----------------------------------------------------------------------------
+   - tw-animate-css    : animaciones (acordeon, tooltip, sheet, etc.)
+   - tailwindcss       : motor v4 (importacion base)
+   - shadcn/tailwind   : tokens y utilidades de tema de shadcn/ui
+   - Variables de tema : oklch de light/dark (generadas por shadcn init)
+============================================================================ */
+
+@import "tw-animate-css";
+@import "tailwindcss";
+@import "shadcn/tailwind.css";
+
+/* Los estilos dark: siguen el boton de la app, no el tema de Windows */
+@custom-variant dark (&:is(.dark, .dark *));
+
+/* ============================================================================
+   MAPEO DE TOKENS -> UTILIDADES TAILWIND (shadcn v4)
+   Convierte las variables de tema en utilidades reales:
+   --background -> bg-background, --sidebar -> bg-sidebar, etc.
+   (El init de shadcn omitio este bloque por detectar Tailwind v3)
+============================================================================ */
+@theme inline {
+  --color-positivo: var(--positivo);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+}
+
+@layer base {
+  /* Quita el resaltado azul al tocar enlaces/botones en navegadores moviles */
+  html {
+    -webkit-tap-highlight-color: transparent;
+    @apply font-sans;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+
+  /* ============================================================================
+     TEMA "DASHBOARD FINANCIERO SaaS" - diseno claro (blanco + grafito)
+     ----------------------------------------------------------------------------
+     - Fondo slate-50, tarjetas blancas con borde slate-200 y sombra suave.
+     - Marca grafito (CTA primarios), texto slate-900/slate-500.
+     - Ingresos esmeralda (emerald-600) y gastos rosa (rose-600).
+     - .dark conserva la variante oscura coherente con la misma paleta.
+  ============================================================================ */
+  :root {
+    --positivo: #137a3b;
+    --background: #ffffff;
+    --foreground: #000000;
+    --card: #ffffff;
+    --card-foreground: #000000;
+    --popover: #ffffff;
+    --popover-foreground: #000000;
+    --primary: #000000;
+    --primary-foreground: #ffffff;
+    --secondary: #f3f3f3;
+    --secondary-foreground: #000000;
+    --muted: #f3f3f3;
+    --muted-foreground: #5e5e5e;
+    --accent: #f3f3f3;
+    --accent-foreground: #000000;
+    --destructive: #b91c1c;
+    --border: #e2e2e2;
+    --input: #d4d4d8;
+    --ring: #000000;
+    --chart-1: #27272a;                  /* blue-600 */
+    --chart-2: oklch(0.696 0.17 162.48);                    /* emerald-500 */
+    --chart-3: oklch(0.645 0.246 16.439);                   /* rose-500 */
+    --chart-4: oklch(0.769 0.188 70.08);                    /* amber-500 */
+    --chart-5: oklch(0.879 0.169 91.605);                   /* yellow-400 */
+    --radius: 0.5rem;
+    /* Menu lateral: colores de RutasGP */
+    --sidebar: #fafafa;
+    --sidebar-foreground: #000000;
+    --sidebar-primary: #000000;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #f0f0f0;
+    --sidebar-accent-foreground: #000000;
+    --sidebar-border: #e2e2e2;
+    --sidebar-ring: #000000;
+  }
+
+  .dark {
+    --positivo: #4ade80;
+    --background: #101113;
+    --foreground: #f5f5f7;
+    --card: #191b1f;
+    --card-foreground: #f5f5f7;
+    --popover: #191b1f;
+    --popover-foreground: #f5f5f7;
+    --primary: #e4e4e7;
+    --primary-foreground: #18181b;
+    --secondary: #24272d;
+    --secondary-foreground: #f5f5f7;
+    --muted: #24272d;
+    --muted-foreground: #a1a1aa;
+    --accent: #2c2e33;
+    --accent-foreground: #f4f4f5;
+    --destructive: #f87171;
+    --border: #303238;
+    --input: #3f424a;
+    --ring: #a1a1aa;
+    --chart-1: #d4d4d8;
+    --chart-2: oklch(0.696 0.17 162.48);
+    --chart-3: oklch(0.712 0.194 13.428);
+    --chart-4: oklch(0.828 0.189 84.429);
+    --chart-5: oklch(0.879 0.169 91.605);
+    --sidebar: #0c0e14;
+    --sidebar-foreground: #e5e7eb;
+    --sidebar-primary: #2a303e;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #1c202a;
+    --sidebar-accent-foreground: #f4f4f5;
+    --sidebar-border: rgb(255 255 255 / 0.1);
+    --sidebar-ring: #a1a1aa;
+  }
+
+  * {
+    @apply border-border outline-ring/50;
+  }
+}
+
+/* Movimiento: corto, y apagado si el equipo pide menos animaciones */
+@keyframes entra { from { opacity: 0; transform: translateY(8px); } }
+@keyframes llenar { from { transform: translateX(-100%); } }
+@keyframes agitar { 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-4deg); } }
+@keyframes trazar { from { stroke-dasharray: 0 100; } }
+/* Dibujo del ingreso: las barras crecen, la linea las recorre y las tarjetas flotan */
+@keyframes escena-barra { 0%, 100% { transform: scaleY(0.55); } 12%, 85% { transform: none; } }
+@keyframes escena-linea { 0%, 10% { stroke-dashoffset: 100; opacity: 1; } 40%, 85% { stroke-dashoffset: 0; opacity: 1; } 95%, 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes escena-punto { 0%, 38% { opacity: 0; transform: scale(0); } 44% { opacity: 1; transform: scale(1.5); } 50%, 85% { opacity: 1; transform: none; } 95%, 100% { opacity: 0; } }
+@keyframes escena-flota { 50% { transform: translateY(-12px); } }
+@keyframes escena-moneda { 0% { opacity: 0; transform: translateY(-60px); } 20%, 90% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+.escena-linea { stroke-dasharray: 100; }
+.anillo-arco { transition: stroke-dasharray 500ms ease-out; }
+@media (prefers-reduced-motion: no-preference) {
+  /* --i es la posicion en la lista; desde la novena entran todas juntas */
+  .entra { animation: entra 200ms ease-out calc(min(var(--i, 0), 8) * 25ms) backwards; }
+  [data-slot="progress-indicator"] { animation: llenar 600ms ease-out; }
+  .escena-barra { animation: escena-barra 7s ease-in-out infinite; transform-box: fill-box; transform-origin: bottom; }
+  .escena-linea { animation: escena-linea 7s ease-in-out infinite; }
+  .escena-punto { animation: escena-punto 7s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+  .escena-tarjeta { animation: escena-flota 6s ease-in-out infinite; }
+  .escena-moneda { animation: escena-moneda 5s ease-in infinite; }
+  .escena-fondo { animation: escena-flota 14s ease-in-out infinite reverse; }
+  .anillo-arco { animation: trazar 600ms ease-out; }
+  .campana-agita { animation: agitar 600ms ease-in-out 300ms; transform-origin: 50% 10%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .anillo-arco, [data-slot="progress-indicator"] { transition: none; }
+}
+
+@layer utilities {
+  /* Utilidad para activar safe-area en iOS (notch + barra inferior) */
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* Fondo general: blanco plano */
+  .bg-app {
+    background: var(--background);
+  }
+
+  /* Gasto mayor al limite del mes */
+  .mes-pasado [data-slot="progress-indicator"] { background-color: var(--destructive); }
+
+  /* Meta de ahorro cumplida: barra de progreso en esmeralda (emerald-500) */
+  .meta-cumplida [data-slot="progress-indicator"] {
+    background-color: var(--positivo);
+  }
+}
+/* Escala tipografica: 88 cifra principal (48 en movil), 24 titulos, 17 texto y valores, 13 notas.
+   Tres grosores: 400, 500 y 600. */
+@layer components {
+  .t-cifra { font-size: 40px; line-height: 56px; font-weight: 500; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  
+  .t-titulo { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.01em; }
+  .t-texto { font-size: 17px; line-height: 24px; font-variant-numeric: tabular-nums; }
+  .t-nota { font-size: 13px; line-height: 16px; }
+  /* Tecla G: cuadricula de 8 puntos para revisar la alineacion */
+  body.ver-cuadricula::after {
+    content: ""; position: fixed; inset: 0; z-index: 100; pointer-events: none;
+    background-image: linear-gradient(to right, rgb(39 39 42 / 0.12) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(39 39 42 / 0.12) 1px, transparent 1px);
+    background-size: 8px 8px;
+  }
+}

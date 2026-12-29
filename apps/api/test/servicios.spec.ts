@@ -1,0 +1,172 @@
+/* Reglas de los servicios con repositorios simulados: sin SQL Server. */
+import 'reflect-metadata';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Repository } from 'typeorm';
+import { MetasAhorroService } from '../src/metas-ahorro/metas-ahorro.service';
+import type { MetaAhorro } from '../src/metas-ahorro/entities/meta-ahorro.entity';
+import { TransaccionesService } from '../src/transacciones/transacciones.service';
+import type { Tarjeta } from '../src/tarjetas/entities/tarjeta.entity';
+import type { Usuario } from '../src/usuarios/entities/usuario.entity';
+import { UsuariosService } from '../src/usuarios/usuarios.service';
+import { BoletasService } from '../src/boletas/boletas.service';
+import type { Boleta } from '../src/boletas/entities/boleta.entity';
+import type { Transaccion } from '../src/transacciones/entities/transaccion.entity';
+
+const sinColumna = () => Object.assign(new Error('Invalid column name'), { number: 207 });
+
+describe('transacciones', () => {
+  const manager = { save: vi.fn(async (_e: unknown, x: object) => ({ ...x, Id: 9 })), update: vi.fn(async (..._a: unknown[]) => {}) };
+  const tarjetas = { existsBy: vi.fn(async (d: { UsuarioId: number }) => d.UsuarioId === 1) };
+  const repo = {
+    manager: { transaction: (f: (m: typeof manager) => unknown) => Promise.resolve(f(manager)) },
+    create: vi.fn((x) => x),
+    save: vi.fn(async (x) => x),
+    findOne: vi.fn(async () => ({ Id: 1 })),
+    update: vi.fn(async (_donde: object, _datos: object) => ({ affected: 1 })),
+  };
+  const servicio = new TransaccionesService(repo as unknown as Repository<Transaccion>, tarjetas as unknown as Repository<Tarjeta>);
+
+  it('guarda el dia elegido a medianoche local', async () => {
+    for (const Fecha of ['2026-12-01', '2026-12-01T00:00:00.000Z']) {
+      const { Fecha: f } = await servicio.crear(1, { CategoriaId: 1, Monto: 5, Fecha });
+      expect([f.getFullYear(), f.getMonth(), f.getDate(), f.getHours()]).toEqual([2026, 11, 1, 0]);
+    }
+  });
+
+  it('anota la tarjeta solo si es del usuario', async () => {
+    const gasto = { CategoriaId: 1, Monto: 5, Fecha: '2026-12-01', TarjetaId: 4 };
+    await servicio.crear(1, gasto);
+    expect(manager.update.mock.lastCall!.slice(1)).toEqual([{ Id: 9, UsuarioId: 1 }, { TarjetaId: 4 }]);
+    manager.save.mockClear();
+    await expect(servicio.crear(2, gasto)).rejects.toThrow('Tarjeta no encontrada');
+    await expect(servicio.actualizar(2, 1, { TarjetaId: 4 })).rejects.toThrow('Tarjeta no encontrada');
+    expect(manager.save).not.toHaveBeenCalled();
+    manager.update.mockRejectedValueOnce(sinColumna());
+    await expect(servicio.crear(1, gasto)).rejects.toThrow('007_neto_y_tarjeta.sql');
+    await servicio.actualizar(1, 1, { TarjetaId: null });
+    expect(repo.update.mock.lastCall![1]).toEqual({ TarjetaId: null });
+  });
+
+  it('importa los gastos en una sola transaccion y solo a una tarjeta propia', async () => {
+    const Movimientos = [1, 2].map((Monto) => ({ CategoriaId: 1, Monto, Fecha: '2026-12-01' }));
+    manager.save.mockResolvedValueOnce([{ Id: 7 }, { Id: 8 }] as never);
+    expect(await servicio.importar(1, { TarjetaId: 4, Movimientos })).toEqual({ guardados: 2 });
+    expect(manager.save.mock.lastCall![1]).toMatchObject([{ UsuarioId: 1, Monto: 1 }, { UsuarioId: 1, Monto: 2 }]);
+    expect(manager.update.mock.lastCall![1]).toMatchObject({ Id: { value: [7, 8] }, UsuarioId: 1 });
+    await expect(servicio.importar(2, { TarjetaId: 4, Movimientos })).rejects.toThrow('Tarjeta no encontrada');
+  });
+
+  it('una descripcion vacia la borra; si no viene, no la toca', async () => {
+    await servicio.actualizar(1, 1, { Descripcion: '' });
+    expect(repo.update.mock.lastCall![1]).toEqual({ Descripcion: null });
+    await servicio.actualizar(1, 1, { Monto: 9 });
+    expect(repo.update.mock.lastCall![1]).toEqual({ Monto: 9 });
+  });
+});
+
+describe('plan del mes', () => {
+  const hoy = new Date(2026, 11, 28);
+  const fila = { IngresoMensual: 1700, GastoMensual: 1000, Descuentos: '[{"Nombre":"AFP","Monto":221}]', IngresoMes: 1600, MesIngreso: '2026-12' };
+  const repo = { findOne: vi.fn(async (): Promise<object> => fila), update: vi.fn(async (_d: object, _x: object) => {}) };
+  const boletas = { findOneBy: vi.fn(async (): Promise<object | null> => null) };
+  const servicio = new UsuariosService(repo as unknown as Repository<Usuario>, boletas as unknown as Repository<Boleta>);
+
+  it('la boleta del mes manda sobre el ajuste y el sueldo del plan', async () => {
+    boletas.findOneBy.mockResolvedValueOnce({ Ingresos: 2100, Descuentos: '[{"Nombre":"AFP","Monto":327.4}]' });
+    expect(await servicio.planMensual(1, hoy)).toMatchObject({ Sueldo: 1700, Boleta: 1772.6, Ingreso: 1772.6 });
+    expect(boletas.findOneBy).toHaveBeenLastCalledWith({ UsuarioId: 1, Mes: '2026-12' });
+    boletas.findOneBy.mockRejectedValueOnce(sinColumna());
+    expect((await servicio.planMensual(1, hoy)).Ingreso).toBe(1600);
+  });
+
+  it('usa el ajuste solo en su mes; despues vuelve al neto', async () => {
+    expect((await servicio.planMensual(1, hoy)).Ingreso).toBe(1600);
+    expect(await servicio.planMensual(1, new Date(2027, 0, 1))).toMatchObject({ Sueldo: 1700, IngresoMes: null, Ingreso: 1479 });
+  });
+
+  it('sin el script 007 conserva lo basico y avisa si hace falta', async () => {
+    repo.findOne.mockRejectedValueOnce(sinColumna()).mockResolvedValueOnce({ IngresoMensual: 1700, GastoMensual: null });
+    expect(await servicio.planMensual(1, hoy)).toEqual({ Sueldo: 1700, Descuentos: [], IngresoMes: null, Boleta: null, Ingreso: 1700, Gasto: null });
+    repo.update.mockRejectedValueOnce(sinColumna());
+    await servicio.guardarPlanMensual(1, { Sueldo: 1700, Descuentos: [] }, hoy);
+    expect(repo.update.mock.lastCall![1]).toEqual({ IngresoMensual: 1700, GastoMensual: null });
+    repo.update.mockRejectedValueOnce(sinColumna());
+    await expect(servicio.guardarPlanMensual(1, { Sueldo: 1700, Descuentos: [], IngresoMes: 1600 }, hoy)).rejects.toThrow('007_neto_y_tarjeta.sql');
+  });
+});
+
+describe('boletas', () => {
+  const m = {
+    update: vi.fn(async (..._a: unknown[]) => ({ affected: 1 })),
+    insert: vi.fn(async (..._a: unknown[]) => {}),
+    delete: vi.fn(async (..._a: unknown[]) => ({ affected: 1 })),
+    findOneBy: vi.fn(async () => ({ Id: 3 })),
+    create: vi.fn((_e: unknown, x: object) => x),
+    save: vi.fn(async (_e: unknown, x: object) => ({ ...x, Id: 50 })),
+  };
+  const repo = {
+    manager: { transaction: async (f: (x: typeof m) => unknown) => f(m) },
+    find: vi.fn(async (): Promise<object[]> => [{ UsuarioId: 1, Mes: '2026-12', Ingresos: 1700, Descuentos: '[{"Nombre":"AFP","Monto":221}]', TransaccionId: 50 }]),
+    findOne: vi.fn(async (): Promise<object | null> => null),
+  };
+  const servicio = new BoletasService(repo as unknown as Repository<Boleta>);
+  const dto = { Mes: '2026-12', Ingresos: 1700, Descuentos: [{ Nombre: 'AFP', Monto: 221 }] };
+  beforeEach(() => vi.clearAllMocks());
+
+  it('registra el neto como un solo ingreso y lo corrige con la boleta', async () => {
+    expect(await servicio.listar(1)).toEqual([{ ...dto, Neto: 1479, TransaccionId: 50 }]);
+    m.update.mockResolvedValueOnce({ affected: 0 }); // boleta nueva
+    await servicio.guardar(1, { ...dto, FechaIngreso: '2026-12-29' });
+    expect(m.insert).toHaveBeenCalledTimes(1);
+    expect(m.save.mock.lastCall![1]).toEqual({ UsuarioId: 1, CategoriaId: 3, Monto: 1479, Fecha: new Date(2026, 11, 29), Descripcion: 'Sueldo según boleta 12/2026' });
+    expect(m.update.mock.lastCall![2]).toEqual({ TransaccionId: 50 });
+
+    repo.findOne.mockResolvedValueOnce({ TransaccionId: 50 });
+    await servicio.guardar(1, { ...dto, Ingresos: 1800, FechaIngreso: '2026-12-30' });
+    expect(m.save).toHaveBeenCalledTimes(1); // no crea otro
+    expect(m.update.mock.lastCall!.slice(1)).toEqual([{ Id: 50, UsuarioId: 1 }, { Monto: 1579, Fecha: new Date(2026, 11, 30) }]);
+  });
+
+  it('sin fecha retira su ingreso; al eliminarla tambien, siempre del usuario', async () => {
+    await servicio.guardar(1, dto);
+    expect(m.delete).not.toHaveBeenCalled();
+    repo.findOne.mockResolvedValue({ TransaccionId: 50 });
+    await servicio.guardar(1, dto);
+    expect(m.delete.mock.lastCall![1]).toEqual({ Id: 50, UsuarioId: 1 });
+    await servicio.eliminar(1, '2026-12');
+    expect(m.delete).toHaveBeenCalledTimes(3);
+    m.delete.mockResolvedValueOnce({ affected: 0 });
+    await expect(servicio.eliminar(1, '2020-01')).rejects.toThrow('no encontrada');
+    repo.findOne.mockResolvedValue(null);
+  });
+
+  it('indica que script falta y sin el 009 sigue guardando la boleta', async () => {
+    repo.find.mockRejectedValueOnce(sinColumna());
+    expect(await servicio.listar(1)).toHaveLength(1);
+    repo.find.mockRejectedValueOnce(sinColumna()).mockRejectedValueOnce(sinColumna());
+    await expect(servicio.listar(1)).rejects.toThrow('008_boletas.sql');
+    repo.findOne.mockRejectedValueOnce(sinColumna());
+    await servicio.guardar(1, dto);
+    repo.findOne.mockRejectedValueOnce(sinColumna());
+    expect(await servicio.guardar(1, { ...dto, FechaIngreso: '2026-12-29' })).toMatchObject({ pendiente: '009_boleta_ingreso.sql' });
+    expect(m.save).not.toHaveBeenCalled(); // la boleta si, el ingreso no
+  });
+});
+
+describe('abonos', () => {
+  const repo = {
+    increment: vi.fn(async () => ({ affected: 1 })),
+    findOne: vi.fn(async () => ({ Id: 7, MontoActual: 150, MontoObjetivo: 200 })),
+  };
+  const servicio = new MetasAhorroService(repo as unknown as Repository<MetaAhorro>);
+
+  it('incrementa en la base, solo en la meta del usuario', async () => {
+    expect(await servicio.abonar(3, 7, 50)).toMatchObject({ MontoActual: 150, Progreso: 75 });
+    expect(repo.increment).toHaveBeenCalledWith({ Id: 7, UsuarioId: 3 }, 'MontoActual', 50);
+  });
+
+  it('responde 404 si la meta no es del usuario', async () => {
+    repo.increment.mockResolvedValueOnce({ affected: 0 });
+    await expect(servicio.abonar(4, 7, 50)).rejects.toThrow('no encontrada');
+  });
+});
