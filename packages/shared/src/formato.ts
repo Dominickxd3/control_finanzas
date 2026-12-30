@@ -36,6 +36,20 @@ export function formatDate(value: string | Date | null): string {
   });
 }
 
+/** Primera hora escrita en el texto, en 24 horas: "01:20 P. M." -> "13:20" */
+export function leerHora(texto: string): string | undefined {
+  const m = /(?<!\d)(\d{1,2}):(\d{2})(?::\d{2})?(?!\d)(?: ?([AP])\.? ?M\b)?/i.exec(texto);
+  if (!m) return undefined;
+  const h = m[3] && Number(m[1]) <= 12 ? (Number(m[1]) % 12) + (/p/i.test(m[3]) ? 12 : 0) : Number(m[1]);
+  return h > 23 || Number(m[2]) > 59 ? undefined : `${String(h).padStart(2, "0")}:${m[2]}`;
+}
+
+/** "13:20" -> "1:20 p. m." */
+export function formatHora(hora: string): string {
+  const [h, m] = hora.split(":");
+  return `${Number(h) % 12 || 12}:${m} ${Number(h) < 12 ? "a" : "p"}. m.`;
+}
+
 /** Fecha para <input type="date">: YYYY-MM-DD desde un objeto Date */
 export function toDateInputValue(value: string | Date): string {
   const date = parseDate(value);

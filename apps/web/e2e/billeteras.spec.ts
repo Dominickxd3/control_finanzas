@@ -57,7 +57,7 @@ test("billeteras: saldo, recarga y tarjeta vinculada", async ({ page }) => {
 
   // Lo pagado con Plin tambien se debe en la tarjeta de donde sale
   await page.goto("/tarjetas?tarjeta=1");
-  await expect(page.getByRole("region", { name: "Consumo de la tarjeta" })).toContainText("100.00");
+  await expect(page.getByRole("region", { name: /^(Consumo|Línea) de la tarjeta$/ })).toContainText("100.00");
   await expect(page.getByRole("region", { name: "Movimientos de la tarjeta" })).toContainText("Mercado");
 });
 
@@ -143,9 +143,20 @@ test("importar Yape: lo recibido sale como ingreso y se puede cambiar a devoluci
   await dialogo.getByRole("button", { name: "Registrar", exact: true }).click();
   await expect(dialogo).toBeHidden();
   const Movimientos = [
-    { CategoriaId: 2, Monto: 60, Fecha: hoy, Descripcion: "RESTAURANTE SOL" }, { CategoriaId: 12, Monto: -40, Fecha: hoy, Descripcion: "TE PAGO ANA RUI" }, { CategoriaId: 4, Monto: 500, Fecha: hoy, Descripcion: "TE PAGO LUIS PAZ" },
+    { CategoriaId: 2, Monto: 60, Fecha: hoy, Descripcion: "RESTAURANTE SOL", Hora: "13:10" }, { CategoriaId: 12, Monto: -40, Fecha: hoy, Descripcion: "TE PAGO ANA RUI", Hora: "13:10" }, { CategoriaId: 4, Monto: 500, Fecha: hoy, Descripcion: "TE PAGO LUIS PAZ", Hora: "13:10" },
   ];
   expect(enviados).toEqual([["POST", "transacciones/importar", { TarjetaId: 2, Movimientos }]]);
+
+  // Lo guardado sin hora la toma al subir el mismo reporte, sin registrarse otra vez
+  const horas: unknown[] = [];
+  extra.transacciones = Movimientos.map(({ Hora: _h, ...m }, i) => ({ ...m, Id: i + 1, UsuarioId: 1, TarjetaId: 2, Fecha: `${hoy}T00:00:00.000Z`, categoria: [comida, otros, otrosGastos].find((c) => c.Id === m.CategoriaId) }));
+  await page.unrouteAll();
+  await preparar(page, extra);
+  await page.route("**/api/transacciones/horas", (r) => { horas.push(r.request().postDataJSON()); return r.fulfill({ json: { anotadas: 3 } }); });
+  await abrir();
+  await expect(page.getByText("Hora agregada a 3 movimientos")).toBeVisible();
+  await expect(dialogo.getByText("en 0 de 3")).toBeVisible();
+  expect((horas[0] as { Horas: { Id: number; Hora: string }[] }).Horas.sort((a, b) => a.Id - b.Id)).toEqual([1, 2, 3].map((Id) => ({ Id, Hora: "13:10" })));
 
   // Ya guardado: se reconoce al subirlo otra vez, y la devolucion resta de los gastos
   const cats = [comida, otros, otrosGastos];
@@ -158,6 +169,7 @@ test("importar Yape: lo recibido sale como ingreso y se puede cambiar a devoluci
   await page.goto("/transacciones");
   await expect(page.getByRole("region", { name: "Este mes" }).or(page.getByRole("region", { name: "Plan del mes" }))).toContainText(/Ingresos.*S\/ 500\.00.*Gastos.*S\/ 20\.00/);
   const devuelto = page.getByRole("row").filter({ hasText: "ANA RUI" });
+  await expect(devuelto).toContainText("1:10 p. m.");
   await expect(devuelto).toContainText(/Devolución.*\+S\/ 40\.00/);
   await page.screenshot({ path: "test-results/devolucion-lista.png" });
   await devuelto.getByRole("button", { name: /Editar/ }).click();
@@ -213,7 +225,8 @@ test("importar: el Excel de Yape y el estado de la cuenta no cuentan dos veces e
   await dialogo.getByRole("button", { name: "Registrar gastos" }).click();
   await expect(dialogo).toBeHidden();
   expect(enviados).toEqual([
-    ["POST", "transacciones/importar", { TarjetaId: 2, Movimientos: [{ CategoriaId: 2, Monto: 12, Fecha: hoy, Descripcion: "TAXI LUIS" }] }],
+    ["POST", "transacciones/horas", { Horas: [{ Id: 1, Hora: "13:10" }] }],
+    ["POST", "transacciones/importar", { TarjetaId: 2, Movimientos: [{ CategoriaId: 2, Monto: 12, Fecha: hoy, Descripcion: "TAXI LUIS", Hora: "18:00" }] }],
     ["POST", "transacciones/importar", { TarjetaId: 6, Movimientos: [
       { CategoriaId: 2, Monto: 9, Fecha: hoy, Descripcion: "YAPE BODEGA SOL", TarjetaId: 2 }, { CategoriaId: 2, Monto: 31, Fecha: hoy, Descripcion: "WONG LIMA" }] }],
   ]);
@@ -221,7 +234,8 @@ test("importar: el Excel de Yape y el estado de la cuenta no cuentan dos veces e
 
 test("importar: un PDF del banco con varios meses se revisa por estado", async ({ page, context }) => {
   const debito = { ...base, Id: 6, Banco: "BCP", Alias: "AHORROS", Tipo: "D", Ultimos4: "1234" };
-  const enviados = await preparar(page, { tarjetas: [debito, billetera(2, "Yape", { VinculadaId: 6 })], transacciones: [] });
+  const tarjetas: object[] = [debito, billetera(2, "Yape", { VinculadaId: 6 })];
+  const enviados = await preparar(page, { tarjetas, transacciones: [] });
   const hoja = await context.newPage();
   const celda = (x: number, y: number, t: string) => `<span style="position:absolute;right:${700 - x}px;top:${y}px;white-space:pre">${t}</span>`;
   const estado = (rango: string, filas: [string, string, string, string][], cargos: string, abonos: string) => `<div style="position:relative;height:900px;width:700px;break-after:page;font:12px monospace">
@@ -236,9 +250,17 @@ test("importar: un PDF del banco con varios meses se revisa por estado", async (
 
   const dialogo = page.getByRole("dialog");
   const fila = (texto: string) => dialogo.getByRole("listitem").filter({ hasText: texto });
-  await page.goto("/tarjetas?tarjeta=6");
-  await page.getByRole("button", { name: "Importar estado de cuenta" }).click();
-  await dialogo.getByLabel("Elegir archivo PDF o Excel").setInputFiles({ name: "ahorros.pdf", mimeType: "application/pdf", buffer: pdf });
+  const subir = async () => {
+    await page.goto("/tarjetas?tarjeta=6");
+    await page.getByRole("button", { name: "Importar estado de cuenta" }).click();
+    await dialogo.getByLabel("Elegir archivo PDF o Excel").setInputFiles({ name: "ahorros.pdf", mimeType: "application/pdf", buffer: pdf });
+  };
+  // Un Plin a su nombre es un gasto si el otro banco no esta en la app
+  await subir();
+  await expect(dialogo.getByText("en 3 de 5, sumando los 2 estados")).toBeVisible();
+  await expect(fila("PLIN-ANA MARIA PER")).not.toContainText("no es un gasto");
+  tarjetas.push({ ...debito, Id: 7, Banco: "Interbank", Alias: "OTRA", Ultimos4: "5678" });
+  await subir();
   await expect(dialogo.getByText("coincide con los totales del banco en los 2 estados")).toBeVisible();
   await expect(fila("YAPE A 191001")).toContainText("Pagado con Yape");
   await expect(fila("PLIN-ANA MARIA PER")).toContainText("Entre sus cuentas: no es un gasto");

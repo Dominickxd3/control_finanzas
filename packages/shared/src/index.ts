@@ -72,11 +72,17 @@ export const categoriaSchema = z.object({
   Color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "El color debe ser hexadecimal (#RRGGBB)").optional(),
 });
 
+const hora = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Hora no válida");
+export const MAX_MOTIVO = 60;
 export const transaccionSchema = z.object({
   CategoriaId: z.number().int().positive("Elige una categoria"),
   Monto: dinero(0.01, "El monto debe ser mayor a 0"),
   Fecha: fecha,
   Descripcion: z.string().trim().max(255, "La descripcion no puede exceder 255 caracteres").optional(),
+  /* En que se gasto; la descripcion guarda a quien se pago. "" lo quita */
+  Motivo: z.string().trim().max(MAX_MOTIVO, `El motivo no puede exceder ${MAX_MOTIVO} caracteres`).regex(/^[\p{L}\p{M}\d ]*$/u, "El motivo solo puede tener letras y números").optional(),
+  /* "" la quita */
+  Hora: hora.or(z.literal("")).optional(),
   /* Tarjeta con la que se pago; null la quita */
   TarjetaId: z.number().int().positive().nullable().optional(),
 });
@@ -137,7 +143,7 @@ export const boletaSchema = z
 export const importarSchema = z.object({
   /* Con que se pagaron; un movimiento puede indicar otra (el Yape que sale de esta cuenta) */
   TarjetaId: z.number().int().positive(),
-  Movimientos: z.array(conSigno).min(1, "Elija al menos un gasto").max(1000, "Máximo 1000 gastos por vez"),
+  Movimientos: z.array(conSigno.omit({ Motivo: true }).extend({ Hora: hora.optional() })).min(1, "Elija al menos un gasto").max(1000, "Máximo 1000 gastos por vez"),
 });
 
 const ids = z.array(z.number().int().positive()).min(1, "Elija al menos un gasto").max(1000, "Máximo 1000 gastos por vez");
@@ -173,7 +179,16 @@ export const numerosAnterioresSchema = z.object({
   Numeros: z.array(z.string().regex(/^\d{4}$/, "Cada número anterior debe tener 4 dígitos")).max(10, "Máximo 10 números anteriores").transform((n) => [...new Set(n)]),
 });
 
+/* Finales de la cuenta de ahorros de una tarjeta de debito, la actual y las anteriores: reemplaza la lista completa */
+export const cuentasSchema = z.object({
+  Cuentas: z.array(z.string().regex(/^\d{3,4}$/, "Escriba solo los últimos 3 o 4 dígitos de la cuenta")).max(10, "Máximo 10 cuentas").transform((n) => [...new Set(n)]),
+});
+
 export const recargaSchema = z.object({ Monto: dinero(0.01, "El monto debe ser mayor a 0") });
+
+/* La hora de lo ya registrado, cuando el banco la da despues */
+export const horasSchema = z.object({ Horas: z.array(z.object({ Id: z.number().int().positive(), Hora: hora })).min(1).max(1000) });
+export type HorasInput = z.infer<typeof horasSchema>;
 
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RegistroInput = z.infer<typeof registroSchema>;
@@ -191,4 +206,8 @@ export type MoverInput = z.infer<typeof moverSchema>;
 export type CorreoAvisosInput = z.infer<typeof correoAvisosSchema>;
 export type TarjetaInput = z.infer<typeof tarjetaSchema>;
 export type NumerosAnterioresInput = z.infer<typeof numerosAnterioresSchema>;
+export type CuentasInput = z.infer<typeof cuentasSchema>;
 export type RecargaInput = z.infer<typeof recargaSchema>;
+export * from "./conciliacion.js";
+export * from "./correos.js";
+export * from "./propios.js";

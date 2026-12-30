@@ -8,5 +8,6 @@ import { TarjetasController } from './tarjetas.controller';
   imports: [TypeOrmModule.forFeature([Tarjeta])],
   controllers: [TarjetasController],
   providers: [TarjetasService],
+  exports: [TarjetasService],
 })
 export class TarjetasModule {}

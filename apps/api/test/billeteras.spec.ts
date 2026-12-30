@@ -26,7 +26,7 @@ describe('billeteras', () => {
   it('sin billeteras no lee las columnas de 011', async () => {
     const { repo, servicio } = armar();
     repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'C' }]);
-    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: [] }]);
+    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: [], Cuentas: [] }]);
     expect(JSON.stringify(repo.find.mock.calls)).not.toMatch(/Fondos|VinculadaId/);
     repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'C' }, { Id: 2, Tipo: 'B' }]).mockResolvedValueOnce([{ Id: 2, Fondos: 50, VinculadaId: null }]);
     expect((await servicio.listar(1))[1]).toMatchObject({ Id: 2, Fondos: 50 });
@@ -60,9 +60,9 @@ describe('billeteras', () => {
   it('recuerda los numeros anteriores, y sin 012 la lista funciona igual', async () => {
     const { repo, servicio } = armar();
     repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'C' }]).mockResolvedValueOnce([{ Id: 1, NumerosAnteriores: ['1111'] }]);
-    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: ['1111'] }]);
+    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: ['1111'], Cuentas: [] }]);
     repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'C' }]).mockRejectedValueOnce(errorSql(207));
-    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: [] }]);
+    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: [], Cuentas: [] }]);
 
     await servicio.numerosAnteriores(1, 4, ['1111', '2222']);
     expect(repo.update.mock.lastCall).toMatchObject([{ Id: 4, UsuarioId: 1 }, { NumerosAnteriores: ['1111', '2222'] }]);
@@ -70,6 +70,20 @@ describe('billeteras', () => {
     await expect(servicio.numerosAnteriores(2, 4, ['1111'])).rejects.toMatchObject({ status: 404 });
     repo.update.mockRejectedValueOnce(errorSql(207));
     await expect(servicio.numerosAnteriores(1, 4, ['1111'])).rejects.toMatchObject({ status: 503, message: expect.stringContaining('012_numeros_anteriores.sql') });
+  });
+
+  it('guarda la cuenta de ahorros, y sin 015 la lista funciona igual', async () => {
+    const { repo, servicio } = armar();
+    repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'D' }]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ Id: 1, Cuentas: ['011'] }]);
+    expect(await servicio.listar(1)).toMatchObject([{ Id: 1, Cuentas: ['011'] }]);
+    repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'D' }]).mockResolvedValueOnce([{ Id: 1, NumerosAnteriores: ['1111'] }]).mockRejectedValueOnce(errorSql(207));
+    expect(await servicio.listar(1)).toMatchObject([{ NumerosAnteriores: ['1111'], Cuentas: [] }]);
+    await servicio.cuentas(1, 4, ['011']);
+    expect(repo.update.mock.lastCall).toMatchObject([{ Id: 4, UsuarioId: 1 }, { Cuentas: ['011'] }]);
+    repo.update.mockResolvedValueOnce({ affected: 0 });
+    await expect(servicio.cuentas(2, 4, ['011'])).rejects.toMatchObject({ status: 404 });
+    repo.update.mockRejectedValueOnce(errorSql(207));
+    await expect(servicio.cuentas(1, 4, ['011'])).rejects.toMatchObject({ status: 503, message: expect.stringContaining('015_cuenta_ahorros.sql') });
   });
 
   it('al eliminar una tarjeta suelta sus billeteras, y funciona sin 011', async () => {

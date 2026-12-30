@@ -21,6 +21,10 @@ export interface Transaccion {
   Monto: number;
   Fecha: string;
   Descripcion: string | null;
+  /** En que se gasto; la descripcion dice a quien se pago */
+  Motivo?: string | null;
+  /** "13:20", si la dio el banco o Yape */
+  Hora?: string | null;
   TarjetaId?: number | null;
   categoria?: Categoria;
 }
@@ -112,6 +116,20 @@ export interface Boleta {
   TransaccionId?: number | null;
 }
 
+/** Avisos del banco leidos por correo, solo los del usuario */
+export interface Buzon {
+  /** El servidor tiene configurado el correo de la app (BUZON_*) */
+  Disponible: boolean;
+  Direccion: string | null;
+  /** Pagina de Google donde se autoriza el reenvio */
+  Enlace: string | null;
+  UltimaLectura: string | null;
+  Error: string | null;
+  SinLeer: { Asunto: string; Fecha: string }[];
+  /** Correos antiguos reenviados como adjuntos en el ultimo dia, ya comparados con lo registrado */
+  Anteriores?: { Nuevos: number; Repetidos: number; Gastos: number; YaRegistrados: number; SinComprobar: number; Error: string | null } | null;
+  Movimientos: { Id: number; Tipo: "S" | "G" | "T" | "C"; Fecha: string; Hora?: string | null; Monto: number; Cuenta: string | null; Tarjeta: string | null; Detalle: string | null; /** Gasto de una compra; null si falta su tarjeta */ TransaccionId: number | null }[];
+}
 export interface CorreoAvisos {
   Activo: boolean;
   /** El servidor tiene configurado el envio (SMTP_*) */
@@ -138,4 +156,6 @@ export interface Tarjeta {
   Fondos?: number | null;
   /** Los que tuvo antes de renovarla: sus estados antiguos los llevan */
   NumerosAnteriores?: string[];
+  /** Debito: ultimos digitos de su cuenta de ahorros, y de las que tuvo antes */
+  Cuentas?: string[];
 }

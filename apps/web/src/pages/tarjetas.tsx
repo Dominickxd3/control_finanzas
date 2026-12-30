@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { numerosAnterioresSchema, tarjetaSchema } from "@cf/shared";
+import { cuentasSchema, numerosAnterioresSchema, tarjetaSchema } from "@cf/shared";
 import { CircleCheck, Plus, WalletCards } from "lucide-react";
 import { motion } from "motion/react";
 import { useLocation, useNavigate } from "react-router";
@@ -27,7 +27,7 @@ import { CATALOGO } from "@/lib/tarjetas-catalogo";
 import { useUI } from "@/lib/ui-store";
 import { validar } from "@/lib/validar";
 
-const VACIO = { Banco: "", Alias: "", Tipo: "C", Marca: "", Ultimos4: "", Moneda: "PEN", LineaCredito: "", DiaCorte: "", DiaPago: "", Anteriores: "" };
+const VACIO = { Banco: "", Alias: "", Tipo: "C", Marca: "", Ultimos4: "", Moneda: "PEN", LineaCredito: "", DiaCorte: "", DiaPago: "", Anteriores: "", Cuentas: "" };
 const SELECT = "h-11 w-full rounded-lg border border-border bg-card px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm";
 
 const muestra = (banco: string, alias: string, tipo?: Tarjeta["Tipo"]) => `linear-gradient(115deg, ${disenoTarjeta(banco, alias, tipo).fondo.join(", ")})`;
@@ -89,6 +89,7 @@ export default function TarjetasPage() {
       DiaCorte: String(t.DiaCorte ?? ""),
       DiaPago: String(t.DiaPago ?? ""),
       Anteriores: (t.NumerosAnteriores ?? []).join(", "),
+      Cuentas: (t.Cuentas ?? []).join(", "),
     });
     setAbierto(true);
   }
@@ -112,13 +113,19 @@ export default function TarjetasPage() {
       DiaPago: credito ? numero(form.DiaPago) : undefined,
     });
     if (!datos) return;
-    const anteriores = editando ? validar(numerosAnterioresSchema, { Numeros: (form.Anteriores ?? "").split(/[\s,;]+/).filter(Boolean) }) : null;
-    if (editando && !anteriores) return;
-    const antes = tarjetas.find((t) => t.Id === editando)?.NumerosAnteriores ?? [];
+    const separar = (v?: string) => (v ?? "").split(/[\s,;]+/).filter(Boolean);
+    const anteriores = editando ? validar(numerosAnterioresSchema, { Numeros: separar(form.Anteriores) }) : null;
+    const cuentas = editando ? validar(cuentasSchema, { Cuentas: credito ? [] : separar(form.Cuentas) }) : null;
+    if (editando && (!anteriores || !cuentas)) return;
+    const previa = tarjetas.find((t) => t.Id === editando);
+    const antes = previa?.NumerosAnteriores ?? [];
+    const otra = tarjetas.find((t) => t.Id !== editando && t.Banco === datos.Banco && t.Cuentas?.some((c) => cuentas?.Cuentas.includes(c)));
+    if (otra) return void toast.error(`Esa cuenta ya está en ${nombreTarjeta(otra)}`);
     setSaving(true);
     try {
       await apiRequest(editando ? `/tarjetas/${editando}` : "/tarjetas", { method: editando ? "PUT" : "POST", token, body: datos });
       if (anteriores && anteriores.Numeros.join() !== antes.join()) await apiRequest(`/tarjetas/${editando}/numeros-anteriores`, { method: "PUT", token, body: anteriores });
+      if (cuentas && cuentas.Cuentas.join() !== (previa?.Cuentas ?? []).join()) await apiRequest(`/tarjetas/${editando}/cuentas`, { method: "PUT", token, body: cuentas });
       toast.success(editando ? "Tarjeta actualizada" : "Tarjeta agregada", { description: nombreTarjeta(datos) });
       setAbierto(false);
       await cargar();
@@ -232,6 +239,13 @@ export default function TarjetasPage() {
                   <Input {...campo("DiaPago")} type="number" min="1" max="31" className="h-11" />
                 </div>
               </>
+            )}
+            {editando && form.Tipo === "D" && (
+              <div className="sm:col-span-2 space-y-1.5">
+                <Label htmlFor="Cuentas">Últimos dígitos de la cuenta (opcional)</Label>
+                <Input {...campo("Cuentas")} inputMode="text" autoComplete="off" maxLength={60} aria-describedby="cuentas-ayuda" className="h-11" />
+                <p id="cuentas-ayuda" className="text-xs text-muted-foreground">Los 3 o 4 últimos de su cuenta de ahorros, no de la tarjeta. Si cambia de cuenta, agregue la nueva separada por coma.</p>
+              </div>
             )}
             {editando && (
               <div className="sm:col-span-2 space-y-1.5">

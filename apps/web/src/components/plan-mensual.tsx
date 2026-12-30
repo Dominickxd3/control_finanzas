@@ -140,10 +140,10 @@ export function PlanDialog({ open, onOpenChange, actual }: Props) {
             Es solo una referencia: no se suma a su saldo. Registre su sueldo cuando lo reciba.
           </p>
           <DialogFooter className="gap-2 sm:gap-2">
-            <Button type="button" variant="outline" className="h-12 flex-1" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" className="h-12 sm:flex-1" onClick={() => onOpenChange(false)}>
               {fijado ? "Cancelar" : "Ahora no"}
             </Button>
-            <Button type="submit" disabled={guardando} className="h-12 flex-1">
+            <Button type="submit" disabled={guardando} className="h-12 sm:flex-1">
               {guardando && <Loader2 className="animate-spin" />}
               {guardando ? "Guardando..." : "Guardar"}
             </Button>

@@ -4,7 +4,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, Repository } from 'typeorm';
-import { calcularAvisos } from '@cf/shared';
+import { calcularAvisos, separarPropios } from '@cf/shared';
 import { MetasAhorroService } from '../metas-ahorro/metas-ahorro.service';
 import { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
 import { listarTarjetas } from '../tarjetas/tarjetas.service';
@@ -111,7 +111,7 @@ export class AvisosService implements OnApplicationBootstrap, OnApplicationShutd
       parte(this.metas.listar(UsuarioId)),
       parte(this.usuarios.planMensual(UsuarioId)),
     ]);
-    const avisos = calcularAvisos({ transacciones, tarjetas, metas, plan }, ahora);
+    const avisos = calcularAvisos({ transacciones: transacciones && separarPropios(transacciones, usuario.Nombre, tarjetas ?? []).resto, tarjetas, metas, plan }, ahora);
     if (avisos.length === 0) return;
 
     const ya = new Set((await this.enviados.find({ where: { UsuarioId } })).map((e) => e.AvisoId));

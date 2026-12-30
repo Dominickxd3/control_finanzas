@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billeteraDelConsumo, coincidencias, importadosDe, leerBoleta, leerEstado, porCorregir, situacionPagos, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
+import { billeteraDelConsumo, coincidencias, cuotaDeCompra, importadosDe, leerBoleta, leerEstado, porCorregir, situacionPagos, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
 
 const hoy = new Date(2026, 11, 29);
 /** "texto@x" separados por | ; sin @ es una sola pieza */
@@ -12,6 +12,12 @@ const l = (s: string): Linea => {
 };
 
 describe("estado de cuenta", () => {
+  it("toma la linea utilizada al cierre, en el orden que la ponga cada banco", () => {
+    const linea = (...s: string[]) => leerEstado(["Fecha de corte: 25/11/2026", ...s, "10/11/2026 TAMBO 5.00", "12/11/2026 PAGO DE TARJETA GRACIAS 90.00-"].map(l), hoy).periodos[0].linea;
+    expect(linea("Línea de crédito S/|-|Línea utilizada S/|=|Crédito disponible S/", "4,000|1,250.50|2,749.50")).toMatchObject({ hasta: "2026-11-25", utilizada: 1250.5, pagos: [90] });
+    expect(linea("Tu|línea de crédito|Tu|saldo disponible|Tu|línea de crédito utilizada", "actual es:|al 25/11/2026 es:|al 25/11/2026 es:", "S/1,000.00|S/900.00|S/100.00")).toMatchObject({ utilizada: 100 });
+    expect(linea("Línea de crédito|Línea utilizada|Crédito disponible", "4,000|1,250.50|99.00")).toBeNull(); // no cuadra
+  });
   it("lee fechas y montos en los formatos habituales", () => {
     const { consumos, ultimos4 } = leerEstado([
       "TARJETA VISA 4557 **** **** 0937", "12DIC 11DIC PLAZA VEA LIMA 1,045.90", "13-Dic-26 UBER TRIP S/ 18.50",
@@ -69,7 +75,7 @@ describe("estado de cuenta", () => {
       ["2025-02-04", "PLIN-ANA MARIA PER", 30, "abono", "propio", "2025-02-28"], ["2025-02-05", "PLIN-ANA MARIA SOTO", 8, "compra", undefined, "2025-02-28"],
       ["2025-02-06", "WARDA", 5, "abono", "propio", "2025-02-28"], ["2025-02-07", "PAG.T.PROP.VISA.BM", 15, "abono", "tarjeta", "2025-02-28"],
     ]);
-    expect(periodos).toEqual([{ hasta: "2025-12-31", total: { banco: 9.5, leido: 9, coincide: false } }, { hasta: "2025-02-28", total: { banco: 59, leido: 59, coincide: true } }]);
+    expect(periodos).toMatchObject([{ hasta: "2025-12-31", total: { banco: 9.5, leido: 9, coincide: false } }, { hasta: "2025-02-28", total: { banco: 59, leido: 59, coincide: true } }]);
     expect([total?.coincide, anioSupuesto, ultimos4]).toEqual([false, false, null]);
     expect(billeteraDelConsumo("YQ-BODEGA SOL", [{ Id: 2, Banco: "Yape", Tipo: "B", VinculadaId: 1 }], 1)?.uso).toBe("gasto");
   });
@@ -229,4 +235,12 @@ describe("boleta", () => {
       .toMatchObject({ Tipo: "M", Mes: "2026-07", Ingresos: 4000 });
     expect(leerBoleta(["BOLETA DE PAGO MARZO 2026", "SUELDO BASICO 2,000.00", "TOTAL INGRESOS 2,000.00", "PROVISION CTS 194.40 PROVISION GRATIFICACION 333.33"].map(l), hoy)).toMatchObject({ Tipo: "M", Ingresos: 2000 });
   });
+});
+
+it("reconoce la compra que ya entro por sus cuotas", () => {
+  const compra = { Fecha: "2026-03-10", Monto: 600, Descripcion: "TIENDAS DEMOMARKET LIMA" };
+  const con = (Descripcion: string, Monto: number, Fecha: string) => cuotaDeCompra(compra, [{ Descripcion, Monto, Fecha, categoria: { Tipo: "G" } }]);
+  expect(con("DEMOMARKET 01/06", 100, "2026-03-10")).toBeDefined();
+  expect(con("DEMOMARKET 03/06", 108.5, "2026-05-10")).toBeDefined(); // con intereses
+  for (const [d, m, f] of [["DEMOMARKET", 100, "2026-03-10"], ["OTROLUGAR 01/06", 100, "2026-03-10"], ["DEMOMARKET 01/06", 50, "2026-03-10"], ["DEMOMARKET 01/06", 100, "2026-09-10"], ["DEMOMARKET 02/06", 100, "2026-02-10"], ["TIENDAS LIMA 01/06", 100, "2026-03-10"]] as const) expect(con(d, m, f), d).toBeUndefined();
 });

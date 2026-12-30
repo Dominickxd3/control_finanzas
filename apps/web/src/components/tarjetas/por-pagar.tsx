@@ -16,6 +16,7 @@ import { nombreTarjeta } from "@/lib/bancos";
 import { useTransacciones } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
+import { usePagosHechos } from "@/lib/conciliacion";
 import { useUI } from "@/lib/ui-store";
 
 const dia = (f: Date) => f.toLocaleDateString("es-PE", { day: "numeric", month: "short" }).replace(".", "");
@@ -38,7 +39,7 @@ type EstadoDePago = NonNullable<ReturnType<typeof estadoPago>>;
 /** El proximo pago de cada tarjeta de credito, primero el que vence antes. null mientras cargan los movimientos. */
 export function usePagos(tarjetas: Tarjeta[]) {
   const { data: movimientos } = useTransacciones();
-  const pagos = useUI((s) => s.pagosTarjeta);
+  const pagos = usePagosHechos();
   if (!movimientos) return null;
   return tarjetas.map((t) => estadoPago(t, conBilleteras(t.Id, tarjetas, movimientos), pagos)).filter((e) => e !== null).sort((a, b) => a.faltan - b.faltan);
 }
@@ -151,20 +152,27 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
   );
 }
 
-/** Una barra por mes, con su monto en soles enteros; el exacto sale al pasar el mouse. */
-export function BarrasMes({ meses, resaltado }: { meses: { mes: Date; total: number }[]; /** Indice del mes que se paga o corre ahora */ resaltado: number }) {
+/** Una barra por mes, con su monto en soles enteros; el exacto sale al pasar el mouse. Tocar una elige ese mes. */
+export function BarrasMes({ meses, resaltado, elegido, onElegir }: {
+  meses: { mes: Date; total: number; detalle?: string }[]; /** Indice del mes que se paga o corre ahora */ resaltado: number;
+  /** Indice del mes que toco la persona */ elegido: number | null; onElegir: (i: number | null) => void;
+}) {
   const mayor = Math.max(...meses.map((m) => m.total), 1);
+  const fuerte = elegido ?? resaltado;
   return (
-    <ol className="flex min-h-36 flex-1 gap-2 sm:gap-3">
-      {meses.map(({ mes, total }, i) => (
-        <li key={mes.getTime()} title={formatMoney(total)} className="flex min-w-0 flex-1 flex-col items-center gap-1.5 text-xs tabular-nums">
-          <div className="flex w-full flex-1 flex-col items-center justify-end gap-1">
-            <span className={i === resaltado ? "font-semibold" : "text-muted-foreground"}>{Math.round(total).toLocaleString("es-PE")}</span>
-            <div className="relative min-h-0 w-full max-w-14" style={{ height: `${(Math.max(0, total) / mayor) * 80}%` }}>
-              <motion.div initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.35, delay: i * 0.04 }} className={`absolute inset-0 origin-bottom rounded-t-md ${i === resaltado ? "bg-(--tarjeta)" : "bg-(--tarjeta)/35"}`} />
-            </div>
-          </div>
-          <span className={`w-full border-t border-border pt-1.5 text-center ${i === resaltado ? "font-semibold" : "text-muted-foreground"}`}>{mes.toLocaleDateString("es-PE", { month: "short" }).replace(".", "")}</span>
+    <ol className="flex min-h-36 flex-1 gap-1 sm:gap-3">
+      {meses.map(({ mes, total, detalle }, i) => (
+        <li key={mes.getTime()} className="flex min-w-0 flex-1 text-xs tabular-nums">
+          <button type="button" title={detalle ?? formatMoney(total)} aria-pressed={i === elegido} onClick={() => onElegir(i === elegido ? null : i)}
+            className="group flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-1.5 rounded-lg pt-1 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring">
+            <span className="flex w-full flex-1 flex-col items-center justify-end gap-1">
+              <span className={`${meses.length > 6 ? "max-[399px]:text-[10px] max-[399px]:tracking-tight" : ""} ${i === fuerte ? "font-semibold" : "text-muted-foreground"}`}>{Math.round(total).toLocaleString("es-PE")}</span>
+              <span className="relative block min-h-0 w-full max-w-14" style={{ height: `${(Math.max(0, total) / mayor) * 80}%` }}>
+                <motion.span initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.35, delay: i * 0.04 }} className={`absolute inset-0 origin-bottom rounded-t-md transition-colors duration-200 ${i === fuerte ? "bg-(--tarjeta)" : "bg-(--tarjeta)/35 group-hover:bg-(--tarjeta)/60"}`} />
+              </span>
+            </span>
+            <span className={`w-full border-t border-border pt-1.5 pb-1 text-center ${i === fuerte ? "font-semibold" : "text-muted-foreground"}`}>{mes.toLocaleDateString("es-PE", { month: "short" }).replace(".", "")}</span>
+          </button>
         </li>
       ))}
     </ol>
@@ -184,22 +192,18 @@ function Anillo({ n, de }: { n: number; de: number }) {
   );
 }
 
-const MESES = 7;
-/** Solo aparece si la tarjeta tiene compras en cuotas vigentes. `vence` es el proximo pago. */
-export function Cuotas({ lista, vence }: { lista: CuotaTarjeta[]; vence: Date }) {
-  const enPago = (k: number) => lista.reduce((s, c) => s + (k <= c.quedan ? c.Monto : 0), 0);
-  const cuantos = Math.min(MESES, Math.max(...lista.map((c) => c.quedan)) + 1);
-  const meses = Array.from({ length: cuantos }, (_, k) => ({ mes: new Date(vence.getFullYear(), vence.getMonth() + k, 1), total: enPago(k) }));
-  const resta = lista.reduce((s, c) => s + c.resta, 0);
+/** Compras en cuotas del proximo pago, o las que tocaron en el mes elegido en el grafico. */
+export function Cuotas({ lista, mes }: { lista: (Omit<CuotaTarjeta, "termina"> & { termina?: Date })[]; /** "noviembre" */ mes?: string }) {
   return (
     <Card role="region" aria-label="Compras en cuotas" className="min-w-0 gap-4 p-5 xl:p-6">
       <p className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className="text-base font-semibold">Compras en cuotas</span>
-        <span className="text-sm text-muted-foreground tabular-nums">{formatMoney(enPago(0))} en este pago</span>
+        <span className="text-sm text-muted-foreground tabular-nums">{formatMoney(lista.reduce((t, c) => t + c.Monto, 0))} en {mes ?? "este pago"}</span>
       </p>
-      <ul className="divide-y divide-border">
+      {lista.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No hay cuotas registradas en ese mes.</p>}
+      <ul className="flex flex-1 flex-col divide-y divide-border">
         {lista.map((c) => (
-          <li key={`${c.nombre}|${c.de}|${c.Monto}`} className="flex items-center gap-4 py-3 first:pt-0">
+          <li key={`${c.nombre}|${c.de}|${c.Monto}`} className="flex max-h-36 flex-1 items-center gap-4 py-3">
             <Anillo n={c.n} de={c.de} />
             <div className="min-w-0 flex-1 text-xs text-muted-foreground tabular-nums">
               <p className="flex items-baseline justify-between gap-3 text-sm text-foreground">
@@ -207,21 +211,11 @@ export function Cuotas({ lista, vence }: { lista: CuotaTarjeta[]; vence: Date })
                 <span className="shrink-0 font-semibold">{formatMoney(c.Monto)}</span>
               </p>
               <p className="mt-0.5">Cuota {c.n} de {c.de}{c.quedan === 0 && <span className="font-medium text-foreground"> · Es la última</span>}</p>
-              {c.quedan > 0 && <p>{c.quedan === 1 ? "Queda 1 más" : `Quedan ${c.quedan} más`}: {formatMoney(c.resta)}, hasta {c.termina.toLocaleDateString("es-PE", { month: "short", year: "numeric" })}</p>}
+              {c.quedan > 0 && <p>{c.quedan === 1 ? "Queda 1 más" : `Quedan ${c.quedan} más`}: {formatMoney(c.resta)}{c.termina && `, hasta ${c.termina.toLocaleDateString("es-PE", { month: "short", year: "numeric" })}`}</p>}
             </div>
           </li>
         ))}
       </ul>
-      {meses.length > 1 && (
-        <section aria-label="Cuotas de los próximos meses" className="flex flex-1 flex-col gap-3 border-t border-border pt-4">
-          <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
-            <span className="font-medium">Cuotas que vienen (S/)</span>
-            <span className="text-xs text-muted-foreground tabular-nums">Después de este pago: {formatMoney(resta)}</span>
-          </p>
-          <BarrasMes meses={meses} resaltado={0} />
-          <p className="text-xs text-muted-foreground">Calculado con las cuotas de su estado de cuenta. No incluye compras nuevas.</p>
-        </section>
-      )}
     </Card>
   );
 }

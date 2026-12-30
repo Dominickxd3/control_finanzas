@@ -163,12 +163,12 @@ export function MetaDialog({ meta, open, onOpenChange, token, onSaved }: MetaDia
             <Button
               type="button"
               variant="outline"
-              className="h-12 flex-1"
+              className="h-12 sm:flex-1"
               onClick={() => onOpenChange(false)}
             >
               Cancelar
             </Button>
-            <Button type="submit" disabled={saving} className="h-12 flex-1">
+            <Button type="submit" disabled={saving} className="h-12 sm:flex-1">
               {saving && <Loader2 className="animate-spin" />}
               {saving ? "Guardando..." : meta ? "Guardar" : "Crear meta"}
             </Button>
@@ -278,12 +278,12 @@ export function AbonoDialog({ meta, open, onOpenChange, token, onSaved }: AbonoP
             <Button
               type="button"
               variant="outline"
-              className="h-12 flex-1"
+              className="h-12 sm:flex-1"
               onClick={() => onOpenChange(false)}
             >
               Cancelar
             </Button>
-            <Button type="submit" disabled={saving} className="h-12 flex-1">
+            <Button type="submit" disabled={saving} className="h-12 sm:flex-1">
               {saving && <Loader2 className="animate-spin" />}
               {saving ? "Abonando..." : "Abonar"}
             </Button>

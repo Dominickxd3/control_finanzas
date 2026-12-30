@@ -15,6 +15,7 @@ import { TarjetasModule } from './tarjetas/tarjetas.module';
 import { AvisosModule } from './avisos/avisos.module';
 import { BoletasModule } from './boletas/boletas.module';
 import { AccesosModule } from './accesos/accesos.module';
+import { BuzonModule } from './buzon/buzon.module';
 import { EventsModule } from './events/events.module';
 
 /* ============================================================================
@@ -80,6 +81,7 @@ import { EventsModule } from './events/events.module';
     EventsModule,
     AccesosModule,
     AvisosModule,
+    BuzonModule,
   ],
   providers: [
     // Guard global de JWT (las rutas @Public() quedan exentas)

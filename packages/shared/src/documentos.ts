@@ -1,5 +1,6 @@
 /* Lectura de estados de cuenta y boletas a partir del texto de un PDF.
    Son propuestas: la persona siempre revisa y confirma antes de guardar. */
+import { leerHora } from "./formato.js";
 import { entra, claveMes, esPagoTarjeta, type Descuento } from "./neto.js";
 
 /** Una linea del PDF; los trozos conservan su posicion para distinguir columnas. */
@@ -123,7 +124,7 @@ const TITULOS = { fecha: /FECHA/, monto: /MONTO|IMPORTE|CARGO|ABONO|DEBE|HABER|R
  */
 export function lineasDeTabla(filas: Celda[][]): Linea[] {
   const dos = (n: number) => String(n).padStart(2, "0");
-  const enTexto = (v: Celda) => (v instanceof Date ? `${dos(v.getUTCDate())}/${dos(v.getUTCMonth() + 1)}/${v.getUTCFullYear()}` : typeof v === "number" ? v.toFixed(2) : String(v ?? "").replace(/\s+/g, " ").trim());
+  const enTexto = (v: Celda) => (v instanceof Date ? `${dos(v.getUTCDate())}/${dos(v.getUTCMonth() + 1)}/${v.getUTCFullYear()}${v.getTime() % 86_400_000 ? ` ${dos(v.getUTCHours())}:${dos(v.getUTCMinutes())}` : ""}` : typeof v === "number" ? v.toFixed(2) : String(v ?? "").replace(/\s+/g, " ").trim());
   const linea = (celdas: [Celda, number][]): Linea[] => {
     const trozos = celdas.flatMap(([v, i]) => { const texto = enTexto(v); return texto ? [{ texto, x: i * 100, fin: i * 100 + 90 }] : []; });
     return trozos.length ? [{ texto: trozos.map((t) => t.texto).join(" "), trozos }] : [];
@@ -146,7 +147,7 @@ export function lineasDeTabla(filas: Celda[][]): Linea[] {
     ...filas.slice(t + 1).flatMap((f) => {
       const cruda = f[fecha];
       // Fecha guardada como numero de serie de Excel, o texto con hora
-      const cuando = typeof cruda === "number" ? new Date((cruda - 25569) * 86_400_000) : cruda;
+      const cuando = typeof cruda === "number" ? new Date(Math.round((cruda - 25569) * 86_400) * 1000) : cruda;
       const importesFila = montos.flatMap((i): [Celda, number][] => {
         const v = f[i];
         const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/S\/\.?|US\$|PEN|[\s,]/gi, "") || NaN);
@@ -173,6 +174,10 @@ export type Consumo = {
   cuota: string | null;
   /** Sale de la cuenta pero no es un gasto: va a otra cuenta suya o paga su tarjeta */
   interno?: "propio" | "tarjeta";
+  /** Solo si es `interno`: el dinero salio de la cuenta (no: entro) */
+  sale?: boolean;
+  /** "13:20", si el archivo la trae */
+  Hora?: string;
   /** Con varios estados en el archivo, fecha de cierre del suyo */
   periodo?: string;
 };
@@ -242,9 +247,25 @@ function comprobarCuenta(textos: string[], salidas: number, entradas: number): R
   return { banco: cargos, leido: salidas, coincide: Math.abs(cargos - salidas) < 0.015 && Math.abs(abonos - entradas) < 0.015 };
 }
 
+/** "Linea utilizada" al cierre. Solo si linea, utilizada y disponible cuadran entre si. */
+function lineaUtilizada(textos: string[]): number | null {
+  for (const [i, t] of textos.entries()) {
+    const [usada, libre] = [t.search(/\b(?:UTILIZAD|USAD|CONSUMID)[AO]\b/), t.indexOf("DISPONIBLE")];
+    if (usada < 0 || libre < 0 || !t.includes("LINEA")) continue;
+    for (const fila of textos.slice(i + 1, i + 4)) {
+      const v = (fila.match(/-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?/g) ?? []).map((n) => Number(n.replaceAll(",", "")));
+      if (v.length === 3 && v[0] > 0 && Math.abs(v[0] - v[1] - v[2]) < 0.015) return usada < libre ? v[1] : v[2];
+    }
+  }
+  return null;
+}
+
+/** Lo que dice un estado de cuenta de la linea: cuanto estaba usado al cerrar (`hasta`) y los pagos que ya desconto */
+export type LineaEstado = { hasta: string; utilizada: number; total: number | null; pagos: number[] };
+
 type Estado = { consumos: Consumo[]; ultimos4: string | null; /** Del estado mas antiguo del archivo */ saldoAnterior: number; total: ReturnType<typeof comprobar>;
   /** Un elemento por cada estado del archivo, del mas reciente al mas antiguo */
-  periodos: { hasta: string; total: ReturnType<typeof comprobar> }[];
+  periodos: { hasta: string; total: ReturnType<typeof comprobar>; linea: LineaEstado | null }[];
   /** hay fechas sin anio y el archivo no dice de cuando es; se toma `hoy` como referencia */
   anioSupuesto: boolean };
 
@@ -285,7 +306,7 @@ function leerTramos(lineas: Linea[], hoy: Date, cuenta: boolean): Estado {
     saldoAnterior: leidos.at(-1)!.saldoAnterior,
     anioSupuesto: false,
     total: totales.length ? { banco: suma("banco"), leido: suma("leido"), coincide: totales.every((t) => t.coincide) } : null,
-    periodos: leidos.map(({ hasta, total }) => ({ hasta, total })),
+    periodos: leidos.flatMap((e) => e.periodos),
   };
 }
 
@@ -321,7 +342,9 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
     }
     const segunda = fechaInicial(primera.resto, referencia);
     const Fecha = segunda && segunda.fecha < primera.fecha ? segunda.fecha : primera.fecha; // la del consumo, no la de proceso
-    const resto = (segunda ?? primera).resto.replace(/^\d{1,2}:\d{2}(?::\d{2})?(?: ?[AP]\.? ?M\b\.?)? /, ""); // sin la hora
+    const escrita = /^\d{1,2}:\d{2}(?::\d{2})?(?: ?[AP]\.? ?M\b\.?)? /.exec((segunda ?? primera).resto)?.[0] ?? "";
+    const resto = (segunda ?? primera).resto.slice(escrita.length);
+    const Hora = leerHora(escrita);
 
     let monto = 0;
     let columna: Columna | null = null;
@@ -354,6 +377,7 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
       Moneda: dolares ? "USD" : "PEN",
       tipo: monto < 0 || aFavor || columna === "abono" || ABONO.test(Descripcion) ? "abono" : CARGO.test(Descripcion) ? "cargo" : "compra",
       cuota: leerCuota(Descripcion),
+      ...(Hora && Hora !== "00:00" ? { Hora } : {}), // a las 0:00 el banco solo puso el dia
     });
   }
   let totalCuenta: ReturnType<typeof comprobar> = null;
@@ -367,6 +391,7 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
       else entradas += c.Monto;
       if (ENTRE_CUENTAS.test(c.Descripcion) || esTitular(c.Descripcion, titulares)) c.interno = "propio";
       else if (sale && esPagoTarjeta(c.Descripcion)) c.interno = "tarjeta";
+      if (c.interno && sale) c.sale = true;
       c.tipo = !sale || c.interno ? "abono" : CARGO.test(c.Descripcion) ? "cargo" : "compra";
       // Basta a quien se pago; un "1/2" en el mensaje no es una cuota
       if (PAGASTE.test(c.Descripcion)) Object.assign(c, { Descripcion: c.Descripcion.replace(/^PAGASTE (?=\S)/, ""), cuota: null });
@@ -381,9 +406,12 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
   const ultima = consumos.reduce((m, c) => (c.Fecha > m ? c.Fecha : m), "");
   const fin = corte ?? (anioSupuesto || !ultima ? hoy : new Date(`${ultima}T00:00:00`));
   const total = totalCuenta ?? comprobar(consumos, lineas.map((l) => plano(l.texto)), saldoAnterior + traspaso);
+  const utilizada = lineaUtilizada(lineas.map((l) => plano(l.texto)));
+  const hasta = enTexto(corte ?? fin);
+  const linea = utilizada == null || !corte ? null : { hasta, utilizada, total: total?.banco ?? null, pagos: consumos.filter((c) => c.tipo === "abono" && c.Moneda === "PEN" && /\bPAGO\b/.test(c.Descripcion)).map((c) => c.Monto) };
   return {
     consumos: consumos.map((c) => (c.cuota && c.tipo !== "abono" ? { ...c, Fecha: fechaDeCuota(c.Fecha, fin) } : c)),
-    ultimos4, anioSupuesto, saldoAnterior, total, periodos: [{ hasta: enTexto(corte ?? fin), total }],
+    ultimos4, anioSupuesto, saldoAnterior, total, periodos: [{ hasta, total, linea }],
   };
 }
 
@@ -484,6 +512,22 @@ function emparejar<M extends Registrado>(consumos: Consumo[], movimientos: M[]):
 
 /** Con que movimiento ya registrado coincide cada consumo. */
 export const coincidencias = <M extends Registrado>(consumos: Consumo[], movimientos: M[]): Map<number, M> => emparejar(consumos, movimientos).pares;
+
+/**
+ * Una compra que ya esta por sus cuotas: el correo trae el total y el estado de cuenta "TIENDA 02/06".
+ * Mismo comercio, cuotas que suman ese total (con intereses, algo mas) y en los meses que le tocan.
+ */
+export function cuotaDeCompra<M extends Registrado>(compra: { Fecha: string; Monto: number; Descripcion: string }, movimientos: M[]): M | undefined {
+  const palabras = (d: string) => comercio(d).split(" ").filter((p) => p.length >= 4 && !COMUNES.has(p));
+  const suyas = palabras(compra.Descripcion);
+  return movimientos.find((m) => {
+    const cuota = m.categoria?.Tipo === "G" && m.Monto > 0 ? leerCuota(m.Descripcion ?? "") : null;
+    if (!cuota) return false;
+    const [n, de] = cuota.split("/").map(Number);
+    const [suma, dias] = [m.Monto * de, enDias(m.Fecha) - enDias(compra.Fecha)];
+    return suma >= compra.Monto * 0.98 && suma <= compra.Monto * 2 && dias >= -3 && dias <= (n + 1) * 31 && palabras(m.Descripcion ?? "").some((p) => suyas.includes(p));
+  });
+}
 
 /**
  * Dinero recibido que ya esta registrado, como ingreso o como devolucion. Primero el mismo texto y dia, luego el

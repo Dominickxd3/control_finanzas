@@ -42,6 +42,14 @@ export class Transaccion {
   @Column({ type: 'int', nullable: true, select: false, insert: false })
   TarjetaId?: number | null;
 
+  /** En que se gasto, solo con letras y numeros. Fuera de las consultas normales: funciona aunque falte 017_motivo.sql. */
+  @Column({ type: 'nvarchar', length: 100, nullable: true, select: false, insert: false })
+  Motivo?: string | null;
+
+  /** 'HH:MM', si la dio el banco o Yape. Fuera de las consultas normales: funciona aunque falte 018_hora.sql. */
+  @Column({ type: 'char', length: 5, nullable: true, select: false, insert: false })
+  Hora?: string | null;
+
   // Relaciones: se cargan on-demand via { relations: ['categoria'] }
   @ManyToOne(() => Usuario, { onDelete: 'NO ACTION' })
   @JoinColumn({ name: 'UsuarioId' })

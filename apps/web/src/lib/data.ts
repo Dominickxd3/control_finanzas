@@ -1,11 +1,11 @@
 /* Sincronizacion con la API (TanStack Query). La clave es el nombre del recurso,
    el mismo que envia el servidor por SSE. */
 import { useMemo } from "react";
-import { conBilleteras } from "@cf/shared";
+import { conBilleteras, separarPropios } from "@cf/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { Boleta, Categoria, CorreoAvisos, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, Tarjeta, Transaccion, Usuario } from "@/lib/types";
+import type { Boleta, Buzon, Categoria, CorreoAvisos, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, Tarjeta, Transaccion, Usuario } from "@/lib/types";
 
 function useRecurso<T>(clave: string, ruta = `/${clave}`, activo = true) {
   const token = useAuth((s) => s.token);
@@ -16,14 +16,30 @@ function useRecurso<T>(clave: string, ruta = `/${clave}`, activo = true) {
   });
 }
 
-export const useTransacciones = () => useRecurso<Transaccion[]>("transacciones");
 export const useCategorias = () => useRecurso<Categoria[]>("categorias");
 export const useMetas = () => useRecurso<MetaAhorro[]>("metas-ahorro");
 export const useTarjetas = () => useRecurso<Tarjeta[]>("tarjetas");
 export const usePerfil = () => useRecurso<Usuario>("perfil", "/auth/perfil");
 export const usePlanMensual = () => useRecurso<PlanMensual>("plan-mensual");
 export const useBoletas = () => useRecurso<Boleta[]>("boletas");
+export const useBuzon = () => useRecurso<Buzon>("buzon");
 export const useCorreoAvisos = () => useRecurso<CorreoAvisos>("correo-avisos");
+/** Todo lo guardado, tambien lo que se envio a si mismo: para saldos y para no importar dos veces */
+export const useRegistradas = () => useRecurso<Transaccion[]>("transacciones");
+function useSeparadas(datos?: Transaccion[]) {
+  const guardado = useAuth((s) => s.user?.nombre);
+  const titular = usePerfil().data?.nombre ?? guardado;
+  const { data: tarjetas } = useTarjetas();
+  return useMemo(() => datos && separarPropios(datos, titular, tarjetas ?? []), [datos, titular, tarjetas]);
+}
+/** Ingresos y gastos, sin los envios a su propio nombre */
+export function useTransacciones() {
+  const { data: todas, error, isLoading, dataUpdatedAt } = useRegistradas();
+  return { data: useSeparadas(todas)?.resto, error, isLoading, dataUpdatedAt };
+}
+/** Lo que se envio a si mismo: se muestra como traslado y no suma */
+export const useEnviosPropios = () => useSeparadas(useRegistradas().data)?.propios;
+
 /** Todos los movimientos, con lo pagado por sus billeteras vinculadas a nombre de esta tarjeta */
 export function useMovimientosDe(tarjetaId: number) {
   const { data: movimientos } = useTransacciones();

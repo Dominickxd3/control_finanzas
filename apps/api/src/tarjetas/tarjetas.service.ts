@@ -31,14 +31,25 @@ export class TarjetasService {
   async listar(usuarioId: number): Promise<Tarjeta[]> {
     const tarjetas = await listarTarjetas(this.repository, usuarioId);
     if (!tarjetas.length) return tarjetas;
-    const numeros = await this.repository
-      .find({ where: { UsuarioId: usuarioId }, select: { Id: true, NumerosAnteriores: true } })
-      .catch((e): Tarjeta[] => {
-        if (faltaColumna(e)) return []; // sin 012 todo lo demas funciona igual
-        throw e;
-      });
-    const de = new Map(numeros.map((n) => [n.Id, n.NumerosAnteriores]));
-    return tarjetas.map((t) => Object.assign(t, { NumerosAnteriores: de.get(t.Id) ?? [] }));
+    const [numeros, cuentas] = [await this.lista(usuarioId, 'NumerosAnteriores'), await this.lista(usuarioId, 'Cuentas')];
+    return tarjetas.map((t) => Object.assign(t, { NumerosAnteriores: numeros.get(t.Id) ?? [], Cuentas: cuentas.get(t.Id) ?? [] }));
+  }
+
+  /** Una columna que puede faltar (012 o 015): sin ella todo lo demas funciona igual. */
+  private async lista(UsuarioId: number, columna: 'NumerosAnteriores' | 'Cuentas') {
+    const filas = await this.repository.find({ where: { UsuarioId }, select: { Id: true, [columna]: true } }).catch((e): Tarjeta[] => {
+      if (faltaColumna(e)) return [];
+      throw e;
+    });
+    return new Map(filas.map((f) => [f.Id, f[columna]]));
+  }
+
+  async cuentas(usuarioId: number, id: number, Cuentas: string[]): Promise<{ mensaje: string }> {
+    const result = await this.repository
+      .update({ Id: id, UsuarioId: usuarioId, Tipo: In(['C', 'D']) }, { Cuentas })
+      .catch((e) => exigirScript(e, '015_cuenta_ahorros.sql'));
+    if (!result.affected) throw new NotFoundException('Tarjeta no encontrada');
+    return { mensaje: 'Cuenta guardada' };
   }
 
   async numerosAnteriores(usuarioId: number, id: number, NumerosAnteriores: string[]): Promise<{ mensaje: string }> {

@@ -72,7 +72,7 @@ export function armarReporte(transacciones: Transaccion[], tarjetas: Tarjeta[], 
       const ingreso = t.categoria?.Tipo === "I";
       return {
         fecha: toDateInputValue(t.Fecha),
-        descripcion: t.Descripcion ?? "",
+        descripcion: [t.Descripcion, t.Motivo].filter(Boolean).join(" · "),
         categoria: t.categoria?.Nombre ?? "Sin categoría",
         tipo: ingreso ? "Ingreso" : "Gasto",
         medio: ingreso ? "" : (nombres.get(t.TarjetaId ?? 0) ?? EFECTIVO),

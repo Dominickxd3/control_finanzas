@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type CompositionEvent, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { transaccionSchema } from "@cf/shared";
+import { MAX_MOTIVO, transaccionSchema } from "@cf/shared";
 import { validar } from "@/lib/validar";
 
 import { IconoCategoria } from "@/components/icono-categoria";
@@ -29,7 +29,7 @@ import {
 import { apiRequest } from "@/lib/api";
 import { avisarRecuperado, leerBorrador, useBorrador } from "@/lib/borrador";
 import { nombreTarjeta, TIPOS } from "@/lib/bancos";
-import { formatMoney, toDateInputValue } from "@/lib/format";
+import { formatDate, formatHora, formatMoney, toDateInputValue } from "@/lib/format";
 import { useUI } from "@/lib/ui-store";
 import type { Categoria, Tarjeta, Transaccion } from "@/lib/types";
 
@@ -40,10 +40,22 @@ import type { Categoria, Tarjeta, Transaccion } from "@/lib/types";
    Las categorias vienen del catalogo global (con tipo I/G agrupadas).
 ============================================================================ */
 
+/** Quita lo que no sea letra, numero o espacio al escribir o pegar. Mientras se compone una tilde no se toca. */
+const letrasYNumeros = (guardar: (v: string) => void, /** Otros permitidos, para dentro de [] */ otros = "") => {
+  const limpiar = (v: string) => guardar(v.replace(new RegExp(`[^\\p{L}\\p{M}\\d ${otros}]`, "gu"), ""));
+  return {
+    onChange: (e: ChangeEvent<HTMLInputElement>) => ((e.nativeEvent as InputEvent).isComposing ? guardar(e.target.value) : limpiar(e.target.value)),
+    onCompositionEnd: (e: CompositionEvent<HTMLInputElement>) => limpiar(e.currentTarget.value),
+  };
+};
+
 const SIN_TARJETA = "0"; // efectivo, transferencia, etc.
 
 /** Lo que se estaba escribiendo; `id` es la transaccion que se editaba */
-export type BorradorTransaccion = { id: number | null; categoriaId: string; tarjetaId: string; monto: string; fecha: string; descripcion: string; devolucion?: boolean };
+export type BorradorTransaccion = { id: number | null; categoriaId: string; tarjetaId: string; monto: string; fecha: string; descripcion: string; motivo?: string; hora?: string; devolucion?: boolean };
+
+const ahora = () => new Date().toTimeString().slice(0, 5);
+const esHoy = (fecha: string) => fecha === toDateInputValue(new Date());
 
 type Props = {
   open: boolean;
@@ -55,16 +67,22 @@ type Props = {
   tarjetaInicial?: number | null;
   /** Si viene una transaccion, edita; si no, crea */
   transaccion?: Transaccion | null;
+  /** Solo pide en que se gasto y su categoria */
+  soloMotivo?: boolean;
   token: string;
   onSaved: () => void;
 };
 
-export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarjetaInicial, transaccion, token, onSaved }: Props) {
+export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarjetaInicial, transaccion, soloMotivo = false, token, onSaved }: Props) {
   const [categoriaId, setCategoriaId] = useState("");
   const [tarjetaId, setTarjetaId] = useState(SIN_TARJETA);
   const [monto, setMonto] = useState("");
   const [fecha, setFecha] = useState("");
+  const [hora, setHora] = useState("");
+  /** La hora la puso la app, no la persona: si cambia el dia ya no vale */
+  const [horaSugerida, setHoraSugerida] = useState(false);
   const [descripcion, setDescripcion] = useState("");
+  const [motivo, setMotivo] = useState("");
   /** Dinero que le regresaron: se guarda en negativo y se resta de los gastos */
   const [devolucion, setDevolucion] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -79,11 +97,17 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
       setMonto(b.monto);
       setFecha(b.fecha);
       setDescripcion(b.descripcion);
+      setMotivo(b.motivo ?? "");
+      setHora(b.hora ?? "");
+      setHoraSugerida(false);
       setDevolucion(!!b.devolucion);
       avisarRecuperado();
       return;
     }
     setDevolucion((transaccion?.Monto ?? 0) < 0);
+    setMotivo(transaccion?.Motivo ?? "");
+    setHora(transaccion ? (transaccion.Hora ?? "") : ahora());
+    setHoraSugerida(!transaccion);
     if (transaccion) {
       setCategoriaId(String(transaccion.CategoriaId));
       setTarjetaId(String(transaccion.TarjetaId ?? SIN_TARJETA));
@@ -103,9 +127,11 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, transaccion, tarjetaInicial]);
   const id = transaccion?.Id ?? null;
-  useBorrador("transaccion", open, id || categoriaId || monto || descripcion ? { id, categoriaId, tarjetaId, monto, fecha, descripcion, devolucion } : null);
+  useBorrador("transaccion", open, id || categoriaId || monto || descripcion ? { id, categoriaId, tarjetaId, monto, fecha, descripcion, motivo, hora, devolucion } : null);
 
   const esIngreso = categorias.find((c) => String(c.Id) === categoriaId)?.Tipo === "I";
+
+  const aPersona = !esIngreso && !!transaccion && tarjetas.some((t) => String(t.Id) === tarjetaId && t.Tipo === "B");
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -120,6 +146,8 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
       Monto: Number(monto),
       Fecha: new Date(fecha).toISOString(),
       Descripcion: descripcion.trim(), // vacia: la API la borra
+      ...(motivo.trim() !== (transaccion?.Motivo ?? "") ? { Motivo: motivo.trim() } : {}),
+      ...(hora !== (transaccion?.Hora ?? "") ? { Hora: hora } : {}),
       ...(tarjeta !== (transaccion?.TarjetaId ?? null) ? { TarjetaId: tarjeta } : {}),
     });
     if (!datos) return;
@@ -151,10 +179,10 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
       <DialogContent className="max-h-seguro overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {transaccion ? "Editar transacción" : "Nueva transacción"}
+            {soloMotivo ? "Poner motivo del gasto" : transaccion ? "Editar transacción" : "Nueva transacción"}
           </DialogTitle>
           <DialogDescription>
-            El tipo (ingreso o gasto) lo define la categoría elegida.
+            {soloMotivo && transaccion ? `${transaccion.Descripcion} · ${formatMoney(transaccion.Monto)} · ${formatDate(transaccion.Fecha)}${transaccion.Hora ? `, ${formatHora(transaccion.Hora)}` : ""}` : "El tipo (ingreso o gasto) lo define la categoría elegida."}
           </DialogDescription>
         </DialogHeader>
 
@@ -167,7 +195,7 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
                 <SelectValue placeholder="Elija una categoría" />
               </SelectTrigger>
               <SelectContent>
-                {ingresos.length > 0 && (
+                {!soloMotivo && ingresos.length > 0 && (
                   <SelectGroup>
                     <SelectLabel>Ingresos</SelectLabel>
                     {ingresos.map((c) => (
@@ -195,6 +223,21 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
                 )}
               </SelectContent>
             </Select>
+          </div>
+
+          {!soloMotivo && <>
+          {/* En un pago con Yape es el nombre de la persona */}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="descripcion">{aPersona ? "Nombre de quien recibe el pago" : "Descripción (opcional)"}</Label>
+            <Input
+              id="descripcion"
+              maxLength={aPersona ? 60 : 255}
+              placeholder={aPersona ? "Ej: Rosa Pérez" : "Ej: mercado de la semana"}
+              className="h-12"
+              value={descripcion}
+              // Yape y Plin escriben "PLIN - ANA" y "Ana Per*": esos signos se conservan
+              {...(aPersona ? letrasYNumeros(setDescripcion, "*.\\-") : { onChange: (e: ChangeEvent<HTMLInputElement>) => setDescripcion(e.target.value) })}
+            />
           </div>
 
           {/* Monto */}
@@ -233,8 +276,8 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
             </div>
           )}
 
-          {/* Fecha */}
-          <div className="flex flex-col gap-1.5">
+          <div className="grid gap-4 min-[400px]:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="fecha">Fecha</Label>
             <Input
               id="fecha"
@@ -242,33 +285,37 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
               required
               className="h-12"
               value={fecha}
-              onChange={(e) => setFecha(e.target.value)}
+              onChange={(e) => {
+                setFecha(e.target.value);
+                if (horaSugerida) setHora(esHoy(e.target.value) ? ahora() : "");
+              }}
             />
           </div>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="hora">Hora (opcional)</Label>
+            <Input id="hora" type="time" className="h-12" value={hora} onChange={(e) => { setHora(e.target.value); setHoraSugerida(false); }} />
+          </div>
+          </div>
+          </>}
 
-          {/* Descripcion (opcional) */}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="descripcion">Descripción (opcional)</Label>
-            <Input
-              id="descripcion"
-              maxLength={255}
-              placeholder="Ej: mercado de la semana"
-              className="h-12"
-              value={descripcion}
-              onChange={(e) => setDescripcion(e.target.value)}
-            />
-          </div>
+          {/* La descripcion ya dice a quien se pago: el motivo va aparte para no perder el nombre */}
+          {transaccion?.Descripcion && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="motivo">Motivo{!soloMotivo && " (opcional)"}</Label>
+              <Input id="motivo" maxLength={MAX_MOTIVO} placeholder="Ej: almuerzo" className="h-12" value={motivo} {...letrasYNumeros(setMotivo)} />
+            </div>
+          )}
 
           <DialogFooter className="gap-2 sm:gap-2">
             <Button
               type="button"
               variant="outline"
-              className="h-12 flex-1"
+              className="h-12 sm:flex-1"
               onClick={() => onOpenChange(false)}
             >
               Cancelar
             </Button>
-            <Button type="submit" disabled={saving} className="h-12 flex-1">
+            <Button type="submit" disabled={saving} className="h-12 sm:flex-1">
               {saving && <Loader2 className="animate-spin" />}
               {saving ? "Guardando..." : "Guardar"}
             </Button>

@@ -108,6 +108,53 @@ describe('transacciones', () => {
     await servicio.actualizar(1, 1, { Monto: 9 });
     expect(repo.update.mock.lastCall![1]).toEqual({ Monto: 9 });
   });
+
+  it('guarda el motivo aparte de la descripcion y avisa si falta su columna', async () => {
+    await servicio.actualizar(1, 1, { Motivo: 'Almuerzo' });
+    expect(repo.update.mock.lastCall![1]).toEqual({ Motivo: 'Almuerzo' });
+    await servicio.actualizar(1, 1, { Motivo: '' });
+    expect(repo.update.mock.lastCall![1]).toEqual({ Motivo: null });
+    await servicio.crear(1, { CategoriaId: 1, Monto: 5, Fecha: '2026-12-01', Motivo: 'Almuerzo' });
+    expect(manager.update.mock.lastCall!.slice(1)).toEqual([{ Id: 9, UsuarioId: 1 }, { Motivo: 'Almuerzo' }]);
+    repo.update.mockRejectedValueOnce(sinColumna());
+    await expect(servicio.actualizar(1, 1, { Motivo: 'Almuerzo' })).rejects.toThrow('017_motivo.sql');
+  });
+
+  it('guarda la hora escrita a mano; "" la quita y sin su columna avisa que script falta', async () => {
+    await servicio.actualizar(1, 1, { Hora: '19:30' });
+    expect(repo.update.mock.lastCall![1]).toEqual({ Hora: '19:30' });
+    await servicio.actualizar(1, 1, { Hora: '' });
+    expect(repo.update.mock.lastCall![1]).toEqual({ Hora: null });
+    repo.update.mockRejectedValueOnce(Object.assign(new Error("Invalid column name 'Hora'."), { number: 207 }));
+    await expect(servicio.actualizar(1, 1, { Hora: '19:30', Motivo: 'Cena' })).rejects.toThrow('018_hora.sql');
+    // Al crear, si no se puede anotar la hora el gasto queda igual
+    repo.update.mockRejectedValueOnce(sinColumna());
+    await servicio.crear(1, { CategoriaId: 1, Monto: 5, Fecha: '2026-12-01', Hora: '19:30' });
+    expect(repo.update.mock.lastCall!.slice(1)).toEqual([{ Hora: '19:30' }]);
+  });
+
+  it('sin la columna del motivo se listan igual, con su tarjeta', async () => {
+    const pedidas: unknown[] = [];
+    let falta = 't.Motivo';
+    const qb = { innerJoinAndSelect: () => qb, where: () => qb, orderBy: () => qb, clone: () => qb,
+      addSelect: (c: string[]) => ({ getMany: async () => { pedidas.push(c); if (c.includes(falta)) throw sinColumna(); return [{ Id: 1, TarjetaId: 5 }]; } }) };
+    const s = new TransaccionesService({ createQueryBuilder: () => qb } as unknown as Repository<Transaccion>, tarjetas as unknown as Repository<Tarjeta>);
+    expect(await s.listar(1, {})).toEqual([{ Id: 1, TarjetaId: 5 }]);
+    expect(pedidas).toEqual([['t.TarjetaId', 't.Motivo', 't.Hora'], ['t.TarjetaId', 't.Motivo'], ['t.TarjetaId']]);
+    falta = 't.Hora'; // sin la hora no se pierde el motivo
+    pedidas.length = 0;
+    await s.listar(1, {});
+    expect(pedidas).toHaveLength(2);
+  });
+
+  it('completa la hora solo en lo del usuario que no la tiene, y sin su columna no falla', async () => {
+    const update = vi.fn(async (..._a: unknown[]) => ({ affected: 1 }));
+    const s = new TransaccionesService({ update } as unknown as Repository<Transaccion>, tarjetas as unknown as Repository<Tarjeta>);
+    expect(await s.anotarHoras(1, [{ Id: 7, Hora: '13:20' }, { Id: 8, Hora: '09:00' }, { Id: 9, Hora: '13:20' }])).toEqual({ anotadas: 2 });
+    expect(update.mock.calls).toMatchObject([[{ Id: { value: [7, 9] }, UsuarioId: 1, Hora: { type: 'isNull' } }, { Hora: '13:20' }], [{ Id: { value: [8] } }, { Hora: '09:00' }]]);
+    update.mockRejectedValueOnce(sinColumna());
+    expect(await s.anotarHoras(1, [{ Id: 7, Hora: '13:20' }])).toEqual({ anotadas: 0 });
+  });
 });
 
 describe('plan del mes', () => {

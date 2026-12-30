@@ -284,8 +284,8 @@ function BoletaDialog({ borrador, guardadas, onCerrar }: { borrador: Borrador | 
             {!registrar && enlazado && <p className="text-xs text-destructive">Se quitará el ingreso que registró esta boleta.</p>}
           </div>
           <DialogFooter className="gap-2 sm:gap-2">
-            <Button type="button" variant="outline" className="h-12 flex-1" onClick={onCerrar}>Cancelar</Button>
-            <Button type="submit" className="h-12 flex-1" disabled={guardando}>{guardando && <Loader2 className="animate-spin" />} Guardar</Button>
+            <Button type="button" variant="outline" className="h-12 sm:flex-1" onClick={onCerrar}>Cancelar</Button>
+            <Button type="submit" className="h-12 sm:flex-1" disabled={guardando}>{guardando && <Loader2 className="animate-spin" />} Guardar</Button>
           </DialogFooter>
         </form>
       </DialogContent>

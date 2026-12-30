@@ -31,6 +31,9 @@ export function Cifra({ valor, className }: { valor: number; className?: string 
   );
 }
 
+/** Lo que se dibuja: una categoria donde le devolvieron mas de lo que gasto queda en negativo y no tiene tamaño */
+const conTamano = <G extends { total: number }>(grupos: G[]) => grupos.filter((g) => g.total > 0);
+
 /** Tope del eje: un numero redondo apenas mayor que la barra mas alta */
 function tope(max: number) {
   const base = 10 ** Math.floor(Math.log10(max || 1));
@@ -41,7 +44,7 @@ export function BarrasTiempo({ tramos, colores, elegido, onElegir }: {
   tramos: Tramo[]; colores: Map<string, string | null>; elegido: string | null; onElegir: (clave: string) => void;
 }) {
   const [foco, setFoco] = useState<number | null>(null);
-  const alto = tope(Math.max(...tramos.map((t) => t.total)));
+  const alto = tope(Math.max(...tramos.map((t) => t.total), 0));
   const activo = foco == null ? null : tramos[foco];
   const lugar = foco == null ? 0 : ((foco + 0.5) / tramos.length) * 100;
   const cada = Math.ceil(tramos.length / 8); // que las etiquetas no se encimen
@@ -59,9 +62,9 @@ export function BarrasTiempo({ tramos, colores, elegido, onElegir }: {
             <button key={t.clave} type="button" disabled={!t.total} aria-pressed={elegido === t.clave} aria-label={`${t.nombre}: ${formatMoney(t.total)}`}
               onClick={() => onElegir(t.clave)} onPointerEnter={() => setFoco(i)} onFocus={() => setFoco(i)} onBlur={() => setFoco(null)}
               className={`group flex h-full min-w-0 flex-1 flex-col justify-end rounded-t-md px-px outline-none transition-[opacity,background-color] duration-200 enabled:cursor-pointer enabled:hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring sm:px-0.5 ${elegido && elegido !== t.clave ? "opacity-30" : ""}`}>
-              <motion.span initial={{ height: 0 }} animate={{ height: `${(t.total / alto) * 100}%` }} transition={{ duration: 0.45, delay: Math.min(i, 30) * 0.008, ease: "easeOut" }}
-                className={`mx-auto flex w-full max-w-9 flex-col-reverse gap-0.5 overflow-hidden rounded-t ${t.total ? "min-h-1" : ""}`}>
-                {t.partes.map((p) => <span key={p.nombre} className="w-full" style={{ flex: `${p.total} 1 0`, backgroundColor: tinte(colores.get(p.nombre)) }} />)}
+              <motion.span initial={{ height: 0 }} animate={{ height: `${Math.max(0, t.total / alto) * 100}%` }} transition={{ duration: 0.45, delay: Math.min(i, 30) * 0.008, ease: "easeOut" }}
+                className={`mx-auto flex w-full max-w-9 flex-col-reverse gap-0.5 overflow-hidden rounded-t ${t.total > 0 ? "min-h-1" : ""}`}>
+                {conTamano(t.partes).map((p) => <span key={p.nombre} className="w-full" style={{ flex: `${p.total} 1 0`, backgroundColor: tinte(colores.get(p.nombre)) }} />)}
               </motion.span>
             </button>
           ))}
@@ -69,7 +72,7 @@ export function BarrasTiempo({ tramos, colores, elegido, onElegir }: {
         <div aria-hidden="true" className="mt-2 flex text-[11px] text-muted-foreground tabular-nums">
           {tramos.map((t, i) => <span key={t.clave} className="flex min-w-0 flex-1 justify-center overflow-visible whitespace-nowrap">{i % cada === 0 ? t.corto : ""}</span>)}
         </div>
-        {activo && activo.total > 0 && (
+        {activo && activo.total !== 0 && (
           <div role="presentation" className="pointer-events-none absolute top-0 z-10 w-48 rounded-xl border border-border bg-popover p-3 text-xs shadow-lg transition-[left] duration-150"
             style={lugar < 50 ? { left: `calc(${lugar}% + 14px)` } : { right: `calc(${100 - lugar}% + 14px)` }}>
             <p className="text-muted-foreground">{activo.nombre}</p>
@@ -115,13 +118,13 @@ export function CalendarioGastos({ tramos, colores, elegido, onElegir }: {
             className={`@container flex min-w-0 flex-col justify-between rounded-lg border px-0.5 py-1.5 text-left tabular-nums outline-none transition-[opacity,background-color,border-color] duration-200 focus-visible:ring-2 focus-visible:ring-ring sm:p-2 ${
               t.total ? "border-border bg-muted enabled:hover:border-foreground/40" : "border-transparent"} ${elegido === t.clave ? "border-foreground!" : elegido ? "opacity-50 hover:opacity-100" : ""}`}>
             <span className={`text-xs ${t.clave === hoy ? "font-semibold underline decoration-2 underline-offset-2" : t.total ? "" : "text-muted-foreground"}`}>{t.corto}</span>
-            {t.total > 0 && (
+            {t.total !== 0 && (
               <>
                 <span className="text-[11px] font-semibold whitespace-nowrap @min-[3.75rem]:text-xs @min-[5.5rem]:hidden">{corto(t.total)}</span>
                 <span className="hidden text-sm font-semibold whitespace-nowrap @min-[5.5rem]:block">{formatMoney(t.total)}</span>
-                <motion.span initial={{ width: 0 }} animate={{ width: `${(t.total / mayor) * 100}%` }} transition={{ duration: 0.4, ease: "easeOut" }} className="flex h-1.5 min-w-1.5 gap-px overflow-hidden rounded-full">
-                  {t.partes.map((p) => <span key={p.nombre} style={{ flex: `${p.total} 1 0`, backgroundColor: tinte(colores.get(p.nombre)) }} />)}
-                </motion.span>
+                {t.total > 0 && <motion.span initial={{ width: 0 }} animate={{ width: `${(t.total / mayor) * 100}%` }} transition={{ duration: 0.4, ease: "easeOut" }} className="flex h-1.5 min-w-1.5 gap-px overflow-hidden rounded-full">
+                  {conTamano(t.partes).map((p) => <span key={p.nombre} style={{ flex: `${p.total} 1 0`, backgroundColor: tinte(colores.get(p.nombre)) }} />)}
+                </motion.span>}
               </>
             )}
           </button>
@@ -138,13 +141,15 @@ export function Dona({ grupos, colores, total, elegido, foco, onElegir, onFoco }
 }) {
   const resaltado = foco ?? elegido;
   const grupo = grupos.find((g) => g.nombre === resaltado);
-  const separa = grupos.length > 1 ? 0.7 : 0;
+  const visibles = conTamano(grupos);
+  const suma = visibles.reduce((s, g) => s + g.total, 0);
+  const separa = visibles.length > 1 ? 0.7 : 0;
   let antes = 0;
   return (
     <div className="relative mx-auto size-44 shrink-0">
       <svg viewBox="0 0 100 100" aria-hidden="true" className="size-full -rotate-90">
-        {grupos.map((g) => {
-          const parte = (g.total / total) * 100;
+        {visibles.map((g) => {
+          const parte = (g.total / suma) * 100;
           const inicio = antes;
           antes += parte;
           return (
@@ -166,6 +171,6 @@ export function Dona({ grupos, colores, total, elegido, foco, onElegir, onFoco }
 }
 
 export const porciento = (parte: number, total: number) => {
-  const p = total ? (parte / total) * 100 : 0;
+  const p = total > 0 ? (parte / total) * 100 : 0;
   return p > 0 && p < 1 ? "<1 %" : `${Math.round(p)} %`;
 };

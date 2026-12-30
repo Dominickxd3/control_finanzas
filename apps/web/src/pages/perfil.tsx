@@ -3,6 +3,7 @@ import { ArrowRightLeft, ChevronRight, CreditCard, FileText, LogOut, Pencil, Pig
 import { Link } from "react-router";
 
 import { Encabezado } from "@/components/comun";
+import { BuzonCard } from "@/components/buzon";
 import { CorreoAvisosCard } from "@/components/correo-avisos";
 import { PlanDialog, Reparto } from "@/components/plan-mensual";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/lib/auth";
 import { cerrarSesion } from "@/lib/cerrar-sesion";
-import { mensajeError, useBoletas, useMetas, usePerfil, usePlanMensual, useTarjetas, useTransacciones } from "@/lib/data";
+import { mensajeError, useBoletas, useMetas, usePerfil, usePlanMensual, useTarjetas, useRegistradas } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
 import { totalDescuentos } from "@cf/shared";
 
@@ -22,7 +23,7 @@ export default function PerfilPage() {
   const nombre = consulta.data?.nombre ?? user?.nombre ?? "Sin nombre";
   const email = consulta.data?.email ?? user?.email ?? "Sin correo";
   const iniciales = nombre.split(" ").filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join("");
-  const movimientos = useTransacciones().data;
+  const movimientos = useRegistradas().data;
   const tarjetas = useTarjetas().data;
   const metas = useMetas().data;
   const boletas = useBoletas().data;
@@ -64,6 +65,7 @@ export default function PerfilPage() {
 
         <div className="flex min-w-0 flex-col gap-4">
           <PlanCard />
+          <BuzonCard />
           <CorreoAvisosCard />
         </div>
       </div>

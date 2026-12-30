@@ -43,6 +43,7 @@ export function useEventos() {
     let intento = new AbortController();
     let fallos = 0;
     let avisado = false;
+    let antes = false;
     let despertar = () => {};
 
     function avisarCorte() {
@@ -52,7 +53,8 @@ export function useEventos() {
       });
     }
     function conectado() {
-      if (fallos) void queryClient.invalidateQueries(); // pudo haber cambios mientras tanto
+      if (antes || fallos) void queryClient.invalidateQueries(); // pudo haber cambios mientras tanto
+      antes = true;
       if (avisado) toast.success("Conexión recuperada", { id: AVISO, duration: 4000, description: "Sus datos están al día." });
       fallos = 0;
       avisado = false;

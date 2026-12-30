@@ -16,6 +16,8 @@ import { Transaccion } from './entities/transaccion.entity';
 ============================================================================ */
 
 const SCRIPT = '007_neto_y_tarjeta.sql';
+const SCRIPT_MOTIVO = '017_motivo.sql';
+const SCRIPT_HORA = '018_hora.sql';
 const SCRIPT_DEVOLUCION = '014_devoluciones.sql';
 
 /** Una regla de la base (547) no deja guardar la devolucion: falta el 014. */
@@ -46,12 +48,15 @@ export class TransaccionesService {
     if (filtros.hasta) qb.andWhere('t.Fecha <= :hasta', { hasta: filtros.hasta });
 
     qb.orderBy('t.Fecha', 'DESC');
-    try {
-      return await qb.clone().addSelect('t.TarjetaId').getMany();
-    } catch (e) {
-      if (!faltaColumna(e)) throw e;
-      return qb.getMany(); // sin 007 se listan igual, sin la tarjeta
+    // Si falta un script se listan igual, sin su columna: 018 la hora, 017 el motivo, 007 la tarjeta
+    for (const columnas of [['t.TarjetaId', 't.Motivo', 't.Hora'], ['t.TarjetaId', 't.Motivo'], ['t.TarjetaId']]) {
+      try {
+        return await qb.clone().addSelect(columnas).getMany();
+      } catch (e) {
+        if (!faltaColumna(e)) throw e;
+      }
     }
+    return qb.getMany();
   }
 
   /** La tarjeta debe ser del mismo usuario. */
@@ -77,7 +82,13 @@ export class TransaccionesService {
     return this.obtenerDelUsuario(usuarioId, id);
   }
 
-  async crear(usuarioId: number, { TarjetaId, ...dto }: TransaccionInput): Promise<Transaccion> {
+  async crear(usuarioId: number, { Hora, ...dto }: TransaccionInput): Promise<Transaccion> {
+    const guardada = await this.guardar(usuarioId, dto);
+    if (Hora) await this.anotarHoras(usuarioId, [{ Id: guardada.Id, Hora }]);
+    return guardada;
+  }
+
+  private async guardar(usuarioId: number, { TarjetaId, Motivo, ...dto }: TransaccionInput): Promise<Transaccion> {
     if (TarjetaId) await this.exigirTarjeta(usuarioId, TarjetaId);
     const transaccion = this.transaccionesRepository.create({
       ...dto,
@@ -85,15 +96,15 @@ export class TransaccionesService {
       Fecha: diaLocal(dto.Fecha),
       Descripcion: dto.Descripcion || null,
     });
-    if (!TarjetaId) return this.transaccionesRepository.save(transaccion);
-    // Todo o nada: si la tarjeta no se puede anotar, el gasto tampoco se guarda
+    if (!TarjetaId && !Motivo) return this.transaccionesRepository.save(transaccion);
+    // Todo o nada: si la tarjeta o el motivo no se pueden anotar, el gasto tampoco se guarda
     return this.transaccionesRepository.manager
       .transaction(async (m) => {
         const guardada = await m.save(Transaccion, transaccion);
-        await m.update(Transaccion, { Id: guardada.Id, UsuarioId: usuarioId }, { TarjetaId });
+        await m.update(Transaccion, { Id: guardada.Id, UsuarioId: usuarioId }, { ...(TarjetaId ? { TarjetaId } : {}), ...(Motivo ? { Motivo } : {}) });
         return guardada;
       })
-      .catch((e) => exigirScript(e, SCRIPT));
+      .catch((e) => exigirScript(e, Motivo ? SCRIPT_MOTIVO : SCRIPT));
   }
 
   /** Guarda todo lo elegido del estado de cuenta (gastos, ingresos y devoluciones) o nada. */
@@ -107,7 +118,7 @@ export class TransaccionesService {
         const categorias = await m.find(Categoria, { where: { Id: In([...new Set(Movimientos.map((d) => d.CategoriaId))]) }, select: { Id: true, Tipo: true } });
         const ingresos = new Set(categorias.filter((c) => c.Tipo === 'I').map((c) => c.Id));
         if (Movimientos.some((d) => d.Monto < 0 && ingresos.has(d.CategoriaId))) throw new BadRequestException('Una devolucion necesita una categoria de gasto');
-        const filas = Movimientos.map(({ TarjetaId: _t, ...d }) =>
+        const filas = Movimientos.map(({ TarjetaId: _t, Hora: _h, ...d }) =>
           this.transaccionesRepository.create({ ...d, UsuarioId: usuarioId, Fecha: diaLocal(d.Fecha), Descripcion: d.Descripcion || null }),
         );
         const guardadas = await m.save(Transaccion, filas, { chunk: 200 }); // SQL Server admite 2100 parametros por consulta
@@ -123,7 +134,24 @@ export class TransaccionesService {
         return guardadas.map((g) => g.Id);
       })
       .catch((e) => exigirDevoluciones(e, Movimientos.some((d) => d.Monto < 0)));
+    await this.anotarHoras(usuarioId, Movimientos.flatMap(({ Hora }, i) => (Hora ? [{ Id: Ids[i], Hora }] : [])));
     return { guardados: Movimientos.length, Ids };
+  }
+
+  /** Solo completa la que falta. Sin 018_hora.sql no hace nada: lo demas ya quedo guardado. */
+  async anotarHoras(usuarioId: number, horas: { Id: number; Hora: string }[]): Promise<{ anotadas: number }> {
+    const porHora = new Map<string, number[]>();
+    for (const { Id, Hora } of horas) porHora.set(Hora, [...(porHora.get(Hora) ?? []), Id]);
+    let anotadas = 0;
+    try {
+      for (const [Hora, ids] of porHora) {
+        const { affected } = await this.transaccionesRepository.update({ Id: In(ids), UsuarioId: usuarioId, Hora: IsNull() }, { Hora });
+        anotadas += affected ?? 0;
+      }
+    } catch (e) {
+      if (!faltaColumna(e)) throw e;
+    }
+    return { anotadas };
   }
 
   /** Deshace una importacion: elimina todos o ninguno. */
@@ -185,8 +213,10 @@ export class TransaccionesService {
         ...(dto.Fecha ? { Fecha: diaLocal(dto.Fecha) } : {}),
         // "" borra la descripcion
         ...(dto.Descripcion !== undefined ? { Descripcion: dto.Descripcion || null } : {}),
+        ...(dto.Motivo !== undefined ? { Motivo: dto.Motivo || null } : {}),
+        ...(dto.Hora !== undefined ? { Hora: dto.Hora || null } : {}),
       },
-    ).catch((e) => exigirDevoluciones(e, devolucion));
+    ).catch((e) => (dto.Hora !== undefined && faltaColumna(e) && /'Hora'/.test(String(e?.message)) ? exigirScript(e, SCRIPT_HORA) : dto.Motivo !== undefined && faltaColumna(e) ? exigirScript(e, SCRIPT_MOTIVO) : exigirDevoluciones(e, devolucion)));
     return this.obtenerDelUsuario(usuarioId, id);
   }
 

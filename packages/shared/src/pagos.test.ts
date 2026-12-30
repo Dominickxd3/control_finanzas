@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { porPagar } from "./pagos.js";
+import { consumidoSegunEstado, gastoDelMes, porPagar } from "./pagos.js";
 
 const g = (Fecha: string, Monto: number, Descripcion = "WONG", TarjetaId = 1) => ({ Fecha: `${Fecha}T00:00:00.000Z`, Monto, Descripcion, TarjetaId, categoria: { Tipo: "G" } });
 const tarjeta = { Id: 1, Tipo: "C", DiaCorte: 25, DiaPago: 12 };
@@ -33,6 +33,36 @@ describe("por pagar", () => {
     expect(r.siguiente!.total).toBe(80.50); // la de 6 ya termino
     const dic = porPagar(bcp, [...nov, g("2026-12-13", 80.50, "MP*PRODUCTOS 06/12")], hoy)!;
     expect(dic.proximo).toMatchObject({ consumos: 80.50, total: 280.60 });
+  });
+  it("lo que ocupa la linea: el pago de ahora, el del mes que sigue y las cuotas de despues", () => {
+    // Paga 2000 ahora; de otra compra faltan 5 cuotas de 300, y ya consumio 300 en el periodo nuevo
+    const lista = [g("2026-12-10", 1700), g("2026-12-20", 300, "TIENDA A 01/06"), g("2026-12-28", 300)];
+    const r = porPagar(tarjeta, lista, hoy)!;
+    expect(r.proximo.total).toBe(2000);
+    expect(r.luego).toEqual({ siguiente: 600, despues: 1200 });
+    expect(porPagar(tarjeta, [...lista, g("2026-12-28", 300, "TIENDA A 02/06")], hoy)!.luego).toEqual({ siguiente: 600, despues: 1200 }); // ya registrada: igual
+    expect(porPagar(tarjeta, [], hoy)!.luego).toEqual({ siguiente: 0, despues: 0 });
+    // Periodo aun abierto: al mes que sigue solo pasan las cuotas
+    expect(porPagar(tarjeta, lista.slice(0, 2), new Date(2026, 11, 20))).toMatchObject({ proximo: { total: 2000, abierto: true }, luego: { siguiente: 300, despues: 1200 } });
+  });
+  it("gasto de un mes: compras, cuotas de entonces y, en el mes en curso, las que faltan cargar", () => {
+    const nov = [g("2026-11-13", 80.50, "MP*PRODUCTOS 05/12"), g("2026-11-20", 200.10, "MERCADO P 05/06"), g("2026-11-20", 30, "TIENDA 03/03"), g("2026-11-02", 70, "OTRA 01/06", 2), g("2026-11-08", 50), g("2026-11-09", 900, "PAGO DE TARJETA")];
+    expect(gastoDelMes(1, nov, "2026-11", hoy)).toMatchObject({ total: 360.60, compras: 50, porCargar: 0, cuotas: [{ n: 5, de: 12, quedan: 7, resta: 563.50 }, { n: 5, de: 6 }, { n: 3, de: 3, quedan: 0 }] });
+    expect(gastoDelMes(1, nov, "2026-12", hoy)).toMatchObject({ total: 280.60, compras: 0, porCargar: 280.60, cuotas: [{ n: 6, de: 12 }, { n: 6, de: 6 }] });
+    expect(gastoDelMes(1, nov, "2027-01", new Date(2027, 0, 1)).porCargar).toBe(80.50); // la de 6 termino en diciembre
+    expect(gastoDelMes(1, [...nov, g("2026-12-13", 80.50, "MP*PRODUCTOS 06/12")], "2026-12", hoy)).toMatchObject({ total: 280.60, porCargar: 200.10 }); // sin contar dos veces
+    expect(gastoDelMes(1, nov, "2026-09", hoy)).toEqual({ total: 0, compras: 0, cuotas: [], porCargar: 0 });
+  });
+  it("consumido segun el estado de cuenta: lo utilizado al cierre, menos lo pagado y mas lo nuevo", () => {
+    const t = { Id: 1, Tipo: "C", DiaCorte: 25, DiaPago: 20 };
+    const e = { hasta: "2026-12-25", utilizada: 3000, total: 2000, pagos: [450] };
+    const movs = [g("2026-12-25", 70), g("2026-12-27", 100), g("2026-12-27", 50, "TIENDA 01/06"), g("2026-12-28", 80, "OTRA 05/12"), g("2026-12-28", 40, "AJENA", 2)];
+    const ver = (pagado?: number, dia = hoy) => consumidoSegunEstado(t, movs, e, () => pagado, dia);
+    expect(ver()).toBe(3400);
+    expect(ver(2000)).toBe(1400);
+    expect(ver(450)).toBe(3400); // ese pago ya estaba en el estado
+    expect(ver(undefined, new Date(2027, 0, 22))).toBe(1400); // ya vencio
+    expect(ver(undefined, new Date(2027, 0, 26))).toBeNull(); // falta el estado de enero
   });
   it("no calcula sin fechas ni en debito, y respeta los meses cortos", () => {
     expect(porPagar({ ...tarjeta, DiaPago: null }, [], hoy)).toBeNull();

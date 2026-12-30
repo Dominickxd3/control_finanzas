@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, entra, esDevolucion, esPagoTarjeta, importadosDe, importarSchema, leerEstado, porCorregir, recibidosRegistrados, situacionPagos, sugerirCategoria, type Consumo, type Linea, type SituacionPago } from "@cf/shared";
+import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, entra, esDevolucion, esPagoTarjeta, importadosDe, importarSchema, internosDe, leerEstado, llegaACuentaSuya, porCorregir, recibidosRegistrados, reemplazarFechas, situacionPagos, sugerirCategoria, type Consumo, type Linea, type LineaEstado, type SituacionPago } from "@cf/shared";
 import { CircleCheck, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { esSuNumero, nombreTarjeta, tarjetaDelArchivo } from "@/lib/bancos";
-import { mensajeError, useCategorias, useRefrescar, useTarjetas, useTransacciones } from "@/lib/data";
+import { mensajeError, useCategorias, useRefrescar, useTarjetas, useRegistradas } from "@/lib/data";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
 import { useUI } from "@/lib/ui-store";
@@ -50,7 +50,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   const token = useAuth((s) => s.token);
   const refrescar = useRefrescar();
   const { data: categorias = [] } = useCategorias();
-  const { data: todos } = useTransacciones();
+  const { data: todos } = useRegistradas();
   const { data: tarjetas } = useTarjetas();
   const usada = elegida && (asignada?.tarjeta ?? elegida);
   const tarjeta = usada && (tarjetas?.find((t) => t.Id === usada.Id) ?? usada); // con sus datos al dia
@@ -66,7 +66,39 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   const [yaImportados, setYaImportados] = useState<Transaccion[]>([]);
   /** Movimientos que ya se conocian al leer el archivo */
   const vistos = useRef(new Set<number>());
-  const { importarSolo, setImportarSolo } = useUI();
+  const { importarSolo, setImportarSolo, lineaEstado, setLineaEstado } = useUI();
+  /** Pagos, cierres y Wardadito del archivo: no son gastos, se guardan aparte para relacionarlos con la deuda */
+  const aparte = useRef<{ consumos: Consumo[]; cierres: { hasta: string; total: number }[]; listo: boolean } | null>(null);
+  function anotarPagos({ Id, Tipo }: Tarjeta, quitar = false) {
+    const a = aparte.current;
+    if (!a || (a.listo && !quitar) || Tipo === "B") return;
+    a.listo = !quitar;
+    const { internos, estadosTarjeta, setInternos, setEstadosTarjeta } = useUI.getState();
+    const fechas = a.consumos.map((c) => c.Fecha).sort();
+    const [desde, hasta] = [fechas[0], fechas.at(-1)!];
+    if (Tipo === "C") {
+      const previo = estadosTarjeta[Id] ?? { cierres: [], pagos: [] };
+      const pagos = a.consumos.filter((c) => c.tipo === "abono" && c.Moneda === "PEN" && /\bPAGO\b/.test(c.Descripcion)).map(({ Fecha, Monto }) => ({ Fecha, Monto }));
+      // Un pago puede caer en las fechas de dos estados: solo se reemplaza lo que este archivo cubre
+      setEstadosTarjeta(Id, { pagos: reemplazarFechas(previo.pagos, quitar ? [] : pagos, pagos[0] ? pagos.reduce((m, p) => (p.Fecha < m ? p.Fecha : m), pagos[0].Fecha) : hasta, pagos.reduce((m, p) => (p.Fecha > m ? p.Fecha : m), "")),
+        cierres: [...previo.cierres.filter((c) => !a.cierres.some((n) => n.hasta === c.hasta)), ...(quitar ? [] : a.cierres)] });
+      return;
+    }
+    const nuevos = internosDe(a.consumos);
+    setInternos(Id, reemplazarFechas(internos[Id] ?? [], quitar ? [] : nuevos, desde, hasta));
+    const n = nuevos.filter((m) => m.tipo === "tarjeta").length;
+    if (!quitar && nuevos.length) toast.success("Pagos y Wardadito relacionados", { description: `${contar(n, "pago")} de tarjeta y ${contar(nuevos.length - n, "movimiento")} del Wardadito. No se cuentan como gastos.` });
+  }
+  /** Lo que el archivo dice de la linea, hasta saber de que tarjeta es */
+  const lineaLeida = useRef<LineaEstado | null>(null);
+  function anotarLinea(tarjeta: Tarjeta) {
+    const linea = lineaLeida.current;
+    lineaLeida.current = null;
+    const previa = lineaEstado[tarjeta.Id];
+    if (!linea || tarjeta.Tipo !== "C" || (previa && previa.hasta > linea.hasta)) return;
+    setLineaEstado(tarjeta.Id, linea);
+    if (previa?.hasta !== linea.hasta || previa.utilizada !== linea.utilizada) toast.success("Línea consumida actualizada", { description: `${nombreTarjeta(tarjeta)} · ${formatMoney(linea.utilizada)} al ${formatDate(linea.hasta)}` });
+  }
   /** Por que el modo automatico se detuvo a preguntar */
   const [duda, setDuda] = useState("");
   const [cuadre, setCuadre] = useState<ReturnType<typeof leerEstado>["total"]>(null);
@@ -95,13 +127,23 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     setLeidas(lineas);
     const movimientos = conBilleteras(tarjeta.Id, tarjetas ?? [], base);
     const [a, m] = (mes ?? claveMes(new Date())).split("-").map(Number);
-    const { consumos, ultimos4: leidos, anioSupuesto, saldoAnterior, total: comprobado, periodos: estados } = leerEstado(lineas, new Date(Math.min(new Date(a, m, 0).getTime(), Date.now())), tarjeta.Tipo !== "C");
+    const { consumos: leido, ultimos4: leidos, anioSupuesto, saldoAnterior, total: comprobado, periodos: estados } = leerEstado(lineas, new Date(Math.min(new Date(a, m, 0).getTime(), Date.now())), tarjeta.Tipo !== "C");
+    // Un Plin a su nombre que va a un banco que no tiene en la app si es un gasto
+    const consumos = leido.map((c) => (c.interno === "propio" && c.sale && /^(?:PLIN|YAPE|BIM)-/.test(c.Descripcion) && !llegaACuentaSuya(c.Descripcion, tarjeta.Id, tarjetas ?? []) ? { ...c, tipo: "compra" as const, interno: undefined } : c));
     setSinAnio(anioSupuesto ? { lineas, mes: mes ?? "" } : null);
+    aparte.current = consumos.length ? { consumos, cierres: estados.flatMap((e) => (e.total ? [{ hasta: e.hasta, total: e.total.banco }] : [])), listo: false } : null;
+    lineaLeida.current = estados[0]?.linea ?? null;
+    // Con su numero no hay duda de que es suya; si no, espera a que se confirme al registrar
+    if (leidos && tarjeta.Ultimos4 && esSuNumero(tarjeta, leidos)) { anotarLinea(tarjeta); if (consumos.length) anotarPagos(tarjeta); }
     setVacio(consumos.length === 0);
     if (!consumos.length) return;
     const repetidos = new Map([...coincidencias(consumos, base), ...recibidosRegistrados(consumos, tarjeta.Tipo === "C" ? base.filter(esDevolucion) : base)]);
     const importados = importadosDe(consumos, base);
     setYaImportados(importados);
+    // Lo registrado antes de guardar la hora la toma de este archivo
+    void completarHoras([...repetidos].flatMap(([i, m]) => (consumos[i].Hora && !m.Hora && m.Fecha.slice(0, 10) === consumos[i].Fecha ? [{ Id: m.Id, Hora: consumos[i].Hora }] : [])));
+    // Las cuentas no traen su numero de tarjeta: es suyo si sus gastos ya entraron aqui con este archivo
+    if (importados.some((m) => conBilleteras(tarjeta.Id, tarjetas ?? [], [m])[0].TarjetaId === tarjeta.Id)) anotarPagos(tarjeta);
     vistos.current = new Set(base.map((m) => m.Id));
     const varios = estados.length > 1;
     // En una cuenta, pagar la tarjeta no es un gasto: ya lo son sus consumos
@@ -155,6 +197,18 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     setDuda(motivo);
     if (motivo) return setFilas(nuevas);
     void guardar(marcadas, nuevas.length - marcadas.length, tarjeta, nuevas).then((ok) => !ok && setFilas((l) => l ?? nuevas));
+  }
+
+  async function completarHoras(Horas: { Id: number; Hora: string }[]) {
+    try {
+      let n = 0;
+      for (let i = 0; i < Horas.length; i += 1000) n += (await apiRequest<{ anotadas: number }>("/transacciones/horas", { method: "POST", body: { Horas: Horas.slice(i, i + 1000) }, token })).anotadas;
+      if (!n) return;
+      await refrescar("transacciones");
+      toast.success(`Hora agregada a ${contar(n, "movimiento")}`);
+    } catch (e) {
+      toast.error(mensajeError(e, "No se pudo agregar la hora"));
+    }
   }
 
   const cambiar = (id: number, dato: Partial<Fila>) => setFilas((l) => l && l.map((f) => (f.id === id ? { ...f, ...dato } : f)));
@@ -214,6 +268,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
       await porGrupos("/transacciones/retirar", lista.map((m) => m.Id));
       toast.success("Importación retirada", { description: resumen(lista) });
       const fuera = new Set(lista.map((m) => m.Id));
+      for (const t of tarjetas ?? []) if (lista.some((m) => m.TarjetaId === t.Id)) anotarPagos(t, true);
       if (tarjeta && leidas.length) recibir(leidas, sinAnio?.mes || undefined, tarjeta, todos?.filter((m) => !fuera.has(m.Id)));
     } catch (e) {
       toast.error(mensajeError(e, "No se pudo retirar"));
@@ -234,6 +289,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
       await porGrupos("/transacciones/mover", enOtra.map((m) => m.Id), { TarjetaId: tarjeta.Id });
       toast.success(`Gastos pasados a ${nombreTarjeta(tarjeta)}`, { description: resumen(enOtra) });
       const movidos = new Set(enOtra.map((m) => m.Id));
+      for (const t of tarjetas ?? []) if (enOtra.some((m) => m.TarjetaId === t.Id)) anotarPagos(t, true);
       recibir(leidas, sinAnio?.mes || undefined, tarjeta, todos?.map((m) => (movidos.has(m.Id) ? { ...m, TarjetaId: tarjeta.Id } : m)));
     } catch (e) {
       toast.error(mensajeError(e, "No se pudieron pasar"));
@@ -270,7 +326,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     const envioPor = Array.from({ length: Math.ceil(nuevos.length / 1000) }, (_, i) => nuevos.slice(i * 1000, (i + 1) * 1000));
     const envios = envioPor.map((g) => validar(importarSchema, {
       TarjetaId: tarjeta.Id,
-      Movimientos: g.map((f) => ({ CategoriaId: Number(f.categoriaId), Monto: seDevolvio(f) ? -Number(f.monto) : Number(f.monto), Fecha: f.Fecha, Descripcion: f.Descripcion,
+      Movimientos: g.map((f) => ({ CategoriaId: Number(f.categoriaId), Monto: seDevolvio(f) ? -Number(f.monto) : Number(f.monto), Fecha: f.Fecha, Descripcion: f.Descripcion, ...(f.Hora ? { Hora: f.Hora } : {}),
         // Lo que se pago con Yape queda como Yape, no como la cuenta de donde salio
         ...(f.billetera?.uso === "gasto" ? { TarjetaId: f.billetera.billetera.Id } : {}) })),
     }));
@@ -309,6 +365,8 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
         if (i < envios.length - 1) setFilas((l) => l && l.map((f) => (guardados.has(f.id) ? { ...f, elegido: false, propuesto: false, repetido: true } : f)));
       }
       await refrescar("transacciones");
+      anotarLinea(tarjeta);
+      anotarPagos(tarjeta);
       const hecho = grupos(elegidas);
       const recibido = hecho.ingresos.length + hecho.devueltos.length;
       const cuenta = (n: number, como: string) => (n ? [`${contar(n, "gasto")} ${como}${n === 1 ? "" : "s"}`] : []);

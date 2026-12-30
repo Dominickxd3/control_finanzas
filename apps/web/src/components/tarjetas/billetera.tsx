@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { normalizar, nombreTarjeta } from "@/lib/bancos";
-import { mensajeError, useRefrescar, useTransacciones } from "@/lib/data";
+import { mensajeError, useRefrescar, useRegistradas } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
 import { BILLETERAS } from "@/lib/billeteras";
 import type { Tarjeta } from "@/lib/types";
@@ -45,7 +45,7 @@ function useGuardar() {
 
 /** Cuanto queda en la billetera o de que tarjeta sale el dinero. */
 export function SaldoBilletera({ t, tarjetas, onEdit }: { t: Tarjeta; tarjetas: Tarjeta[]; onEdit: (t: Tarjeta) => void }) {
-  const { data: movimientos } = useTransacciones();
+  const { data: movimientos } = useRegistradas();
   const { guardando, guardar } = useGuardar();
   const [abierto, setAbierto] = useState(false);
   const [monto, setMonto] = useState("");
@@ -125,7 +125,7 @@ export function BilleteraForm({ billetera, tarjetas, onCerrar }: Props) {
 }
 
 function Formulario({ actual, tarjetas, onCerrar }: { actual: Tarjeta | null; tarjetas: Tarjeta[]; onCerrar: () => void }) {
-  const { data: movimientos = [] } = useTransacciones();
+  const { data: movimientos = [] } = useRegistradas();
   const { guardando, guardar } = useGuardar();
   const { gastado, saldo } = actual ? saldoBilletera(actual, movimientos) : { gastado: 0, saldo: null };
   const [nombre, setNombre] = useState(actual?.Banco ?? "");

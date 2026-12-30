@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billeteraDelConsumo, calcularAvisos, coincidencias, conBilleteras, importadosDe, importarSchema, recibidosRegistrados, transaccionSchema, leerEstado, lineasDeTabla, saldoBilletera, tarjetaSchema, type Linea } from "./index.js";
+import { formatHora, leerHora, billeteraDelConsumo, calcularAvisos, coincidencias, conBilleteras, importadosDe, importarSchema, recibidosRegistrados, transaccionSchema, leerEstado, lineasDeTabla, saldoBilletera, tarjetaSchema, type Linea } from "./index.js";
 
 const mov = (Monto: number, TarjetaId: number | null, Tipo = "G", Fecha = "2026-12-10") => ({ Monto, TarjetaId, Fecha, Descripcion: "x", categoria: { Tipo } });
 
@@ -96,6 +96,12 @@ describe("estado de cuenta de una cuenta o billetera", () => {
       ["2026-12-10", "WONG", 30, "compra"], ["2026-12-11", "ANA", 50, "abono"],
     ]);
     expect(leer(lineasDeTabla([["WONG", "10/12/2026", 30]]))).toEqual([["2026-12-10", "WONG", 30, "compra"]]);
+    // La hora, como texto, como fecha o como numero de Excel; a las 0:00 solo se puso el dia
+    const horas = ["10/12/2026 13:05:09", "10/12/2026 9:07 p. m.", new Date(Date.UTC(2026, 11, 10, 8, 30)), 46366 + 13 / 24, "10/12/2026 00:00:00", "10/12/2026"];
+    const conHora = leerEstado(lineasDeTabla([["Fecha", "Descripción", "Monto"], ...horas.map((f) => [f, "WONG", 30])]), new Date(2026, 11, 20), true).consumos;
+    expect(conHora.map((c) => [c.Fecha, c.Hora, c.Descripcion])).toEqual(["13:05", "21:07", "08:30", "13:00", undefined, undefined].map((h) => ["2026-12-10", h, "WONG"]));
+    expect(["12:05 AM", "12:05 PM", "25:10", "1:20 p. m."].map(leerHora)).toEqual(["00:05", "12:05", undefined, "13:20"]);
+    expect(["00:05", "12:05", "13:20"].map(formatHora)).toEqual(["12:05 a. m.", "12:05 p. m.", "1:20 p. m."]);
   });
 
   it("reconoce la billetera que nombra el banco: gasto o recarga", () => {

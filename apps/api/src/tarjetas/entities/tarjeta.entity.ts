@@ -1,6 +1,9 @@
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
+/** Se guarda como '1111,2222' */
+const listaTransformer = { to: (v?: string[] | null) => (v?.length ? v.join(',') : null), from: (v?: string | null) => (v ? v.split(',') : []) };
+
 @Entity('Tarjetas')
 export class Tarjeta {
   @PrimaryGeneratedColumn()
@@ -45,9 +48,10 @@ export class Tarjeta {
   Fondos?: number | null;
 
   /** Los que tuvo antes de renovarla. Tambien aparte: puede faltar 012_numeros_anteriores.sql */
-  @Column({
-    type: 'varchar', length: 100, nullable: true, select: false, insert: false,
-    transformer: { to: (v?: string[] | null) => (v?.length ? v.join(',') : null), from: (v?: string | null) => (v ? v.split(',') : []) },
-  })
+  @Column({ type: 'varchar', length: 100, nullable: true, select: false, insert: false, transformer: listaTransformer })
   NumerosAnteriores?: string[] | null;
+
+  /** Debito: finales de su cuenta de ahorros. Puede faltar 015_cuenta_ahorros.sql */
+  @Column({ type: 'varchar', length: 100, nullable: true, select: false, insert: false, transformer: listaTransformer })
+  Cuentas?: string[] | null;
 }

@@ -17,10 +17,11 @@ import { useReabrir } from "@/lib/borrador";
 import { TransaccionForm } from "@/components/transacciones/transaccion-form";
 import { Grafico } from "@/components/charts/lazy";
 import { apiRequest } from "@/lib/api";
+import { dibujoDe } from "@/lib/categorias";
 import { confirmar } from "@/lib/confirmar";
 import { useAuth } from "@/lib/auth";
 import { mensajeError, useCategorias, useMetas, usePlanMensual, useRefrescar, useTarjetas, useTransacciones } from "@/lib/data";
-import { formatDate, formatMoney, parseDate } from "@/lib/format";
+import { formatDate, formatHora, formatMoney, parseDate } from "@/lib/format";
 import { variacion, rango } from "@/lib/periodo";
 import { limiteGasto } from "@/lib/plan";
 import { useUI, type Periodo } from "@/lib/ui-store";
@@ -297,14 +298,14 @@ export default function Inicio() {
                         <tr key={t.Id} className="entra h-14" style={{ "--i": i } as CSSProperties}>
                           <td className="pr-4">
                             <div className="flex items-center gap-3">
-                              <IconoCategoria categoria={t.categoria} />
+                              <IconoCategoria categoria={t.categoria} dibujo={dibujoDe(t, tarjetas ?? [])} />
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-medium">{nombre}</p>
-                                <p className="t-nota truncate text-muted-foreground">{t.categoria?.Nombre}</p>
+                                <p className="t-nota truncate text-muted-foreground">{t.Motivo && `${t.Motivo} · `}{t.categoria?.Nombre}</p>
                               </div>
                             </div>
                           </td>
-                          <td className="t-nota hidden text-muted-foreground md:table-cell">{formatDate(t.Fecha)}</td>
+                          <td className="t-nota hidden text-muted-foreground md:table-cell">{formatDate(t.Fecha)}{t.Hora && <p className="text-xs">{formatHora(t.Hora)}</p>}</td>
                           <td className={`text-right text-sm font-medium tabular-nums ${ingreso ? "text-positivo" : ""}`}>
                             {ingreso ? "+" : "-"}
                             {formatMoney(Math.abs(t.Monto))}
