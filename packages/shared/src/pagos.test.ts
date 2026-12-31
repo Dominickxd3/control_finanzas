@@ -34,6 +34,16 @@ describe("por pagar", () => {
     const dic = porPagar(bcp, [...nov, g("2026-12-13", 80.50, "MP*PRODUCTOS 06/12")], hoy)!;
     expect(dic.proximo).toMatchObject({ consumos: 80.50, total: 280.60 });
   });
+  it("con el estado subido usa el cierre y el total del banco", () => {
+    const cierres = [{ hasta: "2026-12-27", total: 330 }];
+    // La del 25 de noviembre entro en este estado; la del 26 de diciembre la cobrara el siguiente
+    const lista = [g("2026-11-25", 10), g("2026-12-10", 316), g("2026-12-27", 14, "SEGURO"), g("2026-12-28", 5), g("2026-12-26", 90, "PAGO DE TARJETA"), g("2026-12-28", 60, "PAGO DE TARJETA")];
+    const r = porPagar(tarjeta, lista, hoy, cierres)!;
+    expect(r.proximo).toMatchObject({ total: 330, delBanco: true, cierre: new Date(2026, 11, 27), vence: new Date(2027, 0, 12), pagado: 60 }); // lo de antes del cierre ya esta descontado
+    expect(r.siguiente).toMatchObject({ total: 5, delBanco: false, desde: new Date(2026, 11, 28) });
+    expect(porPagar(tarjeta, [...lista, g("2026-12-26", 40)], hoy, cierres)!).toMatchObject({ proximo: { total: 330 }, siguiente: { total: 45 }, tarde: 40 });
+    expect(porPagar(tarjeta, [...lista, g("2026-12-05", 40)], hoy, cierres)!.siguiente!.total).toBe(5); // lo antiguo que no cuadra no se arrastra
+  });
   it("lo que ocupa la linea: el pago de ahora, el del mes que sigue y las cuotas de despues", () => {
     // Paga 2000 ahora; de otra compra faltan 5 cuotas de 300, y ya consumio 300 en el periodo nuevo
     const lista = [g("2026-12-10", 1700), g("2026-12-20", 300, "TIENDA A 01/06"), g("2026-12-28", 300)];
@@ -69,5 +79,22 @@ describe("por pagar", () => {
     expect(porPagar({ ...tarjeta, Tipo: "D" }, [], hoy)).toBeNull();
     const r = porPagar({ ...tarjeta, DiaCorte: 31, DiaPago: 20 }, [g("2027-02-28", 5), g("2027-03-01", 60)], new Date(2027, 2, 5))!;
     expect(r).toMatchObject({ proximo: { total: 5, cierre: new Date(2027, 1, 28), vence: new Date(2027, 2, 20) }, siguiente: { total: 60 } });
+  });
+});
+
+describe("compras que el banco cobra en el estado siguiente", () => {
+  const visa = { Id: 1, Tipo: "C", DiaCorte: 25, DiaPago: 20 };
+  const c = (Fecha: string, Monto: number, Descripcion = "TIENDA", Hora: string | null = null) => ({ Fecha, Monto, Descripcion, Hora, TarjetaId: 1, categoria: { Tipo: "G" } });
+  const hoy = new Date(2026, 11, 31);
+  const recientes = [c("2026-11-10", 200), c("2026-11-24", 50), c("2026-11-25", 4), c("2026-11-25", 7, "SEGURO DE DESGRAVAMEN"), c("2026-12-10", 300), c("2026-12-23", 90), c("2026-12-23", 30, "OTRA", "19:00"), c("2026-12-26", 11)];
+  // El de diciembre cobro los 4 de noviembre y dejo para enero los 30 y los 11
+  const cierres = [{ hasta: "2026-12-27", total: 394 }, { hasta: "2026-11-25", total: 257 }];
+  it("cuadra al centimo contando lo que quedo del mes anterior", () => {
+    expect(porPagar(visa, recientes, hoy, cierres)?.tarde).toBe(41);
+  });
+  it("un descuadre antiguo no se arrastra hasta hoy", () => {
+    const viejos = [c("2026-09-10", 900), c("2026-09-22", 150, "CUOTA 04/06"), c("2026-09-26", 60), c("2026-10-10", 100), c("2026-10-23", 65)];
+    const antes = [{ hasta: "2026-09-27", total: 100 }, { hasta: "2026-10-25", total: 95 }];
+    expect(porPagar(visa, [...viejos, ...recientes], hoy, [...cierres, ...antes])?.tarde).toBe(41);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billeteraDelConsumo, coincidencias, cuotaDeCompra, importadosDe, leerBoleta, leerEstado, porCorregir, situacionPagos, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
+import { billeteraDelConsumo, coincidencias, conOtroMedio, cuotaDeCompra, importadosDe, leerBoleta, leerEstado, porCorregir, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
 
 const hoy = new Date(2026, 11, 29);
 /** "texto@x" separados por | ; sin @ es una sola pieza */
@@ -47,7 +47,7 @@ describe("estado de cuenta", () => {
     expect(leer("12/12/2026", "20/10/2026 SAGA 2/6 50.00")[0].Fecha).toBe("2026-11-20"); // tras el corte: mes anterior
   });
   it("BCP: suma las cuotas una vez, incluye el seguro sin fecha y reconoce el pago del saldo anterior", () => {
-    const { consumos, saldoAnterior, total } = leerEstado([
+    const { consumos, total } = leerEstado([
       "Ciclo de Facturación", "Número de tarjeta Del Al (día de cierre)", "4000-00XX-XXXX-1234 26/10/26 25/11/26", "Fecha límite de pago", "22/12/26",
       "Fecha@50|Soles@740|Dólares@830", "SALDO ANTERIOR@300|500.00@730", "10Nov@50|10Nov@100|PAGO BANCA MOVIL@300|PAGO@600|500.00-@735", "26Oct@50|23Oct@100|TIENDA UNO LIMA PE@300|CONSUMO@600|65.00@730",
       "25Nov@50|25Nov@100|CUOTA DEL MES@300|CARGO@600|280.60@730", "FECHA DE COBRO DE MEMBRESIA: 25/05/2027 - MONTO S/ 170.00 - PERIODO Del 01/05/2026 al 30/04/2027",
@@ -59,7 +59,6 @@ describe("estado de cuenta", () => {
       ["2026-11-13", "COMERCIO A 05/12", 80.50, "compra", "5/12"], ["2026-11-20", "COMERCIO B 05/06", 200.10, "compra", "5/6"],
       ["2026-11-25", "GASTO MENSUAL POR SEGURO DE DESGRAVAMEN", 7.85, "cargo", null],
     ]);
-    expect([...situacionPagos(consumos, [], 1, saldoAnterior)]).toEqual([[0, "anterior"]]);
     expect(total).toEqual({ banco: 353.45, leido: 353.45, coincide: true });
   });
   it("cuenta de ahorros BCP: varios meses en un PDF, cada uno con su anio y su total", () => {
@@ -81,7 +80,7 @@ describe("estado de cuenta", () => {
   });
   it("tarjeta BCP: varios ciclos, montos sin cero, cargos en dolares y saldo a favor", () => {
     const ciclo = (rango: string, ...filas: string[]) => ["Número de tarjeta Del Al (día de cierre)", `4000-00XX-XXXX-1234@451|${rango}@543`, "Soles@475|Dólares@531", ...filas];
-    const { consumos, saldoAnterior, periodos } = leerEstado([
+    const { consumos, periodos } = leerEstado([
       ...ciclo("28/09/26 25/10/26", "SALDO ANTERIOR@204|64.96@485", "01Oct@81|01Oct@122|PAGO BANCA MOVIL@213|PAGO@408|64.96-@490", "02Oct@81|01Oct@122|BODEGA LIMA PE@317|CONSUMO@422|3.00@485", "16Oct@81|16Oct@122|REG. SEGURO DE DESGRAVAMEN@286|DEVOLUCION@435|.15-@490", "MONTO TOTAL FACTURADO@300|2.85@485"),
       ...ciclo("26/08/26 27/09/26", "SALDO ANTERIOR@204|100.00@485", "31Ago@81|31Ago@122|PAGO BANCA MOVIL@213|PAGO@408|150.00-@490", "01Set@81|01Set@122|SALDO A FAVOR DIRIGIDO A DEUDA CUOTAS@300|CARGO@413|50.00@485", "02Set@81|01Set@122|TIENDA UNO LIMA PE@317|CONSUMO@422|64.00@485",
         "INTERESES@181|.12@531", "GASTO MENSUAL POR SEGURO DE DESGRAVAMEN@300|.96@485", "MONTO TOTAL FACTURADO@300|64.96@485|.12@531", "01Set@81|01Set@122|PREPAGO CREDITO E@200|50.00@420"),
@@ -91,8 +90,6 @@ describe("estado de cuenta", () => {
       ["2026-08-31", 150, "PEN", "abono"], ["2026-09-01", 64, "PEN", "compra"], ["2026-09-27", 0.12, "USD", "cargo"], ["2026-09-27", 0.96, "PEN", "cargo"],
     ]);
     expect(periodos.map((p) => p.total?.coincide)).toEqual([true, true]);
-    // El pago de octubre cubre setiembre, que esta en la lista: no se resta otra vez
-    expect([...situacionPagos(consumos, [], 1, saldoAnterior, periodos.at(-1)!.hasta)]).toEqual([[3, "anterior"], [0, "incluido"]]);
   });
   it("un movimiento importado de otro mes no hace parecer repetido ni corrige al nuevo", () => {
     const nuevos = leerEstado(["Fecha de corte: 30/11/2026", "01/11/2026 PAGO YAPE A 191002 1.00", "02/11/2026 TAMBO 5.00", "30/11/2026 PAGO YAPE A 191003 1.00"].map(l), hoy, true).consumos;
@@ -102,6 +99,19 @@ describe("estado de cuenta", () => {
     expect(coincidencias(nuevos, [g("almuerzo", "2026-10-31", 1)]).size).toBe(1); // lo anotado a mano si puede diferir en dias
     const cats = [{ Nombre: "Ocio", Tipo: "G" }, { Nombre: "Otros gastos", Tipo: "G" }];
     expect(["PAGO YAPE A 191001", "PAGO YAPE A 191009"].map((d) => sugerirCategoria(d, cats, antes)?.Nombre)).toEqual(["Ocio", "Otros gastos"]);
+  });
+  it("lo pagado con otro medio no hace parecer repetida una compra con la tarjeta", () => {
+    const { consumos } = leerEstado(["12/12/2026 BODEGA DEMO 4.00", "13/12/2026 FERRETERIA UNO 9.00"].map(l), hoy);
+    const tarjetas = [{ Id: 1, Tipo: "C" }, { Id: 2, Tipo: "C" }, { Id: 4, Tipo: "D" }, { Id: 5, Tipo: "B", VinculadaId: 4 }];
+    const g = (Descripcion: string | null, TarjetaId: number | null, Monto = 4) => ({ Descripcion, TarjetaId, Monto, Fecha: "2026-12-12", categoria: { Tipo: "G" } });
+    const halla = (m: ReturnType<typeof g>, en = 1) => coincidencias(consumos, [m], (i, x) => conOtroMedio(consumos[i].Descripcion, en, x, tarjetas)).size;
+    expect([halla(g("ANA PRU", 5)), halla(g("BODEGA DEMO", 5)), halla(g("BOTICA DOS", 2, 9))]).toEqual([0, 0, 0]);
+    expect([halla(g("almuerzo", null)), halla(g("almuerzo", 1)), halla(g("FERRETERIA UNO", 2, 9)), halla(g("ANA PRU", 5), 4)]).toEqual([1, 1, 1, 1]);
+  });
+  it("no corrige una compra del estado anterior con otra del mismo comercio", () => {
+    const { consumos } = leerEstado(["25/11/2026 TAMBO SUR 5.00", "28/11/2026 WONG 9.00"].map(l), hoy);
+    const g = (Fecha: string) => [{ Descripcion: "TAMBO NORTE", Fecha, Monto: 19, TarjetaId: 1, categoria: { Tipo: "G" } }];
+    expect([porCorregir(consumos, g("2026-11-23"), 1).size, porCorregir(consumos, g("2026-11-26"), 1).size]).toEqual([0, 1]);
   });
   it("reconoce lo que entro con el mismo archivo, no lo anotado a mano", () => {
     const { consumos } = leerEstado(["Fecha@50|Detalle@200|Soles@400|Dólares@500", "12DIC@50|SPOTIFY@200|7.50@500", "12DIC@50|TAMBO@200|8.00@400", "12DIC@50|TAMBO@200|8.00@400", "13DIC@50|METRO@200|9.00@400"].map(l), hoy);
@@ -147,19 +157,6 @@ describe("estado de cuenta", () => {
     expect(leer("Próximo corte 12/03/2026", "Último día de pago 08/03/2025", "03 FEB WONG 20.00")).toEqual([["2025-02-03"], false]);
     expect(leer("03 FEB WONG 20.00")).toEqual([["2026-02-03"], true]);
     expect(leer("03/02/2025 WONG 20.00")).toEqual([["2025-02-03"], false]);
-  });
-  it("resta el pago de consumos anteriores y no cuenta dos veces el que ya esta en la lista", () => {
-    const { consumos } = leerEstado([
-      "28NOV PAGO DE TARJETA IO 150.40-", "22DIC PAGO DE TARJETA IO 90.80-", "01DIC PEDIDOSYA 36.20", "02DIC UBER 5.90", "06DIC UBER 14.40",
-      "12DIC UBER 6.80", "13DIC UBER 8.50", "15DIC UBER 14.00", "19DIC UBER 5.00", "22DIC UBER 16.30", "24DIC UBER 11.20",
-    ].map(l), hoy);
-    const de = (mov: Parameters<typeof situacionPagos>[1]) => [...situacionPagos(consumos, mov, 1).values()];
-    const g = (Fecha: string, Monto: number, Descripcion: string) => ({ Fecha, Monto, Descripcion, TarjetaId: 1, categoria: { Tipo: "G" } });
-    expect(de([])).toEqual(["anterior", "incluido"]);
-    expect(de([g("2026-11-28", 150.40, "PAGO DE TARJETA IO")])).toEqual(["registrado", "incluido"]);
-    expect(de([g("2026-11-10", 150.40, "WONG")])).toEqual(["revisar", "incluido"]);
-    const otro = leerEstado(["01DIC WONG 30.00", "10DIC PAGO DE TARJETA 50.00-", "11DIC DEVOLUCION WONG 5.00-"].map(l), hoy).consumos;
-    expect([...situacionPagos(otro, [], 1)]).toEqual([[1, "revisar"]]);
   });
   it("usa las columnas: dolares, abonos y nunca el saldo", () => {
     const uno = leerEstado(["Fecha@50|Detalle@200|Soles@400|Dólares@500", "12DIC@50|SPOTIFY@200|7.50@500", "12DIC@50|TAMBO@200|8.00@400"].map(l), hoy);

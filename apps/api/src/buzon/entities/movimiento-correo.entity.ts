@@ -10,7 +10,7 @@ export class MovimientoCorreo {
   @Column({ type: 'int' })
   UsuarioId: number;
 
-  /** SHA-256 del Message-ID */
+  /** SHA-256 del Message-ID; 'manual-...' si lo anoto la persona. En ese caso Detalle dice "cuenta>tarjeta" con sus Id */
   @Column({ type: 'char', length: 64, select: false })
   MensajeId: string;
 

@@ -18,16 +18,17 @@ export function useAvisos() {
   const sonados = useUI((s) => s.avisosSonados);
   const sonaron = useUI((s) => s.sonaronAvisos);
   const pagos = usePagosHechos();
+  const estados = useUI((s) => s.estadosTarjeta);
   const dia = new Date().toDateString(); // al cambiar el dia se recalcula
 
   const avisos = useMemo(
     () => [
       ...(administracion?.usuarios ?? []).filter((u) => u.Estado === "P").map((u): Aviso => ({
-        id: `acceso:${u.Id}`, tipo: "acceso", tono: "alerta", titulo: "Nueva solicitud de acceso", detalle: `${u.Nombre} quiere ingresar. Acéptela o rechácela.`, a: "/accesos",
+        id: `acceso:${u.Id}`, tipo: "acceso", tono: "alerta", titulo: "Nueva solicitud de acceso", detalle: `${u.Nombre} quiere ingresar.`, a: "/accesos",
       })),
-      ...calcularAvisos({ transacciones, metas, tarjetas, plan, pagos }, new Date(dia)),
+      ...calcularAvisos({ transacciones, metas, tarjetas, plan, pagos, estados }, new Date(dia)),
     ],
-    [administracion, transacciones, metas, tarjetas, plan, pagos, dia],
+    [administracion, transacciones, metas, tarjetas, plan, pagos, estados, dia],
   );
   const clave = (id: string) => `${usuario}:${id}`;
   const nuevos = avisos.filter((a) => !leidos.includes(clave(a.id)));

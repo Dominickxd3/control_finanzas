@@ -5,7 +5,7 @@ import { parseDate, toDateInputValue } from "./formato.js";
 import { esPagoTarjeta } from "./neto.js";
 
 type Tarjeta = { Id: number; Tipo: string; DiaCorte: number | null; DiaPago: number | null };
-type Movimiento = { Descripcion?: string | null; Monto: number; Fecha: string | Date; TarjetaId?: number | null; categoria?: { Tipo: string } | null };
+type Movimiento = { Descripcion?: string | null; Monto: number; Fecha: string | Date; Hora?: string | null; TarjetaId?: number | null; categoria?: { Tipo: string } | null };
 
 export type PeriodoPago = {
   desde: Date;
@@ -17,8 +17,10 @@ export type PeriodoPago = {
   consumos: number;
   /** Cuotas que siguen a las ya registradas y todavia no se importan */
   cuotas: { nombre: string; cuota: string; Monto: number }[];
-  /** consumos + cuotas */
+  /** consumos + cuotas o, si se subio su estado de cuenta, lo que dice el banco */
   total: number;
+  /** El total es el del banco: ya trae descontado lo pagado antes del cierre */
+  delBanco: boolean;
   /** Pagos de esta tarjeta registrados despues del vencimiento anterior */
   pagado: number;
 };
@@ -79,17 +81,28 @@ export function gastoDelMes(tarjetaId: number, movimientos: Movimiento[], mes: s
   return { total: centimos(registrado + porCargar), compras: centimos(registrado - enCuotas), cuotas: [...registradas, ...faltan], porCargar };
 }
 
+/** Cierres leidos de los estados de cuenta: el dia y el total del banco */
+export type CierreLeido = { hasta: string; total: number };
+/** Lo comprado en los ultimos dias antes del cierre puede cobrarse en el estado siguiente */
+const DIAS_TARDE = 5;
+/** Lo que el propio banco carga al cerrar: siempre esta en su estado */
+const CARGO_BANCO = /DESGRAVAMEN|\bCOMISION|\bINTERES(?:ES)?\b|MEMBRESIA/i;
+
 /**
  * El proximo pago y, si ese periodo ya cerro, lo que se va juntando para el siguiente.
+ * El banco no siempre cierra el mismo dia: con el estado subido mandan su cierre y su total.
  * null si no es de credito o le faltan los dias de corte y de pago.
  */
-export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Date): { proximo: PeriodoPago; siguiente: PeriodoPago | null; cuotas: CuotaTarjeta[]; /** Lo que se debe despues del proximo pago: en el mes que sigue y, en cuotas, mas adelante */ luego: { siguiente: number; despues: number } } | null {
+export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Date, cierres: CierreLeido[] = []): { proximo: PeriodoPago; siguiente: PeriodoPago | null; cuotas: CuotaTarjeta[]; /** Lo que se debe despues del proximo pago: en el mes que sigue y, en cuotas, mas adelante */ luego: { siguiente: number; despues: number }; /** Comprado antes del ultimo cierre y no cobrado en su estado */ tarde: number } | null {
   const { DiaCorte: corte, DiaPago: pago } = tarjeta;
   if (tarjeta.Tipo !== "C" || !corte || !pago) return null;
   const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
 
   // Cada periodo se identifica por el mes en que cierra: anio * 12 + mes
+  const leido = (p: number) => cierres.find((c) => c.hasta.startsWith(`${Math.floor(p / 12)}-${String((p % 12) + 1).padStart(2, "0")}`));
   const cierre = (p: number) => {
+    const suyo = leido(p);
+    if (suyo) return parseDate(suyo.hasta);
     const [a, m] = [Math.floor(p / 12), p % 12];
     return new Date(a, m, Math.min(corte, new Date(a, m + 1, 0).getDate()));
   };
@@ -109,13 +122,42 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
 
   const planes = planesDeCuotas(compras);
 
+  const sumar = (lista: typeof compras) => centimos(lista.reduce((s, m) => s + m.Monto, 0));
+  const registrado = (p: number) => sumar(compras.filter((m) => m.periodo === p));
+  /** Cuanto suman las ultimas 0, 1, 2... compras de ese periodo: lo que pudo quedar para el estado siguiente */
+  const ultimas = (p: number): number[] => {
+    if (!leido(p)) return [0];
+    const fin = cierre(p);
+    const desde = new Date(fin.getFullYear(), fin.getMonth(), fin.getDate() - DIAS_TARDE);
+    const orden = (m: (typeof compras)[number]) => `${toDateInputValue(m.fecha)} ${m.Hora ?? ""}`;
+    const lista = compras.filter((m) => m.periodo === p && m.fecha >= desde && !CARGO_BANCO.test(m.Descripcion ?? "") && !(Number(leerCuota(m.Descripcion ?? "")?.split("/")[0]) > 1))
+      .sort((x, y) => orden(y).localeCompare(orden(x)));
+    return lista.reduce((sumas, m) => [...sumas, centimos(sumas.at(-1)! + m.Monto)], [0]);
+  };
+  /**
+   * Lo registrado en ese periodo que el banco no llego a cobrar en su estado: pasa al siguiente.
+   * Se busca que cuadre al centimo, contando lo que ese estado cobro del anterior. Cada mes se calcula por su cuenta: un descuadre antiguo no se arrastra.
+   */
+  const tarde = (p: number): number => {
+    const suyo = leido(p);
+    if (!suyo) return 0;
+    const posibles = ultimas(p);
+    const sobra = centimos(registrado(p) - suyo.total);
+    for (const anterior of ultimas(p - 1)) {
+      const exacto = posibles.find((v) => Math.abs(v - sobra - anterior) < 0.005);
+      if (exacto !== undefined) return exacto;
+    }
+    return sobra > 0 && sobra <= posibles.at(-1)! ? sobra : 0;
+  };
+
   const armar = (p: number): PeriodoPago => {
-    const consumos = centimos(compras.reduce((s, m) => s + (m.periodo === p ? m.Monto : 0), 0));
-    const cuotas = [...planes.values()].filter((c) => c.periodo < p && c.n + p - c.periodo <= c.de)
+    const banco = leido(p);
+    const consumos = banco ? banco.total : centimos(registrado(p) + tarde(p - 1));
+    const cuotas = banco ? [] : [...planes.values()].filter((c) => c.periodo < p && c.n + p - c.periodo <= c.de)
       .map((c) => ({ nombre: c.nombre, cuota: `${c.n + p - c.periodo}/${c.de}`, Monto: c.Monto }));
-    const venceAntes = vence(p - 1);
+    const venceAntes = banco ? cierre(p) : vence(p - 1);
     return {
-      desde: despues(cierre(p - 1)), cierre: cierre(p), vence: vence(p), abierto: cierre(p) >= hoy, consumos, cuotas,
+      desde: despues(cierre(p - 1)), cierre: cierre(p), vence: vence(p), abierto: cierre(p) >= hoy, consumos, cuotas, delBanco: !!banco,
       total: centimos(consumos + cuotas.reduce((s, c) => s + c.Monto, 0)),
       pagado: centimos(propios.reduce((s, m) => s + (m.esPago && m.fecha > venceAntes && m.fecha <= vence(p) ? m.Monto : 0), 0)),
     };
@@ -129,7 +171,7 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
     return { nombre: c.nombre, n, de: c.de, Monto: c.Monto, quedan, resta: centimos(c.Monto * quedan), termina: vence(c.periodo + c.de - c.n) };
   }).filter((c) => c.quedan >= 0).sort((a, b) => a.termina.getTime() - b.termina.getTime());
   const enCuotas = [...planes.values()].reduce((s, c) => s + c.Monto * Math.max(0, c.de - c.n - Math.max(0, actual + 1 - c.periodo)), 0);
-  return { proximo: armar(actual), siguiente: cerrado ? armar(abierto) : null, cuotas, luego: { siguiente: armar(actual + 1).total, despues: centimos(enCuotas) } };
+  return { proximo: armar(actual), siguiente: cerrado ? armar(abierto) : null, cuotas, luego: { siguiente: armar(actual + 1).total, despues: centimos(enCuotas) }, tarde: tarde(abierto - 1) };
 }
 
 /**

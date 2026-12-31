@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Post, Put } from '@nestjs/common';
-import { cuentasSchema, numerosAnterioresSchema, recargaSchema, tarjetaSchema, type CuentasInput, type NumerosAnterioresInput, type RecargaInput, type TarjetaInput } from '@cf/shared';
+import { cambioTarjetaSchema, cuentasSchema, numerosAnterioresSchema, recargaSchema, tarjetaSchema, type CambioTarjetaInput, type CuentasInput, type NumerosAnterioresInput, type RecargaInput, type TarjetaInput } from '@cf/shared';
 import { ZodPipe } from '../common/pipes/zod.pipe';
 import { TarjetasService } from './tarjetas.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -31,6 +31,16 @@ export class TarjetasController {
   @Put(':id/numeros-anteriores')
   numerosAnteriores(@CurrentUser() usuario: Usuario, @Param('id', ParseIntPipe) id: number, @Body(new ZodPipe(numerosAnterioresSchema)) dto: NumerosAnterioresInput) {
     return this.service.numerosAnteriores(usuario.Id, id, dto.Numeros);
+  }
+
+  @Post(':id/cambios')
+  cambiar(@CurrentUser() usuario: Usuario, @Param('id', ParseIntPipe) id: number, @Body(new ZodPipe(cambioTarjetaSchema)) dto: CambioTarjetaInput) {
+    return this.service.cambiar(usuario.Id, id, dto);
+  }
+
+  @Delete(':id/cambios/:cambio')
+  deshacerCambio(@CurrentUser() usuario: Usuario, @Param('id', ParseIntPipe) id: number, @Param('cambio', ParseIntPipe) cambio: number) {
+    return this.service.deshacerCambio(usuario.Id, id, cambio);
   }
 
   @Put(':id/cuentas')

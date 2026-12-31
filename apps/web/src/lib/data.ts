@@ -5,7 +5,7 @@ import { conBilleteras, separarPropios } from "@cf/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { Boleta, Buzon, Categoria, CorreoAvisos, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, Sesion, Tarjeta, Transaccion, Usuario } from "@/lib/types";
+import type { Boleta, Buzon, Categoria, CorreoAvisos, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, Sesion, Tarjeta, Telegram, Transaccion, Usuario } from "@/lib/types";
 
 function useRecurso<T>(clave: string, ruta = `/${clave}`, activo = true) {
   const token = useAuth((s) => s.token);
@@ -24,6 +24,7 @@ export const useSesiones = () => useRecurso<Sesion[]>("sesiones", "/auth/sesione
 export const usePlanMensual = () => useRecurso<PlanMensual>("plan-mensual");
 export const useBoletas = () => useRecurso<Boleta[]>("boletas");
 export const useBuzon = () => useRecurso<Buzon>("buzon");
+export const useTelegram = () => useRecurso<Telegram>("telegram");
 export const useCorreoAvisos = () => useRecurso<CorreoAvisos>("correo-avisos");
 /** Todo lo guardado, tambien lo que se envio a si mismo: para saldos y para no importar dos veces */
 export const useRegistradas = () => useRecurso<Transaccion[]>("transacciones");

@@ -52,8 +52,9 @@ export function BuzonCard() {
 
   return (
     <Card role="region" aria-labelledby="buzon" className="entra gap-4 p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
+      {/* Si no caben al lado del texto, los botones bajan y ocupan el ancho */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-[999_1_17rem] items-center gap-3">
           <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-accent"><Inbox className="size-5" /></span>
           <div className="min-w-0">
             <h2 id="buzon" className="text-base font-semibold">Avisos de su banco</h2>
@@ -67,7 +68,7 @@ export function BuzonCard() {
           </div>
         </div>
         {data?.Disponible ? (
-          <div className="flex gap-2 max-sm:*:flex-1">
+          <div className="flex grow gap-2 *:flex-1">
             {leidos.length > 0 && (
               <Button variant="outline" className="h-11 px-5" disabled={leyendo} onClick={() => void leer()}>
                 {leyendo ? <Loader2 className="animate-spin" /> : <RefreshCw />} Leer ahora

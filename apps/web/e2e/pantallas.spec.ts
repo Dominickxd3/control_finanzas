@@ -38,6 +38,18 @@ function pdf(textos: [number, number, string][]) {
   return { name: "prueba.pdf", mimeType: "application/pdf", buffer: Buffer.from(s, "latin1") };
 }
 
+/** El servidor guarda y quita los pagos que se anotan */
+async function conPagos(page: Page) {
+  const Pagos: Record<string, unknown>[] = [];
+  await page.route("**/api/buzon**", (r) => r.fulfill({ json: { Disponible: false, Direccion: null, Enlace: null, UltimaLectura: null, Error: null, SinLeer: [], Movimientos: [], Pagos } }));
+  await page.route("**/api/buzon/pagos**", (r) => {
+    if (r.request().method() === "POST") Pagos.push({ Id: Pagos.length + 1, ...r.request().postDataJSON() });
+    else Pagos.splice(Pagos.findIndex((p) => String(p.Id) === r.request().url().split("/").pop()), 1);
+    return r.fulfill({ json: { mensaje: "Listo" } });
+  });
+  return Pagos;
+}
+
 async function conSesion(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem("cf_token", "prueba");
@@ -460,7 +472,7 @@ test("gasto con tarjeta: se registra desde el Wallet y suma a lo usado", async (
   await expect(page.getByRole("dialog")).toBeHidden(); // no se vuelve a abrir solo
   await page.goto("/tarjetas");
   await expect(consumo).toContainText("S/ 400.00");
-  await expect(consumo).toContainText(/Disponible\s*S\/.7,600\.00/);
+  await expect(consumo).toContainText(/Le queda para usar\s*S\/.7,600\.00/);
   await expect(consumo).toContainText("5 %");
   await page.waitForTimeout(500);
   await page.screenshot({ path: "test-results/tarjeta-usada.png", fullPage: true });
@@ -469,6 +481,7 @@ test("gasto con tarjeta: se registra desde el Wallet y suma a lo usado", async (
 test("por pagar: cada tarjeta dice cuanto pagar, sus cuotas, y avisa en la campana hasta que se paga", async ({ page }) => {
   await page.clock.install({ time: new Date(2027, 0, 5, 10) }); // 7 dias antes del 12
   await conSesion(page);
+  await conPagos(page);
   const compra = (Id: number, Fecha: string, Monto: number, Descripcion: string, TarjetaId: number) => ({ ...tx(Id, comida, Monto, Descripcion), Fecha: `${Fecha}T00:00:00.000Z`, TarjetaId });
   const base = (DATOS.tarjetas as object[])[3];
   await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [
@@ -492,7 +505,7 @@ test("por pagar: cada tarjeta dice cuanto pagar, sus cuotas, y avisa en la campa
   await campana.click();
   const aviso = page.getByRole("dialog", { name: "Notificaciones" }).getByRole("link", { name: /Próximos pagos/ });
   await expect(aviso).toContainText("S/ 271.50"); // 191.00 + 80.50
-  await expect(aviso).toContainText("•• 1357, S/ 80.50");
+  await expect(aviso).toContainText("•• 1357 · S/ 80.50");
   await aviso.click();
   await expect(page).toHaveURL(/tarjeta=1$/); // abre la que vence primero
   const pago = page.getByRole("region", { name: "Por pagar" });
@@ -521,7 +534,7 @@ test("por pagar: cada tarjeta dice cuanto pagar, sus cuotas, y avisa en la campa
   await expect(pago).toContainText("Complete su día de corte y de pago");
   await page.getByRole("button", { name: /2468/ }).first().click({ position: { x: 60, y: 20 } });
   await pago.getByRole("button", { name: /Ya pagué/ }).click();
-  await pago.getByLabel("¿Cuánto pagó en total?").fill("90.80");
+  await pago.getByLabel("¿Cuánto pagó?").fill("90.80");
   await pago.getByRole("button", { name: "Guardar" }).click();
   await expect(pago).toContainText("S/ 100.20");
   await page.reload(); // se recuerda
@@ -531,12 +544,75 @@ test("por pagar: cada tarjeta dice cuanto pagar, sus cuotas, y avisa en la campa
   await campana.click();
   await expect(page.getByRole("dialog", { name: "Notificaciones" })).toContainText("Su tarjeta vence hoy");
   await page.keyboard.press("Escape");
-  await pago.getByRole("button", { name: /Cambiar lo pagado/ }).click();
-  await pago.getByLabel("¿Cuánto pagó en total?").fill("191.00");
+  await pago.getByRole("button", { name: /Anotar otro pago/ }).click();
+  await expect(pago.getByLabel("¿Cuánto pagó?")).toHaveValue("100.20"); // solo lo que falta
   await pago.getByRole("button", { name: "Guardar" }).click();
   await expect(pago).toContainText("Pagada");
   await campana.click();
   await expect(page.getByRole("dialog", { name: "Notificaciones" })).not.toContainText("Su tarjeta vence");
+  // Si se equivoco, lo quita
+  await page.keyboard.press("Escape");
+  await pago.getByRole("button", { name: "Quitar el pago de S/ 90.80" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Quitar" }).click();
+  await expect(page.getByText("Pago quitado")).toBeVisible();
+  await expect(pago).toContainText(/Ya pagó\s*-S\/.100\.20/);
+});
+
+test("pago de tarjeta: se guarda con su día y su cuenta, y sale en Transacciones sin ser un gasto", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 29, 10));
+  await conSesion(page);
+  const guardados = await conPagos(page);
+  const [debito, , , credito] = DATOS.tarjetas as { Id: number; Tipo: string }[];
+  await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [{ ...debito, Id: 9, Tipo: "D" }, { ...credito, Id: 2, Tipo: "C", Ultimos4: "1357", DiaCorte: 25, DiaPago: 20 }] }));
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [{ ...tx(1, comida, 200, "TIENDA"), Fecha: "2026-12-10T00:00:00.000Z", TarjetaId: 2 }] }));
+  await page.goto("/tarjetas?tarjeta=2");
+  const pago = page.getByRole("region", { name: "Por pagar" });
+  await pago.getByRole("button", { name: "Ya pagué" }).click();
+  await expect(pago.getByLabel("¿Cuánto pagó?")).toHaveValue("200.00");
+  await expect(pago.getByLabel("¿Qué día?")).toHaveValue("2026-12-29");
+  await pago.getByLabel("¿Qué día?").fill("2026-12-28");
+  for (const [ancho, alto] of [[320, 800], [1920, 945]]) {
+    await page.setViewportSize({ width: ancho, height: alto });
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/ya-pague-${ancho}.png`, fullPage: true });
+  }
+  await pago.getByRole("button", { name: "Guardar" }).click();
+  await expect(pago).toContainText("Pagada");
+  await expect(pago.getByRole("list", { name: "Pagos que anotó" })).toContainText(/Pagó el 28 dic con .*S\/.200\.00/);
+  await expect(page.getByText("Pago anotado")).toBeVisible();
+  await expect(pago.getByLabel("¿Cuánto pagó?")).toBeHidden();
+  expect(guardados).toEqual([{ Id: 1, TarjetaId: 2, CuentaId: 9, Fecha: "2026-12-28", Monto: 200 }]);
+  await page.screenshot({ path: "test-results/ya-pague-listo.png", fullPage: true });
+  await page.goto("/transacciones");
+  await expect(page.getByRole("main")).toContainText(/Pagó .*1357/);
+  await expect(page.getByRole("main")).toContainText(/2 movimientos · S\/.-200\.00/); // el total es solo la compra
+  await page.screenshot({ path: "test-results/ya-pague-transacciones.png" });
+});
+
+test("tarjeta: con el estado de cuenta subido, lo que debe es el total del banco", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 29, 10));
+  await conSesion(page);
+  await conPagos(page);
+  const compra = (Id: number, Fecha: string, Monto: number) => ({ ...tx(Id, comida, Monto, "TIENDA"), Fecha: `${Fecha}T00:00:00.000Z`, TarjetaId: 2 });
+  await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [{ ...(DATOS.tarjetas as object[])[3], Id: 2, Ultimos4: "1357", DiaCorte: 25, DiaPago: 20 }] }));
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [compra(1, "2026-12-10", 100), compra(2, "2026-12-26", 40)] }));
+  await page.goto("/tarjetas?tarjeta=2");
+  const pago = page.getByRole("region", { name: "Por pagar" });
+  await expect(pago).toContainText("S/ 100.00"); // sin el estado, lo registrado
+  await page.evaluate(() => {
+    const ui = JSON.parse(localStorage.getItem("cf_ui") ?? '{"state":{},"version":0}');
+    ui.state.estadosTarjeta = { 2: { cierres: [{ hasta: "2026-12-27", total: 108.5 }], pagos: [] } };
+    localStorage.setItem("cf_ui", JSON.stringify(ui));
+  });
+  await page.reload();
+  await expect(pago).toContainText(/Total de su estado al 27 dic\s*S\/.108\.50/);
+  await expect(pago).toContainText(/Va para el pago del 20 feb\s*S\/.31\.50/); // lo que el banco aun no cobraba
+  await page.screenshot({ path: "test-results/total-del-banco.png", fullPage: true });
+  await pago.getByRole("button", { name: /Ya pagué/ }).click();
+  await expect(pago.getByLabel("¿Cuánto pagó?")).toHaveValue("108.50");
+  await pago.getByRole("button", { name: "Guardar" }).click();
+  await expect(pago).toContainText("Pagada");
 });
 
 test("tarjeta: tras el corte muestra lo consumido en el periodo anterior", async ({ page }) => {
@@ -626,7 +702,7 @@ test("importar estado de cuenta: revisa, omite lo repetido y guarda lo marcado",
   await expect(dialogo.getByRole("listitem")).toHaveCount(5);
   await expect(dialogo.getByRole("alert")).toContainText("•• 1111");
   await expect(dialogo.getByLabel("Registrar MERCADO CENTRAL")).not.toBeChecked();
-  await expect(dialogo.getByLabel("Registrar PAGO RECIBIDO GRACIAS")).not.toBeChecked();
+  await expect(dialogo.getByRole("listitem").filter({ hasText: "PAGO RECIBIDO GRACIAS" })).toContainText(/Pago de tarjeta\s*S\/.500\.00/);
   await expect(dialogo.getByLabel("Registrar NETFLIX")).not.toBeChecked();
   await expect(dialogo.getByLabel("Categoría de PLAZA VEA LIMA")).toHaveValue("2");
   await expect(dialogo).toContainText("S/ 55.80 en 2 de 5");
@@ -850,34 +926,49 @@ test("tarjeta predeterminada: se elige en el Wallet y sale al registrar un gasto
   await expect(page.getByRole("button", { name: "Usar como predeterminada" })).toBeVisible();
 });
 
-test("estado de cuenta: resta el pago de consumos anteriores y avisa al guardar", async ({ page }) => {
+test("estado de cuenta: un pago de tarjeta no es un gasto, dice de donde salio y avisa al guardar", async ({ page }) => {
   await conSesion(page);
   const enviados: { Movimientos: { Monto: number }[] }[] = [];
-  await page.route("**/api/transacciones/importar", (r) => { enviados.push(r.request().postDataJSON()); return r.fulfill({ status: 201, json: { guardados: 3 } }); });
-  await page.goto("/tarjetas");
+  await page.route("**/api/transacciones/importar", (r) => { enviados.push(r.request().postDataJSON()); return r.fulfill({ status: 201, json: { guardados: 2 } }); });
+  await page.route("**/api/buzon", (r) => r.fulfill({ json: { Disponible: true, Direccion: null, Enlace: null, UltimaLectura: null, Error: null, SinLeer: [], Anteriores: null, Movimientos: [
+    { Id: 1, Tipo: "T", Fecha: "2024-11-27", Hora: "08:50", Monto: 150.4, Cuenta: "011", Tarjeta: "1111", Detalle: null, TransaccionId: null }] } }));
+  await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [{ Id: 2, Banco: "BCP", Alias: "", Tipo: "C", Ultimos4: "1111", Marca: "VISA", Moneda: "PEN", LineaCredito: 3000, DiaCorte: 25, DiaPago: 12, Cuentas: [], NumerosAnteriores: [] }, { Id: 9, Banco: "BCP", Alias: "", Tipo: "D", Ultimos4: "2222", Marca: "VISA", Moneda: "PEN", Cuentas: ["011"], NumerosAnteriores: [] }] }));
+  await page.goto("/tarjetas?tarjeta=2");
   await page.getByRole("button", { name: "Importar estado de cuenta" }).click();
   const dialogo = page.getByRole("dialog");
   const filas: [string, string, string][] = [["28/11/2024", "PAGO DE TARJETA IO", "150.40-"], ["22/12/2024", "PAGO DE TARJETA IO", "90.80-"], ["01/12/2024", "UBER RIDES", "85.80"], ["19/12/2024", "UBER RIDES", "5.00"]];
   await dialogo.getByLabel("Elegir archivo PDF").setInputFiles(pdf(filas.flatMap(([f, d, m], i) => [[40, 720 - i * 20, f], [120, 720 - i * 20, d], [398, 720 - i * 20, m]] as [number, number, string][])));
-  const pagos = dialogo.getByLabel("Registrar PAGO DE TARJETA IO");
-  await expect(pagos.nth(0)).toBeChecked();
-  await expect(pagos.nth(1)).not.toBeChecked();
-  await expect(dialogo).toContainText("S/ 241.20 en 3 de 4");
+  const pagos = dialogo.getByRole("listitem").filter({ hasText: "PAGO DE TARJETA IO" });
+  await expect(pagos.nth(0)).toContainText(/Salió de BCP •• 2222 el 27 nov.*8:50.*Pago de tarjeta\s*S\/.150\.40/);
+  await expect(pagos.nth(1)).toContainText("Aún no se ve su salida en ninguna cuenta");
+  await expect(pagos.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialogo).toContainText("S/ 90.80 en 2 de 4");
   await expect(dialogo.getByLabel("Monto en soles de UBER RIDES").nth(1)).toHaveValue("5.00");
   await page.waitForTimeout(300);
   await page.screenshot({ path: "test-results/importar-pagos.png" });
-  for (const [n, i] of [["PAGO DE TARJETA IO", 0], ["UBER RIDES", 0], ["UBER RIDES", 1]] as const) await dialogo.getByLabel(`Categoría de ${n}`).nth(i).selectOption("3");
+  for (const [n, i] of [["UBER RIDES", 0], ["UBER RIDES", 1]] as const) await dialogo.getByLabel(`Categoría de ${n}`).nth(i).selectOption("3");
   await dialogo.getByRole("button", { name: "Registrar gastos" }).click();
   const alerta = page.locator("[data-sonner-toast]");
-  await expect(alerta).toContainText("3 gastos registrados");
-  await expect(alerta).toContainText("S/ 241.20");
-  expect(enviados[0].Movimientos.map((m) => m.Monto)).toEqual([150.40, 85.8, 5]);
+  await expect(alerta).toContainText("2 gastos registrados");
+  await expect(alerta).toContainText("S/ 90.80");
+  expect(enviados[0].Movimientos.map((m) => m.Monto)).toEqual([85.8, 5]);
   await page.waitForTimeout(500);
   await page.screenshot({ path: "test-results/alerta.png" });
   await page.setViewportSize({ width: 375, height: 812 });
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await page.waitForTimeout(500);
   await page.screenshot({ path: "test-results/alerta-movil.png" });
+  // En Transacciones cada pago sale una vez: con su cuenta si se conoce
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [{ ...tx(1, comida, 5, "UBER RIDES"), Fecha: "2024-12-19T00:00:00.000Z", TarjetaId: 2 }] }));
+  await page.goto("/transacciones");
+  await page.getByLabel("Año").selectOption("2024");
+  await page.getByLabel("Mes").selectOption("");
+  const filasPago = page.getByRole("row", { name: /Pagó BCP •• 1111/ });
+  await expect(filasPago).toHaveCount(2);
+  await expect(filasPago.nth(0)).toContainText(/22 dic.*-S\/.90\.80/);
+  await expect(filasPago.nth(1)).toContainText(/27 nov.*BCP •• 2222.*-S\/.150\.40/);
+  await page.screenshot({ path: "test-results/pagos-transacciones.png" });
 });
 
 test("transacciones: filtra por mes y recalcula el total", async ({ page }) => {
@@ -1362,7 +1453,7 @@ test("avisos por correo: se activan en Perfil y muestran los fallos", async ({ p
     return r.fulfill({ json: estado });
   });
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto("/perfil");
+  await page.goto("/perfil?ver=conexiones");
   const interruptor = page.getByRole("switch", { name: "Avisos por correo" });
   await expect(page.getByText("Falta conectar la cuenta que enviará los correos.")).toBeVisible();
   await expect(interruptor).toHaveCount(0);
@@ -1683,12 +1774,12 @@ test("wallet: con cuotas tambien se ve lo gastado en los meses pasados", async (
   await expect(movs).toContainText("Últimos movimientos");
   const linea = page.getByRole("region", { name: "Línea de la tarjeta" });
   const cuotas = page.getByRole("region", { name: "Compras en cuotas" });
-  await expect(linea).toContainText("Disponible");
+  await expect(linea).toContainText("Le queda para usar");
   await meses.getByRole("button", { name: /Set|Sep/ }).click();
   await expect(cuotas).toContainText("No hay cuotas registradas en ese mes.");
   await meses.getByRole("button", { name: /Nov/ }).click();
   await expect(linea).toContainText(/Consumido en noviembre\s*S\/.1,280\.90.*Compras del mes\s*S\/.1,200\.40\s*Cuotas\s*S\/.80\.50/);
-  await expect(linea).not.toContainText("Disponible");
+  await expect(linea).not.toContainText("Le queda para usar");
   await expect(cuotas).toContainText(/S\/.80\.50 en noviembre.*Cuota 5 de 12/);
   await page.waitForTimeout(500);
   await page.screenshot({ path: "test-results/mes-tocado.png", fullPage: true });
@@ -1818,16 +1909,39 @@ test("editar una tarjeta de debito: guarda los ultimos digitos de su cuenta", as
   await expect(cuenta).toHaveValue("011");
 });
 
+test("wallet: si faltan las compras de un mes, pide su estado de cuenta en vez de decir que pagó de más", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 31, 10));
+  await conSesion(page);
+  (await conPagos(page)).push({ Id: 1, TarjetaId: 3, CuentaId: 1, Fecha: "2026-12-28", Monto: 500 });
+  const [debito, , credito] = DATOS.tarjetas as object[];
+  await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [debito, { ...credito, LineaCredito: 2500, DiaCorte: 25, DiaPago: 20 }] }));
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [{ ...tx(1, comida, 40, "TIENDA A 01/06"), TarjetaId: 3, Fecha: "2026-11-20T00:00:00.000Z" }] }));
+  await page.goto("/tarjetas?tarjeta=3");
+  await page.getByRole("region", { name: "Gasto por mes" }).getByRole("button", { name: /Dic/ }).click();
+  const linea = page.getByRole("region", { name: "Línea de la tarjeta" });
+  await expect(linea).toContainText(/Cuotas\s*S\/.40\.00.*Pagó el 28.dic\.?\s*-S\/.500\.00.*Falta importar el estado de cuenta de diciembre/);
+  await expect(linea).not.toContainText(/Pagó de más|Debía|Compras del mes/);
+  await expect(page.getByText("Próximo corte")).toHaveCount(0);
+  await expect(page.getByText("Aún no tiene compras de diciembre en la app.")).toBeVisible();
+  for (const [ancho, alto] of [[320, 800], [1920, 945]]) {
+    await page.setViewportSize({ width: ancho, height: alto });
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/mes-sin-estado-${ancho}.png`, fullPage: true });
+  }
+});
+
 test("wallet: la linea cuenta todo lo que se debe, no solo lo del periodo nuevo", async ({ page }) => {
   await page.clock.setFixedTime(new Date(2026, 11, 29, 10));
   await conSesion(page);
+  await conPagos(page);
   const gasto = (Id: number, Fecha: string, Monto: number, Descripcion = "TIENDA") => ({ ...tx(Id, comida, Monto, Descripcion), TarjetaId: 3, Fecha: `${Fecha}T00:00:00.000Z` });
   await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [{ ...(DATOS.tarjetas as object[])[2], LineaCredito: 3500, DiaCorte: 25, DiaPago: 20 }] }));
   await page.route("**/api/transacciones", (r) => r.fulfill({ json: [gasto(1, "2026-12-10", 1700), gasto(2, "2026-12-20", 300, "TIENDA A 01/06")] }));
   await page.goto("/tarjetas?tarjeta=3");
   const linea = page.getByRole("region", { name: "Línea de la tarjeta" });
-  await expect(linea).toContainText(/Consumido\s*S\/.3,500\.00\s*Disponible\s*S\/.0\.00\s*Línea de crédito: S\/.3,500\.00\s*100 %/);
-  await expect(linea).toContainText(/Pagar hasta el 20.ene\.?\s*S\/.2,000\.00\s*Pago de febrero\s*S\/.300\.00\s*Cuotas de más adelante\s*S\/.1,200\.00\s*Disponible cuando pague\s*S\/.2,000\.00/);
+  await expect(linea).toContainText(/Debe en total\s*S\/.3,500\.00\s*Le queda para usar\s*S\/.0\.00\s*Línea de crédito: S\/.3,500\.00\s*100 %/);
+  await expect(linea).toContainText(/Pago del 20 de enero\s*S\/.2,000\.00\s*Pago del 20 de febrero\s*Puede subir hasta el 25 de enero\s*S\/.300\.00\s*Desde marzo, en cuotas\s*S\/.1,200\.00\s*Le quedará cuando pague\s*S\/.2,000\.00/);
   for (const [ancho, alto] of [[320, 800], [1280, 800], [1920, 945]]) {
     await page.setViewportSize({ width: ancho, height: alto });
     await page.waitForTimeout(500);
@@ -1837,8 +1951,9 @@ test("wallet: la linea cuenta todo lo que se debe, no solo lo del periodo nuevo"
   // Al pagar, se libera
   await page.getByRole("button", { name: "Ya pagué" }).click();
   await page.getByRole("button", { name: "Guardar" }).click();
-  await expect(linea).toContainText(/Consumido\s*S\/.1,500\.00\s*Disponible\s*S\/.2,000\.00/);
-  await expect(linea).not.toContainText("Pagar hasta");
+  await expect(linea).toContainText(/Debe en total\s*S\/.1,500\.00\s*Le queda para usar\s*S\/.2,000\.00/);
+  await expect(linea).toContainText(/Pago del 20 de enero\s*Pagado/);
+  await expect(page.getByText("Próximo pago")).toHaveCount(0); // la fecha ya va con su monto
   // Con el estado de cuenta manda la linea utilizada del banco, menos lo pagado y mas lo comprado despues
   await expect(linea.getByRole("button", { name: /Igualar/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Importar estado de cuenta" }).click();
@@ -1852,7 +1967,7 @@ test("wallet: la linea cuenta todo lo que se debe, no solo lo del periodo nuevo"
   await page.unroute("**/api/transacciones");
   await page.route("**/api/transacciones", (r) => r.fulfill({ json: [gasto(1, "2026-12-10", 1700), gasto(2, "2026-12-20", 300, "TIENDA A 01/06"), gasto(3, "2026-12-28", 100)] }));
   await page.reload();
-  await expect(linea).toContainText(/Consumido\s*S\/.2,000\.50\s*Disponible\s*S\/.1,499\.50.*Otros, según su banco\s*S\/.400\.50.*Según su estado de cuenta del 25.dic/);
+  await expect(linea).toContainText(/Debe en total\s*S\/.2,000\.50\s*Le queda para usar\s*S\/.1,499\.50.*Otros, según su banco\s*S\/.400\.50.*Según su estado de cuenta del 25.dic/);
   for (const [ancho, alto] of [[320, 800], [1920, 945]]) {
     await page.setViewportSize({ width: ancho, height: alto });
     await page.waitForTimeout(300);
@@ -1885,7 +2000,7 @@ test("avisos del banco: direccion propia, confirmacion, y el pago leido por corr
     ], Anteriores: { Nuevos: 40, Repetidos: 2, Gastos: 12, YaRegistrados: 25, SinComprobar: 0, Error: null }, SinLeer: [{ Asunto: "Aviso de prueba", Fecha: new Date().toISOString() }] };
     return r.fulfill({ json: buzon });
   });
-  await page.goto("/perfil");
+  await page.goto("/perfil?ver=conexiones");
   const tarjeta = page.getByRole("region", { name: "Avisos de su banco" });
   await expect(tarjeta).toContainText("Falta conectar el correo de la app.");
   await expect(tarjeta.getByRole("button", { name: "Leer ahora" })).toHaveCount(0);
@@ -2012,6 +2127,8 @@ test("mi perfil: nombre, contrasena, sesiones y preferencias", async ({ page }) 
   await expect(page.getByText("Contraseña cambiada")).toBeVisible();
   expect(enviados).toEqual([{ Nombre: "Usuario Nuevo" }, { Id: 2 }, ["Actual", "Nueva"], ["Actual", "Nueva"]]);
 
+  await page.getByRole("button", { name: "Preferencias" }).click();
+  await expect(page).toHaveURL(/ver=preferencias/);
   const preferencias = page.getByRole("region", { name: "Preferencias" });
   await preferencias.getByRole("switch", { name: "Modo oscuro" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
@@ -2295,10 +2412,10 @@ test("wallet: al leer por correo el pago de la tarjeta, su linea vuelve sola", a
   await buzon([]);
   await page.goto("/tarjetas?tarjeta=3");
   const linea = page.getByRole("region", { name: "Línea de la tarjeta" });
-  await expect(linea).toContainText(/Consumido\s*S\/.2,000\.00\s*Disponible\s*S\/.1,500\.00/);
+  await expect(linea).toContainText(/Debe en total\s*S\/.2,000\.00\s*Le queda para usar\s*S\/.1,500\.00/);
   await buzon([{ Id: 1, Tipo: "T", Fecha: "2026-12-29", Monto: 2000, Cuenta: "011", Tarjeta: "1111", Detalle: "VISA", TransaccionId: null }]);
   await page.reload();
-  await expect(linea).toContainText(/Consumido\s*S\/.0\.00\s*Disponible\s*S\/.3,500\.00/);
+  await expect(linea).toContainText(/Debe en total\s*S\/.0\.00\s*Le queda para usar\s*S\/.3,500\.00/);
 });
 
 test("menu lateral: al contraerlo los iconos no se mueven de su sitio", async ({ page }) => {
@@ -2367,7 +2484,7 @@ for (const [equipo, ancho, pasos] of [["computadora", 1280, 7], ["celular", 320,
     await expect(page.getByText("Movimientos recientes")).toBeVisible();
     await expect(lista).toHaveCount(0);
 
-    await page.goto("/perfil");
+    await page.goto("/perfil?ver=preferencias");
     await page.getByRole("button", { name: "Ver recorrido por la app" }).click();
     await page.getByRole("button", { name: "Saltar recorrido" }).click();
     await expect(globo).toBeHidden();
@@ -2424,4 +2541,134 @@ test("otros gastos: el motivo pone la categoria y se clasifican juntos", async (
   await expect(page.getByText("4 gastos clasificados")).toBeVisible();
   expect(clasificados).toEqual([{ Ids: [1, 2, 3], CategoriaId: 78 }, { Ids: [4], CategoriaId: 78, Motivo: "Movilidad mototaxi" }]);
   await expect(page.getByRole("button", { name: "Clasificar", exact: true })).toHaveCount(0);
+});
+
+test("clasificar: con una tarjeta elegida, el aviso y la ventana cuentan solo lo suyo", async ({ page }) => {
+  await conSesion(page);
+  const otros = { ...comida, Id: 77, Nombre: "Otros gastos" };
+  const transporte = { ...comida, Id: 78, Nombre: "Transporte" };
+  const t = (Id: number, Banco: string, Tipo: string) => ({ Id, Banco, Alias: "Demo", Tipo, Ultimos4: null, Marca: null, Moneda: "PEN", Fondos: null, VinculadaId: null, Cuentas: [], NumerosAnteriores: [] });
+  const de = (id: number, TarjetaId: number | null, Motivo: string | null) => ({ ...tx(id, otros, 2, `PERSONA ${id}`), TarjetaId, Motivo });
+  await page.route("**/api/categorias", (r) => r.fulfill({ json: [sueldo, transporte, otros] }));
+  await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [t(5, "Yape", "B"), t(6, "Banco Demo", "D"), t(7, "Banco Vacio", "D")] }));
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [de(1, 5, "Movilidad mototaxi"), de(2, 5, "Movilidad mototaxi"), de(3, 6, "Movilidad mototaxi"), de(4, null, "Movilidad mototaxi")] }));
+  await page.goto("/transacciones");
+  const aviso = page.getByText("de «Otros gastos»");
+  const elegir = (nombre: string) => page.getByRole("region", { name: "Gasto por tarjeta" }).getByRole("button", { name: nombre }).click();
+  await expect(aviso).toHaveText("4 gastos de «Otros gastos» pueden tener su categoría");
+  await elegir("Yape");
+  await expect(aviso).toHaveText(/^2 gastos de «Otros gastos» pueden tener su categoría · .*Yape/);
+  await page.getByRole("button", { name: "Clasificar", exact: true }).click();
+  const dialogo = page.getByRole("dialog", { name: "Clasificar gastos" });
+  await expect(dialogo).toContainText("2 gastos · S/ 4.00");
+  await dialogo.getByRole("button", { name: "Cancelar" }).click();
+  await elegir("Banco Demo");
+  await expect(aviso).toHaveText(/^1 gasto de «Otros gastos» puede tener su categoría · .*Banco Demo/);
+  await elegir("Sin tarjeta");
+  await expect(aviso).toHaveText("1 gasto de «Otros gastos» puede tener su categoría · Sin tarjeta");
+  await elegir("Banco Vacio");
+  await expect(aviso).toHaveCount(0);
+  await elegir("Banco Vacio");
+  await expect(aviso).toHaveText("4 gastos de «Otros gastos» pueden tener su categoría");
+});
+
+test("mi perfil: los textos no quedan en columnas delgadas en ningun ancho", async ({ page }) => {
+  await conSesion(page);
+  await page.route("**/api/telegram", (r) => r.fulfill({ json: { Disponible: true, Conectado: true, Bot: "pruebabot", Error: null } }));
+  await page.goto("/perfil?ver=conexiones");
+  for (const ancho of [375, 768, 1024, 1280, 1600]) {
+    await page.setViewportSize({ width: ancho, height: 900 });
+    for (const titulo of ["Telegram", "Avisos de su banco"]) {
+      const caja = await page.getByRole("region", { name: titulo }).getByRole("heading", { name: titulo }).locator("..").boundingBox();
+      expect(caja!.height, `${titulo} a ${ancho}`).toBeLessThan(110);
+    }
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/perfil-${ancho}.png`, fullPage: true });
+  }
+});
+
+test("telegram: cada persona conecta su chat desde Mi perfil y lo puede quitar", async ({ page }) => {
+  await conSesion(page);
+  let estado = { Disponible: false, Bot: null as string | null, Conectado: false, Error: null };
+  await page.route("**/api/telegram", (r) => {
+    if (r.request().method() === "DELETE") estado = { ...estado, Conectado: false };
+    return r.fulfill({ json: r.request().method() === "DELETE" ? { mensaje: "Listo" } : estado });
+  });
+  await page.route("**/api/telegram/enlace", (r) => r.fulfill({ json: { Enlace: "https://t.me/pruebabot?start=abc" } }));
+  await page.goto("/perfil?ver=conexiones");
+  const tarjeta = page.getByRole("region", { name: "Telegram" });
+  await expect(tarjeta).toContainText("Por configurar");
+  await tarjeta.getByText("Cómo conectarlo").click();
+  await expect(tarjeta).toContainText("TELEGRAM_BOT_TOKEN=");
+  estado = { ...estado, Disponible: true, Bot: "pruebabot" };
+  await page.reload();
+  await tarjeta.getByRole("button", { name: "Conectar" }).click();
+  await expect(tarjeta.getByRole("link", { name: "Abrir Telegram" })).toHaveAttribute("href", "https://t.me/pruebabot?start=abc");
+  for (const ancho of [320, 1920]) {
+    await page.setViewportSize({ width: ancho, height: 900 });
+    await tarjeta.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/telegram-${ancho}.png` });
+  }
+  estado = { ...estado, Conectado: true };
+  await page.reload();
+  await expect(tarjeta).toContainText("Conectado. Escríbale");
+  await tarjeta.getByText("Qué puede escribirle").click();
+  await expect(tarjeta.getByText("«pagué 200 de la Gold»")).toBeVisible();
+  for (const ancho of [1280, 375]) {
+    await page.setViewportSize({ width: ancho, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await tarjeta.screenshot({ path: `test-results/telegram-pedidos-${ancho}.png` });
+  }
+  await tarjeta.getByRole("button", { name: "Desconectar" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
+  await expect(page.getByText("Telegram desconectado")).toBeVisible();
+  await expect(tarjeta.getByRole("button", { name: "Conectar" })).toBeVisible();
+});
+
+test("me cambiaron la tarjeta: sigue siendo la misma y muestra lo que fue", async ({ page }) => {
+  await conSesion(page);
+  const r = page.waitForResponse("**/api/tarjetas");
+  await page.goto("/tarjetas");
+  const lista = (await (await r).json()) as { Id: number; Tipo: string; Alias: string; Ultimos4: string; Cambios?: object[] }[];
+  const una = lista.find((t) => t.Tipo === "C")!;
+  const antes = { ...una };
+  const enviados: Record<string, unknown>[] = [];
+  await page.route("**/api/tarjetas", (x) => (x.request().method() === "GET" ? x.fulfill({ json: lista }) : x.fallback()));
+  await page.route(/\/api\/tarjetas\/\d+\/cambios(\/\d+)?$/, (x) => {
+    if (x.request().method() === "DELETE") Object.assign(una, antes, { Cambios: [] });
+    else {
+      const c = x.request().postDataJSON();
+      enviados.push(c);
+      Object.assign(una, { Alias: c.Alias, Ultimos4: c.Ultimos4, Cambios: [{ Id: 7, Alias: antes.Alias, Ultimos4: antes.Ultimos4, Hasta: c.Fecha }] });
+    }
+    return x.fulfill({ json: { mensaje: "Listo" } });
+  });
+  await page.goto(`/tarjetas?tarjeta=${una.Id}`);
+  await expect(page.getByText("Historial de esta tarjeta")).toHaveCount(0);
+  await page.getByRole("button", { name: "Me cambiaron la tarjeta" }).click();
+  const dialogo = page.getByRole("dialog");
+  await dialogo.getByLabel("Tarjeta nueva").fill("Platinum");
+  await dialogo.getByLabel("Sus últimos 4 dígitos").fill("9876");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "test-results/cambio-dialogo.png" });
+  await dialogo.getByRole("button", { name: "Guardar cambio" }).click();
+  await expect(dialogo).toBeHidden();
+  expect(enviados).toEqual([expect.objectContaining({ Alias: "PLATINUM", Ultimos4: "9876", Fecha: hoy })]);
+  const historial = page.getByRole("region", { name: "Historial de esta tarjeta" });
+  await expect(historial.getByRole("listitem")).toHaveCount(2);
+  await expect(historial.getByRole("listitem").first()).toContainText("9876");
+  await expect(historial.getByRole("listitem").last()).toContainText(antes.Ultimos4);
+  for (const ancho of [320, 1920]) {
+    await page.setViewportSize({ width: ancho, height: 1000 });
+    await historial.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/cambio-${ancho}.png` });
+  }
+  await historial.getByRole("button", { name: "Deshacer" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Deshacer" }).click();
+  await expect(historial).toHaveCount(0);
 });

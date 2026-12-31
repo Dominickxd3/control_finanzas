@@ -1,9 +1,10 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import { Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { simpleParser } from 'mailparser';
-import { Between, IsNull, Not, Repository } from 'typeorm';
-import { billeteraYape, coincidencias, cuotaDeCompra, esOtroEnvio, leerAvisoBcp, leerAvisoYape, sugerirCategoria, tarjetaDeCuenta, tarjetaDeNumero, toDateInputValue, YAPE } from '@cf/shared';
+import { Between, IsNull, Like, Not, Repository } from 'typeorm';
+import { billeteraYape, coincidencias, conOtroMedio, cuotaDeCompra, esOtroEnvio, leerAvisoBcp, leerAvisoYape, sugerirCategoria, tarjetaDeCuenta, tarjetaDeNumero, toDateInputValue, YAPE, type PagoAnotado, type PagoTarjetaInput } from '@cf/shared';
 import { CategoriasService } from '../categorias/categorias.service';
 import { faltaColumna } from '../common/columna';
 import { diaLocal } from '../common/fecha';
@@ -33,6 +34,9 @@ const lectorDe = (m: Mensaje) => Object.entries(REMITENTES).find(([dominio]) => 
 const DESDE = '2025-01-01';
 const TIPOS = { saca: 'S', guarda: 'G', tarjeta: 'T', consumo: 'C', envio: 'C' } as const;
 const CON_HORA = { Id: true, UsuarioId: true, Tipo: true, Fecha: true, Hora: true, Monto: true, Cuenta: true, Tarjeta: true, Detalle: true, TransaccionId: true } as const;
+const SIN_HORA = { ...CON_HORA, MensajeId: true, Hora: false } as const;
+/** Los pagos que anota la persona van en la misma tabla que los del banco. Un correo nunca empieza asi: su clave es un SHA-256 */
+const MANUAL = 'manual-';
 const FALTA_016 = 'Falta ejecutar database/016_movimientos_correo.sql en la base de datos';
 const mensaje = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -95,9 +99,9 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
     const propio = this.propios.get(UsuarioId);
     let error = this.error;
     const suyos = { where: { UsuarioId }, order: { Fecha: 'ASC', Id: 'ASC' } } as const;
-    const Movimientos = await this.movimientos.find({ ...suyos, select: CON_HORA }).catch((e) => {
+    const todos = await this.movimientos.find({ ...suyos, select: { ...CON_HORA, MensajeId: true } }).catch((e) => {
       if (!faltaColumna(e)) throw e;
-      return this.movimientos.find(suyos); // sin 018 va sin la hora
+      return this.movimientos.find({ ...suyos, select: SIN_HORA }); // sin 018 va sin la hora
     }).catch((e): MovimientoCorreo[] => {
       if (!faltaColumna(e)) throw e;
       error = FALTA_016;
@@ -109,8 +113,32 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
       UltimaLectura: this.ultima?.toISOString() ?? null, Error: error,
       SinLeer: [...(propio?.sinLeer.values() ?? [])].slice(-10),
       Anteriores: propio?.anteriores ?? null,
-      Movimientos,
+      Movimientos: todos.filter((m) => !m.MensajeId.startsWith(MANUAL)).map(({ MensajeId: _, ...m }) => m),
+      Pagos: todos.filter((m) => m.MensajeId.startsWith(MANUAL)).map(({ Id, Fecha, Monto, Detalle }): PagoAnotado => {
+        const [cuenta, tarjeta] = (Detalle ?? '').split('>').map(Number);
+        return { Id, Fecha, Monto, CuentaId: cuenta || null, TarjetaId: tarjeta };
+      }),
     };
+  }
+
+  async anotarPago(UsuarioId: number, { TarjetaId, CuentaId, Fecha, Monto }: PagoTarjetaInput): Promise<{ mensaje: string; Id?: number }> {
+    const suyas = await this.tarjetas.listar(UsuarioId);
+    if (!suyas.some((t) => t.Id === TarjetaId && t.Tipo === 'C')) throw new NotFoundException('Tarjeta no encontrada');
+    if (CuentaId && !suyas.some((t) => t.Id === CuentaId && t.Tipo === 'D')) throw new NotFoundException('Cuenta no encontrada');
+    const MensajeId = (MANUAL + randomBytes(32).toString('hex')).slice(0, 64);
+    const nuevo = await this.movimientos.insert({ UsuarioId, MensajeId, Tipo: 'T', Fecha, Monto, Detalle: `${CuentaId ?? 0}>${TarjetaId}` }).catch((e) => {
+      throw faltaColumna(e) ? new ServiceUnavailableException(FALTA_016) : e;
+    });
+    this.events.emitir(UsuarioId, 'buzon');
+    return { mensaje: 'Pago anotado', Id: nuevo?.identifiers?.[0]?.Id as number | undefined };
+  }
+
+  /** Solo los anotados a mano: lo que dijo el banco no se borra desde aqui */
+  async quitarPago(UsuarioId: number, Id: number): Promise<{ mensaje: string }> {
+    const { affected } = await this.movimientos.delete({ Id, UsuarioId, MensajeId: Like(`${MANUAL}%`) });
+    if (!affected) throw new NotFoundException('Pago no encontrado');
+    this.events.emitir(UsuarioId, 'buzon');
+    return { mensaje: 'Pago quitado' };
   }
 
   async leerAhora(usuarioId: number) {
@@ -132,7 +160,9 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   private async anotar(m: Mensaje): Promise<void> {
-    const UsuarioId = duenoDe(m.destinos, this.lector.buzon, this.secreto);
+    const porCodigo = duenoDe(m.destinos, this.lector.buzon, this.secreto);
+    // Sin su codigo solo se atiende lo que la propia persona reenvia adjunto
+    const UsuarioId = porCodigo ?? (m.adjuntos.length ? ((await this.quienEnvia(m))?.Id ?? null) : null);
     if (!UsuarioId) return;
     const propio = this.propios.get(UsuarioId) ?? { anteriores: null, porContar: false, enlace: null, sinLeer: new Map() };
     this.propios.set(UsuarioId, propio);
@@ -168,8 +198,15 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
 
   private async deSuDueno(m: Mensaje): Promise<boolean> {
     const id = duenoDe(m.destinos, this.lector.buzon, this.secreto);
-    const usuario = id && (await this.usuarios.findById(id));
+    const usuario = id ? await this.usuarios.findById(id) : await this.quienEnvia(m);
     return !!usuario && enviadoPor(m, usuario.Email);
+  }
+
+  /** Gmail completa la direccion corta, sin el codigo: el dueño es entonces quien lo mando desde el correo de su cuenta, con la firma comprobada. */
+  private async quienEnvia(m: Mensaje) {
+    if (!m.remitente || !enviadoPor(m, m.remitente) || /\+cf\d/.test(m.destinos)) return null;
+    const usuario = await this.usuarios.findByEmail(m.remitente);
+    return usuario && (usuario.Estado ?? 'A') === 'A' ? usuario : null;
   }
 
   /**
@@ -233,21 +270,24 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
       const desde = new Date(Math.min(new Date(hoy.getFullYear() - 1, hoy.getMonth(), 1).getTime(), new Date(anio, mes - 2, 1).getTime()));
       const anteriores = await this.movimientos.manager.find(Transaccion, {
         where: { UsuarioId, Fecha: Between(desde, new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0, 23, 59, 59)) }, relations: { categoria: true },
+        select: { Id: true, Monto: true, Descripcion: true, Fecha: true, TarjetaId: true, categoria: { Id: true, Nombre: true, Tipo: true } }, // la tarjeta no viene si no se pide
       });
-      const historial = anteriores.map((t) => ({ Id: t.Id, Monto: t.Monto, Descripcion: t.Descripcion, categoria: t.categoria, Fecha: toDateInputValue(t.Fecha) }));
+      const historial = anteriores.map((t) => ({ Id: t.Id, Monto: t.Monto, Descripcion: t.Descripcion, TarjetaId: t.TarjetaId, categoria: t.categoria, Fecha: toDateInputValue(t.Fecha) }));
       const conCorreo = new Set((await this.movimientos.find({ where: { UsuarioId, TransaccionId: Not(IsNull()) } })).map((m) => m.TransaccionId));
       // Pudo anotarlo a mano o venir en un estado de cuenta. Lo que ya es de otro correo es otra compra.
       // Se comparan todas juntas: asi cada una encuentra primero la suya, la del mismo dia
       const consumos = suyas.map(({ p }) => ({ Fecha: p.Fecha, Descripcion: p.Detalle ?? 'Compra con tarjeta', Monto: p.Monto, Moneda: 'PEN' as const, tipo: 'compra' as const, cuota: null }));
       const libres = historial.filter((h) => !conCorreo.has(h.Id));
-      const previas = coincidencias(consumos, libres);
+      // Una compra con la tarjeta no es un Yapeo del mismo monto
+      const otroMedio = (i: number, h: (typeof historial)[number]) => conOtroMedio(consumos[i].Descripcion, suyas[i].TarjetaId, h, tarjetas);
+      const previas = coincidencias(consumos, libres, otroMedio);
       const esEnvio = suyas.map(({ p }) => !!p.Cuenta || p.Tarjeta === YAPE);
       for (const [i, h] of previas) if (esEnvio[i] && esOtroEnvio(consumos[i], h)) previas.delete(i);
       const tomadas = new Set([...previas.values()].map((h) => h.Id));
       // Al que se solto le puede tocar uno que otro habia tomado
       for (const i of suyas.keys()) {
         if (!esEnvio[i] || previas.has(i)) continue;
-        const suyo = coincidencias([consumos[i]], libres.filter((h) => !tomadas.has(h.Id) && !esOtroEnvio(consumos[i], h))).get(0);
+        const suyo = coincidencias([consumos[i]], libres.filter((h) => !tomadas.has(h.Id) && !esOtroEnvio(consumos[i], h)), (_, h) => otroMedio(i, h)).get(0);
         if (suyo) { previas.set(i, suyo); tomadas.add(suyo.Id); }
       }
       const propio = this.propios.get(UsuarioId);

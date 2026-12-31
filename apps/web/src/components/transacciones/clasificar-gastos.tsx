@@ -17,13 +17,22 @@ type Eleccion = { marcado: boolean; categoriaId: string };
 const contar = (n: number) => `${n} gasto${n === 1 ? "" : "s"}`;
 
 /** Avisa cuando hay gastos en "Otros gastos" cuyo motivo ya dice la categoria, y los pasa juntos tras revisarlos. */
-export function ClasificarGastos({ transacciones, categorias, tarjetas }: { transacciones: Transaccion[]; categorias: Categoria[]; tarjetas: Tarjeta[] }) {
+export function ClasificarGastos({ transacciones, categorias, tarjetas, solo }: { transacciones: Transaccion[]; categorias: Categoria[]; tarjetas: Tarjeta[]; /** Los de la tarjeta elegida */ solo?: { nombre: string; Ids: Set<number> } }) {
   const token = useAuth((s) => s.token);
   const refrescar = useRefrescar();
   const [abierto, setAbierto] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [elecciones, setElecciones] = useState<Eleccion[]>([]);
-  const grupos = useMemo(() => porClasificar(transacciones, categorias, tarjetas.filter((t) => t.Tipo === "B").map((t) => t.Id)), [transacciones, categorias, tarjetas]);
+  const todos = useMemo(() => porClasificar(transacciones, categorias, tarjetas.filter((t) => t.Tipo === "B").map((t) => t.Id)), [transacciones, categorias, tarjetas]);
+  // Se agrupa con todo, para reconocer los parecidos, y luego se deja solo lo de esa tarjeta
+  const grupos = useMemo(() => {
+    if (!solo) return todos;
+    const montos = new Map(transacciones.map((t) => [t.Id, t.Monto]));
+    return todos.flatMap((g) => {
+      const Ids = g.Ids.filter((id) => solo.Ids.has(id));
+      return Ids.length ? [{ ...g, Ids, Total: Ids.reduce((s, id) => s + (montos.get(id) ?? 0), 0) }] : [];
+    });
+  }, [todos, solo, transacciones]);
   // Si los datos se actualizan con la ventana abierta, la lista que se esta revisando no cambia
   const [lista, setLista] = useState(grupos);
 
@@ -93,14 +102,14 @@ export function ClasificarGastos({ transacciones, categorias, tarjetas }: { tran
   return (
     <>
       <Card className="flex-row flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <p className="flex min-w-0 items-center gap-3"><Tags className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" /> {contar(listos)} de «Otros gastos» {listos === 1 ? "puede" : "pueden"} tener su categoría</p>
+        <p className="flex min-w-0 items-center gap-3"><Tags className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" /> <span className="min-w-0">{contar(listos)} de «Otros gastos» {listos === 1 ? "puede" : "pueden"} tener su categoría{solo && ` · ${solo.nombre}`}</span></p>
         <Button variant="outline" className="h-11 px-5 max-sm:w-full" onClick={() => setAbierto(true)}>Clasificar</Button>
       </Card>
       <Dialog open={abierto} onOpenChange={(a) => !guardando && setAbierto(a)}>
         <DialogContent className="max-h-seguro overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Clasificar gastos</DialogTitle>
-            <DialogDescription>Según el motivo que usted escribió, en todos los meses.</DialogDescription>
+            <DialogDescription>Según el motivo que usted escribió, en todos los meses{solo && ` · ${solo.nombre}`}.</DialogDescription>
           </DialogHeader>
           <ul className="divide-y divide-border">{indices.filter((i) => !lista[i].Supuesto).map(fila)}</ul>
           {supuestos.length > 0 && (

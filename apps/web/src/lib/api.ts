@@ -54,10 +54,11 @@ export async function apiRequest<T>(
   }
 
   if (!res.ok) {
-    let message = `Error ${res.status}`;
+    const delServidor = "El servidor tuvo un problema. Espere un momento e intente otra vez.";
+    let message = res.status >= 500 ? delServidor : `No se pudo completar (error ${res.status}). Recargue la página e intente otra vez.`;
     try {
       const data = (await res.json()) as { message?: string | string[] };
-      if (data.message) {
+      if (data.message && data.message !== "Internal server error") {
         message = Array.isArray(data.message) ? data.message.join(", ") : data.message;
       }
     } catch {

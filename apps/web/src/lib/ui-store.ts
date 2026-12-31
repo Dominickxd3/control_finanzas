@@ -24,7 +24,7 @@ type UI = {
   importarSolo: boolean;
   /** Lo que la persona indico que ya pago, por tarjeta y vencimiento: "3:2027-01-12" */
   pagosTarjeta: Record<string, number>;
-  setPagoTarjeta: (clave: string, monto: number) => void;
+  quitarPagoTarjeta: (clave: string) => void;
   /** La linea utilizada del ultimo estado de cuenta leido, por tarjeta */
   lineaEstado: Record<number, LineaEstado>;
   setLineaEstado: (tarjetaId: number, linea: LineaEstado) => void;
@@ -75,7 +75,7 @@ export const useUI = create<UI>()(
       marcarAvisos: (claves) => set((s) => ({ avisosLeidos: sumar(s.avisosLeidos, claves) })),
       sonaronAvisos: (claves) => set((s) => ({ avisosSonados: sumar(s.avisosSonados, claves) })),
       setSonido: (sonido) => set({ sonido }),
-      setPagoTarjeta: (clave, monto) => set((s) => ({ pagosTarjeta: { ...s.pagosTarjeta, [clave]: monto } })),
+      quitarPagoTarjeta: (clave) => set((s) => ({ pagosTarjeta: Object.fromEntries(Object.entries(s.pagosTarjeta).filter(([k]) => k !== clave)) })),
       setLineaEstado: (tarjetaId, linea) => set((s) => ({ lineaEstado: { ...s.lineaEstado, [tarjetaId]: linea } })),
       setInternos: (cuentaId, lista) => set((s) => ({ internos: { ...s.internos, [cuentaId]: lista } })),
       setEstadosTarjeta: (tarjetaId, estados) => set((s) => ({ estadosTarjeta: { ...s.estadosTarjeta, [tarjetaId]: estados } })),

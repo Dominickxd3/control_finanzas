@@ -1,8 +1,9 @@
-import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository } from 'typeorm';
-import type { TarjetaInput } from '@cf/shared';
+import { toDateInputValue, type CambioTarjetaInput, type TarjetaInput } from '@cf/shared';
 import { exigirScript, faltaColumna, tieneDependientes } from '../common/columna';
+import { TarjetaCambio } from './entities/tarjeta-cambio.entity';
 import { Tarjeta } from './entities/tarjeta.entity';
 
 /** Tarjetas y billeteras del usuario. Las columnas de 011 solo se leen si ya tiene alguna billetera. */
@@ -26,13 +27,24 @@ export class TarjetasService {
   constructor(
     @InjectRepository(Tarjeta)
     private readonly repository: Repository<Tarjeta>,
+    @InjectRepository(TarjetaCambio)
+    private readonly cambios: Repository<TarjetaCambio>,
   ) {}
 
   async listar(usuarioId: number): Promise<Tarjeta[]> {
     const tarjetas = await listarTarjetas(this.repository, usuarioId);
     if (!tarjetas.length) return tarjetas;
     const [numeros, cuentas] = [await this.lista(usuarioId, 'NumerosAnteriores'), await this.lista(usuarioId, 'Cuentas')];
-    return tarjetas.map((t) => Object.assign(t, { NumerosAnteriores: numeros.get(t.Id) ?? [], Cuentas: cuentas.get(t.Id) ?? [] }));
+    const cambios = await this.historial(tarjetas.map((t) => t.Id));
+    return tarjetas.map((t) => Object.assign(t, { NumerosAnteriores: numeros.get(t.Id) ?? [], Cuentas: cuentas.get(t.Id) ?? [], Cambios: cambios.filter((c) => c.TarjetaId === t.Id) }));
+  }
+
+  /** Lo que fueron antes, lo mas reciente primero. Sin 020 no hay historial. */
+  private historial(ids: number[]): Promise<TarjetaCambio[]> {
+    return this.cambios.find({ where: { TarjetaId: In(ids) }, order: { Id: 'DESC' } }).catch((e) => {
+      if (faltaColumna(e)) return [];
+      throw e;
+    });
   }
 
   /** Una columna que puede faltar (012 o 015): sin ella todo lo demas funciona igual. */
@@ -58,6 +70,41 @@ export class TarjetasService {
       .catch((e) => exigirScript(e, '012_numeros_anteriores.sql'));
     if (!result.affected) throw new NotFoundException('Tarjeta no encontrada');
     return { mensaje: 'Números anteriores guardados' };
+  }
+
+  /** El banco la cambio por otra: es la misma fila, asi conserva sus gastos, cuotas y pagos, y guarda como era. */
+  async cambiar(usuarioId: number, id: number, { Fecha, ...nueva }: CambioTarjetaInput): Promise<{ mensaje: string }> {
+    const suyas = await this.listar(usuarioId);
+    const t = suyas.find((x) => x.Id === id && x.Tipo !== 'B') as (Tarjeta & { Cambios: TarjetaCambio[] }) | undefined;
+    if (!t) throw new NotFoundException('Tarjeta no encontrada');
+    if (suyas.some((x) => x.Id !== id && x.Banco === t.Banco && x.Ultimos4 === nueva.Ultimos4)) throw new ConflictException(`La •• ${nueva.Ultimos4} ya está en su Wallet como otra tarjeta`);
+    if (Fecha > toDateInputValue(new Date())) throw new BadRequestException('El día del cambio no puede ser futuro');
+    if (t.Cambios[0] && Fecha < t.Cambios[0].Hasta) throw new BadRequestException('El día del cambio no puede ser anterior al cambio que ya anotó');
+    const antes = { Alias: t.Alias, Ultimos4: t.Ultimos4!, Marca: t.Marca, LineaCredito: t.LineaCredito, DiaCorte: t.DiaCorte, DiaPago: t.DiaPago };
+    // Sus estados y correos antiguos traen el numero de antes
+    const NumerosAnteriores = [...new Set([...(t.NumerosAnteriores ?? []), antes.Ultimos4])].filter((n) => n !== nueva.Ultimos4).slice(-10);
+    const credito = t.Tipo === 'C';
+    await this.repository.manager.transaction(async (m) => {
+      await m.insert(TarjetaCambio, { TarjetaId: id, ...antes, Hasta: Fecha });
+      await m.update(Tarjeta, { Id: id, UsuarioId: usuarioId }, {
+        Alias: nueva.Alias, Ultimos4: nueva.Ultimos4, Marca: nueva.Marca ?? null, NumerosAnteriores,
+        LineaCredito: credito ? (nueva.LineaCredito ?? null) : null, DiaCorte: credito ? (nueva.DiaCorte ?? null) : null, DiaPago: credito ? (nueva.DiaPago ?? null) : null,
+      });
+    }).catch((e) => exigirScript(e, '020_cambios_tarjeta.sql'));
+    return { mensaje: 'Tarjeta cambiada' };
+  }
+
+  /** Solo el ultimo: vuelve a ser la de antes. */
+  async deshacerCambio(usuarioId: number, id: number, cambioId: number): Promise<{ mensaje: string }> {
+    const t = (await this.listar(usuarioId)).find((x) => x.Id === id) as (Tarjeta & { Cambios: TarjetaCambio[] }) | undefined;
+    const ultimo = t?.Cambios[0];
+    if (!t || ultimo?.Id !== cambioId) throw new NotFoundException('Ese cambio ya no existe');
+    const { Alias, Ultimos4, Marca, LineaCredito, DiaCorte, DiaPago } = ultimo;
+    await this.repository.manager.transaction(async (m) => {
+      await m.update(Tarjeta, { Id: id, UsuarioId: usuarioId }, { Alias, Ultimos4, Marca, LineaCredito, DiaCorte, DiaPago, NumerosAnteriores: (t.NumerosAnteriores ?? []).filter((n) => n !== Ultimos4) });
+      await m.delete(TarjetaCambio, { Id: cambioId, TarjetaId: id });
+    });
+    return { mensaje: 'Cambio deshecho' };
   }
 
   /** Lo que no se envia queda vacio; solo el credito tiene linea y fechas, y una billetera no tiene numero ni marca. */

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { ArrowRightLeft, ChevronRight, CreditCard, FileText, LogOut, Pencil, PiggyBank, WalletCards, type LucideIcon } from "lucide-react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
-import { Encabezado } from "@/components/comun";
+import { Encabezado, Segmentos } from "@/components/comun";
 import { BuzonCard } from "@/components/buzon";
+import { TelegramCard } from "@/components/telegram";
 import { CorreoAvisosCard } from "@/components/correo-avisos";
 import { EditarNombre, PreferenciasCard, SeguridadCard } from "@/components/perfil-cuenta";
 import { PlanDialog, Reparto } from "@/components/plan-mensual";
@@ -16,9 +17,14 @@ import { mensajeError, useBoletas, useMetas, usePerfil, usePlanMensual, useTarje
 import { formatDate, formatMoney } from "@/lib/format";
 import { totalDescuentos } from "@cf/shared";
 
-/* PAGINA: PERFIL - a la izquierda quien es; a la derecha lo que puede ajustar. */
+/* PAGINA: PERFIL - tres partes: su cuenta, lo que se conecta a ella y sus preferencias. La elegida va en la direccion: ?ver=conexiones */
+
+type Parte = "cuenta" | "conexiones" | "preferencias";
+const PARTES: { valor: Parte; etiqueta: string }[] = [{ valor: "cuenta", etiqueta: "Mi cuenta" }, { valor: "conexiones", etiqueta: "Conexiones" }, { valor: "preferencias", etiqueta: "Preferencias" }];
 
 export default function PerfilPage() {
+  const [params, setParams] = useSearchParams();
+  const parte: Parte = PARTES.find((p) => p.valor === params.get("ver"))?.valor ?? "cuenta";
   const { user } = useAuth();
   const consulta = usePerfil();
   const nombre = consulta.data?.nombre ?? user?.nombre ?? "Sin nombre";
@@ -31,9 +37,10 @@ export default function PerfilPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Encabezado titulo="Mi perfil" detalle="Sus datos, la seguridad de su cuenta y sus preferencias." />
+      <Encabezado titulo="Mi perfil" detalle="Su cuenta, lo que está conectado a ella y sus preferencias." />
+      <Segmentos etiqueta="Partes de su perfil" opciones={PARTES} valor={parte} onChange={(v) => setParams(v === "cuenta" ? {} : { ver: v }, { replace: true })} className="w-full sm:w-fit" />
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      {parte === "cuenta" && <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="flex min-w-0 flex-col gap-4">
         {consulta.isLoading && !user ? (
           <Skeleton className="h-80 w-full rounded-xl" />
@@ -43,12 +50,12 @@ export default function PerfilPage() {
             <Button onClick={() => void consulta.refetch()} className="h-11 px-5">Reintentar</Button>
           </Card>
         ) : (
-          <Card className="entra gap-0 p-0">
-            <div className="flex items-center gap-4 p-5">
+          <Card className="entra @container gap-0 p-0">
+            <div className="flex flex-wrap items-center justify-between gap-4 p-5">
               <span aria-hidden="true" className="flex size-16 shrink-0 items-center justify-center rounded-full bg-primary text-xl font-semibold text-primary-foreground">
                 {iniciales}
               </span>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 @max-xs:order-last @max-xs:basis-full">
                 <h2 className="text-lg font-semibold break-words">{nombre}</h2>
                 <p className="break-words text-muted-foreground">{email}</p>
                 {consulta.data?.desde && <p className="text-sm text-muted-foreground">Cuenta creada el {formatDate(consulta.data.desde)}{consulta.data.admin && " · Administrador"}</p>}
@@ -68,16 +75,23 @@ export default function PerfilPage() {
             </div>
           </Card>
         )}
-          <SeguridadCard email={email} />
         </div>
 
         <div className="flex min-w-0 flex-col gap-4">
           <PlanCard />
-          <BuzonCard />
-          <CorreoAvisosCard />
-          <PreferenciasCard />
+          <SeguridadCard email={email} />
         </div>
-      </div>
+      </div>}
+      {parte === "conexiones" && (
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2 *:min-w-0">
+          <BuzonCard />
+          <div className="flex flex-col gap-4">
+            <TelegramCard />
+            <CorreoAvisosCard />
+          </div>
+        </div>
+      )}
+      {parte === "preferencias" && <div className="max-w-2xl"><PreferenciasCard /></div>}
     </div>
   );
 }

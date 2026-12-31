@@ -273,7 +273,7 @@ test("importar: un PDF del banco con varios meses se revisa por estado", async (
   await page.screenshot({ path: "test-results/importar-varios-390.png" });
   await dialogo.getByLabel(/^Categoría de PAGO YAPE A/).selectOption("2");
   await dialogo.getByLabel("Estado de cuenta que está viendo").selectOption("2025-02-28");
-  await expect(fila("PAG.T.PROP.VISA.BM")).toContainText("Pago de su tarjeta: no es un gasto");
+  await expect(fila("PAG.T.PROP.VISA.BM")).toContainText("Pago de tarjeta");
   await dialogo.getByRole("button", { name: "No registrar este estado" }).click();
   await expect(dialogo.getByText("en 1 de 5")).toBeVisible();
   await dialogo.getByRole("button", { name: "Incluir este estado" }).click();

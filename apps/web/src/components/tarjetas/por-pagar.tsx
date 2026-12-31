@@ -1,11 +1,12 @@
 /* Lo que se debe de una tarjeta: el proximo pago y sus compras en cuotas. */
-import { useId, useState, type FormEvent } from "react";
-import { clavePago, conBilleteras, porPagar, type CuotaTarjeta } from "@cf/shared";
-import { BellRing, CircleCheck } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { clavePago, conBilleteras, parseDate, porPagar, toDateInputValue, type CierreLeido, type CuotaTarjeta, type PeriodoPago } from "@cf/shared";
+import { BellRing, CircleCheck, Loader2, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
+import { CampoMonto } from "@/components/campo-monto";
 import { Estado } from "@/components/comun";
 import { MiniTarjeta } from "@/components/tarjetas/cara";
 import { Button } from "@/components/ui/button";
@@ -13,26 +14,29 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { nombreTarjeta } from "@/lib/bancos";
-import { useTransacciones } from "@/lib/data";
+import { apiRequest } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { confirmar } from "@/lib/confirmar";
+import { mensajeError, useBuzon, useRefrescar, useTransacciones } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
-import { usePagosHechos } from "@/lib/conciliacion";
+import { inicioPagos, usePagosHechos } from "@/lib/conciliacion";
 import { useUI } from "@/lib/ui-store";
 
 const dia = (f: Date) => f.toLocaleDateString("es-PE", { day: "numeric", month: "short" }).replace(".", "");
 
-/** Lo que falta del proximo pago; lo que indico la persona manda sobre lo detectado. */
-function estadoPago(t: Tarjeta, movimientos: Transaccion[], pagos: Record<string, number>) {
+/** Lo que falta del proximo pago; `pagos` es lo anotado o detectado. */
+function estadoPago(t: Tarjeta, movimientos: Transaccion[], pagos: Record<string, number>, cierres?: CierreLeido[]) {
   const hoy = new Date();
-  const r = porPagar(t, movimientos, hoy);
+  const r = porPagar(t, movimientos, hoy, cierres);
   if (!r) return null;
   const { proximo: p } = r;
   const indicado = pagos[clavePago(t.Id, p.vence)];
   const pagado = indicado ?? p.pagado;
   const falta = Math.max(0, Math.round((p.total - pagado) * 100) / 100);
-  const listo = !falta && (indicado != null || p.total > 0);
+  const listo = !falta && (indicado != null || p.total > 0 || p.delBanco);
   const faltan = Math.round((p.vence.getTime() - new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()).getTime()) / 86_400_000);
-  return { ...r, t, pagado, falta, listo, faltan, /** El periodo cerro sin consumos registrados */ sinDatos: !p.abierto && p.consumos === 0 && !listo };
+  return { ...r, t, pagado, falta, listo, faltan, /** El periodo cerro sin consumos registrados */ sinDatos: !p.abierto && p.consumos === 0 && !p.delBanco && !listo };
 }
 type EstadoDePago = NonNullable<ReturnType<typeof estadoPago>>;
 
@@ -40,8 +44,9 @@ type EstadoDePago = NonNullable<ReturnType<typeof estadoPago>>;
 export function usePagos(tarjetas: Tarjeta[]) {
   const { data: movimientos } = useTransacciones();
   const pagos = usePagosHechos();
+  const estados = useUI((s) => s.estadosTarjeta);
   if (!movimientos) return null;
-  return tarjetas.map((t) => estadoPago(t, conBilleteras(t.Id, tarjetas, movimientos), pagos)).filter((e) => e !== null).sort((a, b) => a.faltan - b.faltan);
+  return tarjetas.map((t) => estadoPago(t, conBilleteras(t.Id, tarjetas, movimientos), pagos, estados[t.Id]?.cierres)).filter((e) => e !== null).sort((a, b) => a.faltan - b.faltan);
 }
 
 function Plazo({ e: { listo, faltan } }: { e: EstadoDePago }) {
@@ -88,10 +93,7 @@ export function ProximosPagos({ tarjetas }: { tarjetas: Tarjeta[] }) {
 
 export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }) {
   const lista = usePagos(tarjetas);
-  const setPago = useUI((s) => s.setPagoTarjeta);
   const [abierto, setAbierto] = useState(false);
-  const [monto, setMonto] = useState("");
-  const id = useId();
   if (!lista || t.Tipo !== "C") return null;
 
   const e = lista.find((x) => x.t.Id === t.Id);
@@ -104,15 +106,6 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
   const porCargar = p.cuotas.reduce((s, c) => s + c.Monto, 0);
   const debe = lista.map((x) => x.falta).filter((v) => v > 0);
 
-  function guardar(ev: FormEvent) {
-    ev.preventDefault();
-    const valor = Math.round(Number(monto) * 100) / 100;
-    if (monto === "" || !(valor >= 0)) return void toast.error("Escriba cuánto pagó");
-    setPago(clavePago(t.Id, p.vence), valor);
-    setAbierto(false);
-    toast.success("Pago anotado", { description: `${nombreTarjeta(t)} · ${formatMoney(valor)}. No se resta otra vez de sus gastos.` });
-  }
-
   return (
     <Card role="region" aria-label="Por pagar" className="grid grid-cols-1 gap-x-10 gap-y-5 p-5 xl:p-6 2xl:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-3">
@@ -122,33 +115,112 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
         </div>
         <p className={`text-4xl font-semibold tracking-tight tabular-nums ${listo ? "text-positivo" : ""}`}>{cifra(e)}</p>
         {sinDatos && <p className="text-sm font-medium">Falta importar el estado que cerró el {dia(p.cierre)} para saber el monto real.</p>}
-        {abierto ? (
-          <form onSubmit={guardar} className="flex flex-col gap-2">
-            <Label htmlFor={id}>¿Cuánto pagó en total?</Label>
-            <div className="relative">
-              <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-medium text-muted-foreground">S/</span>
-              <Input id={id} autoFocus type="number" inputMode="decimal" min="0" step="0.01" value={monto} onChange={(ev) => setMonto(ev.target.value)} className="h-11 bg-card pl-9 text-right font-semibold tabular-nums" />
-            </div>
-            <div className="flex gap-3">
-              <Button type="button" variant="outline" className="h-11 flex-1" onClick={() => setAbierto(false)}>Cancelar</Button>
-              <Button type="submit" className="h-11 flex-1">Guardar</Button>
-            </div>
-          </form>
-        ) : (
-          <Button variant="outline" className="mt-1 h-11 w-full" onClick={() => { setMonto((pagado || p.total).toFixed(2)); setAbierto(true); }}>
-            <CircleCheck /> {pagado || listo ? "Cambiar lo pagado" : "Ya pagué"}
-          </Button>
+        {abierto ? <FormularioPago t={t} p={p} falta={falta} cuentas={tarjetas.filter((c) => c.Tipo === "D")} onCerrar={() => setAbierto(false)} /> : (
+          <Button variant="outline" className="mt-1 h-11 w-full" onClick={() => setAbierto(true)}><CircleCheck /> {pagado || listo ? "Anotar otro pago" : "Ya pagué"}</Button>
         )}
+        <PagosAnotados t={t} p={p} tarjetas={tarjetas} />
         {!listo && <p className="flex gap-1.5 text-xs text-muted-foreground"><BellRing className="mt-0.5 size-3 shrink-0" aria-hidden="true" /> Le avisaremos 7 y 3 días antes, y el mismo día.</p>}
       </div>
       <dl className="flex min-w-0 flex-col divide-y divide-border border-t border-border text-sm tabular-nums 2xl:border-t-0 2xl:border-l 2xl:pl-10 *:flex *:items-baseline *:justify-between *:gap-4 *:py-2.5 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dt]:text-muted-foreground">
-        <div><dt>Consumos del {dia(p.desde)} al {dia(p.cierre)}{p.abierto && ", aún abierto"}</dt><dd>{formatMoney(p.consumos)}</dd></div>
+        <div><dt>{p.delBanco ? `Total de su estado al ${dia(p.cierre)}` : `Consumos del ${dia(p.desde)} al ${dia(p.cierre)}${p.abierto ? ", aún abierto" : ""}`}</dt><dd>{formatMoney(p.consumos)}</dd></div>
         {porCargar > 0 && <div><dt>Cuotas que faltan cargar</dt><dd>{formatMoney(porCargar)}</dd></div>}
         {pagado > 0 && <div><dt>Ya pagó</dt><dd className="text-positivo">-{formatMoney(pagado)}</dd></div>}
         {siguiente && siguiente.total > 0 && <div><dt>Va para el pago del {dia(siguiente.vence)}</dt><dd>{formatMoney(siguiente.total)}</dd></div>}
         {debe.length > 1 && <div><dt>Debe entre todas sus tarjetas</dt><dd>{formatMoney(debe.reduce((s, v) => s + v, 0))}</dd></div>}
       </dl>
     </Card>
+  );
+}
+
+function FormularioPago({ t, p, falta, cuentas, onCerrar }: { t: Tarjeta; p: PeriodoPago; falta: number; cuentas: Tarjeta[]; onCerrar: () => void }) {
+  const token = useAuth((s) => s.token);
+  const refrescar = useRefrescar();
+  const hoy = toDateInputValue(new Date());
+  const desde = toDateInputValue(inicioPagos(p));
+  const [monto, setMonto] = useState(falta > 0 ? falta.toFixed(2) : "");
+  const [fecha, setFecha] = useState(hoy);
+  const [cuenta, setCuenta] = useState(cuentas[0] ? String(cuentas[0].Id) : "");
+  const [guardando, setGuardando] = useState(false);
+
+  async function guardar(ev: FormEvent) {
+    ev.preventDefault();
+    const Monto = Math.round(Number(monto) * 100) / 100;
+    setGuardando(true);
+    try {
+      await apiRequest("/buzon/pagos", { method: "POST", token, body: { TarjetaId: t.Id, CuentaId: cuenta ? Number(cuenta) : null, Fecha: fecha, Monto } });
+      await refrescar("buzon");
+      toast.success("Pago anotado", { description: `${nombreTarjeta(t)} · ${formatMoney(Monto)}. No cuenta como un gasto más.` });
+      onCerrar();
+    } catch (e) {
+      toast.error(mensajeError(e, "No se pudo anotar el pago"));
+      setGuardando(false);
+    }
+  }
+
+  return (
+    <form onSubmit={(ev) => void guardar(ev)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="pago-monto">¿Cuánto pagó?</Label>
+        <CampoMonto id="pago-monto" autoFocus required value={monto} onChange={(ev) => setMonto(ev.target.value)} className="h-11 rounded-lg text-base md:text-base" />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="pago-dia">¿Qué día?</Label>
+        {/* Un pago anterior ya esta descontado, o es de otro vencimiento */}
+        <Input id="pago-dia" type="date" required min={desde <= hoy ? desde : undefined} max={hoy} value={fecha} onChange={(ev) => setFecha(ev.target.value)} className="h-11 bg-card" />
+      </div>
+      <div className="flex flex-col gap-1.5 sm:col-span-2">
+        <Label htmlFor="pago-cuenta">¿De qué cuenta salió?</Label>
+        <select id="pago-cuenta" value={cuenta} onChange={(ev) => setCuenta(ev.target.value)} className="h-11 w-full rounded-lg border border-border bg-card px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm">
+          {cuentas.map((c) => <option key={c.Id} value={c.Id}>{nombreTarjeta(c)}</option>)}
+          <option value="">Otra cuenta o efectivo</option>
+        </select>
+      </div>
+      <div className="flex gap-3 sm:col-span-2">
+        <Button type="button" variant="outline" className="h-11 flex-1" onClick={onCerrar}>Cancelar</Button>
+        <Button type="submit" className="h-11 flex-1" disabled={guardando}>{guardando && <Loader2 className="animate-spin" />} Guardar</Button>
+      </div>
+    </form>
+  );
+}
+
+/** Lo que la persona anoto para este vencimiento, por si se equivoco. Lo que dijo el banco no se quita desde aqui. */
+function PagosAnotados({ t, p, tarjetas }: { t: Tarjeta; p: PeriodoPago; tarjetas: Tarjeta[] }) {
+  const token = useAuth((s) => s.token);
+  const refrescar = useRefrescar();
+  const { data } = useBuzon();
+  const clave = clavePago(t.Id, p.vence);
+  const local = useUI((s) => s.pagosTarjeta[clave]);
+  const quitarLocal = useUI((s) => s.quitarPagoTarjeta);
+  const desde = inicioPagos(p);
+  const suyos = (data?.Pagos ?? []).filter((x) => x.TarjetaId === t.Id && parseDate(x.Fecha) >= desde && parseDate(x.Fecha) <= p.vence);
+
+  async function quitar(monto: number, cuando: string, borrar: () => Promise<unknown> | void) {
+    if (!(await confirmar("¿Quitar este pago?", `${formatMoney(monto)}${cuando}. Volverá a sumar en lo que debe de la tarjeta.`, "Quitar"))) return;
+    try {
+      await borrar();
+      toast.success("Pago quitado", { description: formatMoney(monto) });
+    } catch (e) {
+      toast.error(mensajeError(e, "No se pudo quitar"));
+    }
+  }
+
+  const filas = suyos.map((x) => {
+    const cuenta = tarjetas.find((c) => c.Id === x.CuentaId);
+    return { clave: String(x.Id), monto: x.Monto, texto: `Pagó el ${dia(parseDate(x.Fecha))}${cuenta ? ` con ${nombreTarjeta(cuenta)}` : ""}`,
+      borrar: () => quitar(x.Monto, ` del ${dia(parseDate(x.Fecha))}`, async () => { await apiRequest(`/buzon/pagos/${x.Id}`, { method: "DELETE", token }); await refrescar("buzon"); }) };
+  });
+  if (local) filas.push({ clave: "local", monto: local, texto: "Pago anotado solo en este equipo", borrar: () => quitar(local, "", () => quitarLocal(clave)) });
+  if (!filas.length) return null;
+  return (
+    <ul aria-label="Pagos que anotó" className="divide-y divide-border text-sm">
+      {filas.map((f) => (
+        <li key={f.clave} className="flex items-center gap-2 py-1">
+          <span className="min-w-0 flex-1 text-muted-foreground">{f.texto}</span>
+          <span className="shrink-0 font-semibold tabular-nums">{formatMoney(f.monto)}</span>
+          <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0" aria-label={`Quitar el pago de ${formatMoney(f.monto)}`} onClick={() => void f.borrar()}><Trash2 /></Button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

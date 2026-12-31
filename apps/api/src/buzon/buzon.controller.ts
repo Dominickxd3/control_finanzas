@@ -1,5 +1,7 @@
-import { Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { pagoTarjetaSchema, type PagoTarjetaInput } from '@cf/shared';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { ZodPipe } from '../common/pipes/zod.pipe';
 import type { Usuario } from '../usuarios/entities/usuario.entity';
 import { BuzonService } from './buzon.service';
 
@@ -17,5 +19,16 @@ export class BuzonController {
   @HttpCode(200)
   leer(@CurrentUser() usuario: Usuario) {
     return this.buzon.leerAhora(usuario.Id);
+  }
+
+  /** Un pago de tarjeta anotado a mano */
+  @Post('pagos')
+  anotarPago(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(pagoTarjetaSchema)) dto: PagoTarjetaInput) {
+    return this.buzon.anotarPago(usuario.Id, dto);
+  }
+
+  @Delete('pagos/:id')
+  quitarPago(@CurrentUser() usuario: Usuario, @Param('id', ParseIntPipe) id: number) {
+    return this.buzon.quitarPago(usuario.Id, id);
   }
 }

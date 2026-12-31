@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
-import { claveMes, clavePago, consumidoSegunEstado, consumoTarjeta, deudaDelMes, entra, esPagoTarjeta, conBilleteras, gastoDelMes, parseDate } from "@cf/shared";
-import { CircleCheck, FileUp, Pencil, Plus, Trash2 } from "lucide-react";
+import { claveMes, clavePago, consumidoSegunEstado, consumoTarjeta, deudaDelMes, entra, esPagoTarjeta, conBilleteras, gastoDelMes, parseDate, proximoDia } from "@cf/shared";
+import { CircleCheck, FileUp, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { Link } from "react-router";
 import { proximaFecha } from "@/lib/periodo";
@@ -12,6 +12,7 @@ import { formatDate, formatHora, formatMoney } from "@/lib/format";
 import { IconoCategoria } from "@/components/icono-categoria";
 import { BarrasMes, Cuotas, PagoTarjeta, usePagos } from "@/components/tarjetas/por-pagar";
 import { SaldoBilletera } from "@/components/tarjetas/billetera";
+import { HistorialTarjeta } from "@/components/tarjetas/cambio";
 import { CaraTarjeta, fondoTarjeta } from "@/components/tarjetas/cara";
 import { aliasSinBanco, colorTarjeta, disenoTarjeta } from "@/lib/bancos";
 import type { Categoria, Tarjeta } from "@/lib/types";
@@ -29,31 +30,34 @@ function importe(t: Tarjeta, valor: number) {
 }
 
 const dia = (f: Date) => f.toLocaleDateString("es-PE", { day: "numeric", month: "short" });
+/** "20 de enero" */
+const diaMes = (f: Date) => f.toLocaleDateString("es-PE", { day: "numeric", month: "long" }).toLowerCase();
 
 /**
  * Cuanto de la linea esta ocupado: el pago de ahora, el del mes que sigue y las cuotas que faltan.
  * El total sale del ultimo estado de cuenta (su linea utilizada, menos lo pagado y mas lo nuevo) o, sin el, de lo registrado.
  * `lista`: con el detalle de cada parte.
  */
-function LineaUsada({ t, pago: { falta, proximo, luego }, lista }: { t: Tarjeta; pago: Pago; lista?: boolean }) {
+function LineaUsada({ t, pago: { falta, listo, sinDatos, proximo, siguiente, luego, tarde }, lista }: { t: Tarjeta; pago: Pago; lista?: boolean }) {
   const data = useMovimientosDe(t.Id);
   const estado = useUI((s) => s.lineaEstado[t.Id]);
   const pagos = usePagosHechos();
   const segunBanco = estado ? consumidoSegunEstado({ ...t, DiaCorte: t.DiaCorte ?? null, DiaPago: t.DiaPago ?? null }, data, estado, (vence) => pagos[clavePago(t.Id, vence)], new Date()) : null;
   const registrado = Math.round((falta + luego.siguiente + luego.despues) * 100) / 100;
-  const usada = segunBanco ?? registrado;
+  const usada = segunBanco == null ? registrado : Math.round((segunBanco + tarde) * 100) / 100; // lo que ese estado aun no cobraba tambien ocupa la linea
   const sinRegistrar = Math.round((usada - registrado) * 100) / 100;
   const linea = t.LineaCredito;
   const libre = linea == null ? null : Math.round((linea - usada) * 100) / 100;
   const pct = linea ? (usada / linea) * 100 : null;
-  const vence = proximo.vence;
-  const mes = new Date(vence.getFullYear(), vence.getMonth() + 1, 1).toLocaleDateString("es-PE", { month: "long" }).toLowerCase();
-  const filas = [[`Pagar hasta el ${dia(vence)}`, falta], [`Pago de ${mes}`, luego.siguiente], ["Cuotas de más adelante", luego.despues], ["Otros, según su banco", sinRegistrar]] as const;
+  const { vence } = proximo;
+  const venceDespues = siguiente?.vence ?? proximoDia(t.DiaPago!, new Date(vence.getFullYear(), vence.getMonth(), vence.getDate() + 1));
+  const abierto = proximo.abierto ? proximo : siguiente;
+  const crece = abierto && `Puede subir hasta el ${diaMes(abierto.cierre)}`;
   return (
     <section aria-label="Línea de la tarjeta" className="flex flex-col gap-2">
       <dl className="flex justify-between gap-3 tabular-nums [&_dd]:text-lg [&_dd]:font-semibold [&_dd]:whitespace-nowrap [&_dt]:text-sm [&_dt]:text-muted-foreground">
-        <div><dt>Consumido</dt><dd>{formatMoney(usada)}</dd></div>
-        {libre != null && <div className="text-right"><dt>{libre < 0 ? "Se pasó por" : "Disponible"}</dt><dd className={libre < 0 ? "text-destructive" : ""}>{formatMoney(Math.abs(libre))}</dd></div>}
+        <div><dt>Debe en total</dt><dd>{formatMoney(usada)}</dd></div>
+        {libre != null && <div className="text-right"><dt>{libre < 0 ? "Se pasó por" : "Le queda para usar"}</dt><dd className={libre < 0 ? "text-destructive" : ""}>{formatMoney(Math.abs(libre))}</dd></div>}
       </dl>
       {pct != null && linea != null && (
         <>
@@ -61,10 +65,22 @@ function LineaUsada({ t, pago: { falta, proximo, luego }, lista }: { t: Tarjeta;
           <p className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground tabular-nums"><span>Línea de crédito: {formatMoney(linea)}</span><span>{pct > 0 && pct < 1 ? "<1" : Math.round(pct)} %</span></p>
         </>
       )}
-      {lista && usada > 0 && (
-        <dl className="mt-1 flex flex-col gap-2 text-sm tabular-nums *:flex *:justify-between *:gap-3 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dt]:text-muted-foreground">
-          {filas.map(([nombre, monto]) => monto > 0 && <div key={nombre}><dt>{nombre}</dt><dd>{formatMoney(monto)}</dd></div>)}
-          {libre != null && falta > 0 && <div className="border-t border-border pt-2"><dt>Disponible cuando pague</dt><dd>{formatMoney(libre + falta)}</dd></div>}
+      {lista && (
+        <dl className="mt-2 flex flex-col divide-y divide-border border-t border-border text-sm tabular-nums *:flex *:items-baseline *:justify-between *:gap-3 *:py-3 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dt]:text-muted-foreground">
+          <div>
+            <dt>Pago del {diaMes(vence)}{proximo.abierto && <span className="block text-xs">{crece}</span>}</dt>
+            <dd>{listo ? <span className="inline-flex items-center gap-1 text-positivo"><CircleCheck className="size-4" aria-hidden="true" /> Pagado</span> : sinDatos && !falta ? "Por confirmar" : formatMoney(falta)}</dd>
+          </div>
+          {(siguiente || luego.siguiente > 0) && (
+            <div>
+              <dt>Pago del {diaMes(venceDespues)}{!proximo.abierto && crece && <span className="block text-xs">{crece}</span>}</dt>
+              <dd>{formatMoney(luego.siguiente)}</dd>
+            </div>
+          )}
+          {luego.despues > 0 && <div><dt>Desde {nombreMes(new Date(venceDespues.getFullYear(), venceDespues.getMonth() + 1, 1))}, en cuotas</dt><dd>{formatMoney(luego.despues)}</dd></div>}
+          {/* Menos de un sol es solo el redondeo de las cuotas */}
+          {sinRegistrar >= 1 && <div><dt>Otros, según su banco</dt><dd>{formatMoney(sinRegistrar)}</dd></div>}
+          {libre != null && falta > 0 && <div><dt>Le quedará cuando pague</dt><dd>{formatMoney(libre + falta)}</dd></div>}
         </dl>
       )}
       {segunBanco != null && <p className="text-xs text-muted-foreground">Según su estado de cuenta del {dia(parseDate(estado.hasta))}</p>}
@@ -228,7 +244,7 @@ function ConsumoMes({ t, mes }: { t: Tarjeta; mes: string }) {
   const { total, compras, cuotas } = gastoDelMes(t.Id, useMovimientosDe(t.Id), mes, new Date());
   const enCuotas = cuotas.reduce((s, c) => s + c.Monto, 0);
   const detalle = useDetalleMes(t, mes);
-  const filas = detalle.length ? detalle : enCuotas > 0 ? [["Compras del mes", compras], ["Cuotas", enCuotas]] as const : [];
+  const filas = detalle.length ? detalle : enCuotas > 0 ? ([["Compras del mes", compras], ["Cuotas", enCuotas]] as const).filter(([, monto]) => monto) : [];
   const pct = t.Tipo === "C" && t.Moneda === "PEN" && t.LineaCredito ? (total / t.LineaCredito) * 100 : null;
   return (
     <section aria-label={t.Tipo === "B" ? "Consumo de la billetera" : t.Tipo === "C" ? "Línea de la tarjeta" : "Consumo de la tarjeta"} className="flex flex-col gap-2">
@@ -256,16 +272,19 @@ function DeudaMes({ t, mes }: { t: Tarjeta; mes: string }) {
   const d = deudaDelMes(t, mes, estado, usePagosDeTarjeta(t.Id), useMovimientosDe(t.Id), new Date());
   if (!d || (!d.debia && !d.pagos.length)) return null;
   return (
+    <>
     <dl aria-label="Deuda y pagos del mes" className="mt-1 flex flex-col gap-2 border-t border-border pt-3 text-sm tabular-nums *:flex *:justify-between *:gap-3 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dt]:text-muted-foreground">
-      <div><dt>{d.delBanco ? "Debía" : "Debía, según lo registrado,"} al {dia(parseDate(d.hasta))}</dt><dd>{formatMoney(d.debia)}</dd></div>
+      {!d.incompleto && <div><dt>{d.delBanco ? "Debía" : "Debía, según lo registrado,"} al {dia(parseDate(d.hasta))}</dt><dd>{formatMoney(d.debia)}</dd></div>}
       {d.pagos.map((p, i) => (
         <div key={i}>
           <dt>Pagó el {dia(parseDate(p.Fecha))}{p.wardadito > 0 && <span className="block text-xs">{p.wardadito < p.Monto ? `${formatMoney(p.wardadito)} de su Wardadito` : "De su Wardadito"}</span>}</dt>
           <dd className="text-positivo">-{formatMoney(p.Monto)}</dd>
         </div>
       ))}
-      {d.pagos.length > 0 && <div className="border-t border-border pt-2"><dt>{d.falta > 0 ? "Faltó pagar" : d.falta < 0 ? "Pagó de más" : "Quedó pagado"}</dt><dd>{formatMoney(Math.abs(d.falta))}</dd></div>}
+      {d.pagos.length > 0 && !d.incompleto && <div className="border-t border-border pt-2"><dt>{d.falta > 0 ? "Faltó pagar" : d.falta < 0 ? "Pagó de más" : "Quedó pagado"}</dt><dd>{formatMoney(Math.abs(d.falta))}</dd></div>}
     </dl>
+    {d.incompleto && <p className="mt-1 rounded-lg border border-border p-3 text-sm">Falta importar el estado de cuenta de {nombreMes(parseDate(`${mes}-01`))}. Con él sabrá cuánto debía y qué compró.</p>}
+    </>
   );
 }
 
@@ -284,6 +303,7 @@ type Props = {
   onImportar: (t: Tarjeta) => void;
   onEdit: (t: Tarjeta) => void;
   onDelete: (t: Tarjeta) => void;
+  onCambiar: (t: Tarjeta) => void;
 };
 
 const nombreMes = (f: Date) => f.toLocaleDateString("es-PE", { month: "long" }).toLowerCase();
@@ -350,7 +370,7 @@ function Movimientos({ t, mes, cuantos = ULTIMOS }: { t: Tarjeta; mes: string | 
         {gastos.length > 0 && <Link to="/transacciones" state={mes ? { clave: mes, medio: t.Id } : undefined} className="text-sm font-medium underline-offset-4 hover:underline">{mes ? (gastos.length === 1 ? "Ver en transacciones" : `Ver los ${gastos.length} en transacciones`) : "Ver transacciones"}</Link>}
       </div>
       {lista.length === 0 ? (
-        <p className="py-8 text-center text-muted-foreground">{mes ? "No hay gastos registrados en ese mes." : `Aún no registra gastos con esta ${t.Tipo === "B" ? "billetera" : "tarjeta"}. Importe su estado de cuenta para traerlos.`}</p>
+        <p className="py-8 text-center text-muted-foreground">{mes ? (t.Tipo === "C" ? `Aún no tiene compras de ${nombreMes(parseDate(`${mes}-01`))} en la app. Si las hizo, importe su estado de cuenta.` : "No hay gastos registrados en ese mes.") : `Aún no registra gastos con esta ${t.Tipo === "B" ? "billetera" : "tarjeta"}. Importe su estado de cuenta para traerlos.`}</p>
       ) : (
         <div className={mes ? "relative flex-1 2xl:min-h-80" : "contents"}>
         {/* Un mes puede traer cientos: la lista se desplaza dentro de la tarjeta, sin alargar la pantalla */}
@@ -379,7 +399,7 @@ function Movimientos({ t, mes, cuantos = ULTIMOS }: { t: Tarjeta; mes: string | 
 }
 
 /** Pantalla del Wallet. Jerarquia: tarjeta elegida, cuanto pagar, de que es la deuda (cuotas y movimientos) y uso de la linea. */
-export function WalletDetalle({ tarjetas, inicial = null, onGasto, onImportar, onEdit, onDelete }: Props) {
+export function WalletDetalle({ tarjetas, inicial = null, onGasto, onImportar, onEdit, onDelete, onCambiar }: Props) {
   const [id, setElegida] = useState(inicial);
   const { tarjetaPredeterminada, setTarjetaPredeterminada } = useUI();
   const [mesTocado, setMesTocado] = useState<{ tarjeta: number; mes: string } | null>(null);
@@ -445,8 +465,11 @@ export function WalletDetalle({ tarjetas, inicial = null, onGasto, onImportar, o
 
       <Card className="gap-4 p-5 max-2xl:self-start lg:max-2xl:sticky lg:max-2xl:top-4 lg:col-start-1">
         <Uso t={actual} pago={pago} lista mes={mes} />
-        <Datos t={actual} lista sinLinea={!!pago && actual.Moneda === "PEN" && actual.LineaCredito != null} />
+        {/* Con los pagos a la vista, sus fechas ya van junto a cada monto; en un mes elegido no vienen al caso */}
+        {!(actual.Tipo === "C" && (mes || (pago && actual.Moneda === "PEN"))) && <Datos t={actual} lista sinLinea={!!pago && actual.Moneda === "PEN" && actual.LineaCredito != null} />}
+        <HistorialTarjeta t={actual} />
         <div className="mt-auto grid grid-cols-2 gap-2">
+          {!esBilletera && <Button variant="outline" className="col-span-2 h-11" onClick={() => onCambiar(actual)}><RefreshCw /> Me cambiaron la tarjeta</Button>}
           <Button variant="outline" className="h-11" aria-label={`Editar ${actual.Alias}`} onClick={() => onEdit(actual)}><Pencil /> Editar</Button>
           <Button variant="outline" className="h-11 text-destructive hover:text-destructive" aria-label={`Eliminar ${actual.Alias}`} onClick={() => onDelete(actual)}><Trash2 /> Eliminar</Button>
         </div>

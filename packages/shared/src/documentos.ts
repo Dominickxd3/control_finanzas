@@ -263,7 +263,7 @@ function lineaUtilizada(textos: string[]): number | null {
 /** Lo que dice un estado de cuenta de la linea: cuanto estaba usado al cerrar (`hasta`) y los pagos que ya desconto */
 export type LineaEstado = { hasta: string; utilizada: number; total: number | null; pagos: number[] };
 
-type Estado = { consumos: Consumo[]; ultimos4: string | null; /** Del estado mas antiguo del archivo */ saldoAnterior: number; total: ReturnType<typeof comprobar>;
+type Estado = { consumos: Consumo[]; ultimos4: string | null; total: ReturnType<typeof comprobar>;
   /** Un elemento por cada estado del archivo, del mas reciente al mas antiguo */
   periodos: { hasta: string; total: ReturnType<typeof comprobar>; linea: LineaEstado | null }[];
   /** hay fechas sin anio y el archivo no dice de cuando es; se toma `hoy` como referencia */
@@ -303,7 +303,6 @@ function leerTramos(lineas: Linea[], hoy: Date, cuenta: boolean): Estado {
   return {
     consumos: leidos.flatMap((e) => e.consumos.map((c) => ({ ...c, periodo: e.hasta }))),
     ultimos4: leidos.find((e) => e.ultimos4)?.ultimos4 ?? null,
-    saldoAnterior: leidos.at(-1)!.saldoAnterior,
     anioSupuesto: false,
     total: totales.length ? { banco: suma("banco"), leido: suma("leido"), coincide: totales.every((t) => t.coincide) } : null,
     periodos: leidos.flatMap((e) => e.periodos),
@@ -411,7 +410,7 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
   const linea = utilizada == null || !corte ? null : { hasta, utilizada, total: total?.banco ?? null, pagos: consumos.filter((c) => c.tipo === "abono" && c.Moneda === "PEN" && /\bPAGO\b/.test(c.Descripcion)).map((c) => c.Monto) };
   return {
     consumos: consumos.map((c) => (c.cuota && c.tipo !== "abono" ? { ...c, Fecha: fechaDeCuota(c.Fecha, fin) } : c)),
-    ultimos4, anioSupuesto, saldoAnterior, total, periodos: [{ hasta, total, linea }],
+    ultimos4, anioSupuesto, total, periodos: [{ hasta, total, linea }],
   };
 }
 
@@ -484,8 +483,25 @@ function deOtroEstado(consumos: Consumo[]): (c: Consumo, m: Registrado) => boole
   };
 }
 
+/** Dice si ese movimiento se pago con otro medio y no puede ser el consumo de esa posicion */
+type DeOtroMedio<M> = (i: number, m: M) => boolean;
+
+/**
+ * Pagado con otra tarjeta o billetera: el Yape de S/ 2.00 del dia 26 no es la compra de S/ 2.00 con la tarjeta del 27.
+ * Una billetera y la cuenta de la que sale su dinero cuentan como el mismo medio. Entre dos tarjetas, si nombran el
+ * mismo comercio puede ser la misma compra anotada en la que no era.
+ */
+export function conOtroMedio(descripcion: string, tarjetaId: number, m: { TarjetaId?: number | null; Descripcion?: string | null }, tarjetas: { Id: number; Tipo: string; VinculadaId?: number | null }[]): boolean {
+  if (!m.TarjetaId || m.TarjetaId === tarjetaId) return false;
+  const [esta, otra] = [tarjetaId, m.TarjetaId].map((id) => tarjetas.find((t) => t.Id === id));
+  if (!esta || !otra || esta.VinculadaId === otra.Id || otra.VinculadaId === esta.Id) return false;
+  if (esta.Tipo === "B" || otra.Tipo === "B") return true;
+  const suyas = palabras(m.Descripcion);
+  return suyas.length > 0 && !palabras(descripcion).some((p) => suyas.includes(p));
+}
+
 /** Movimiento que corresponde a cada consumo: mismo monto y hasta 3 dias de diferencia; primero los de la misma fecha. */
-function emparejar<M extends Registrado>(consumos: Consumo[], movimientos: M[]): { pares: Map<number, M>; libres: M[] } {
+function emparejar<M extends Registrado>(consumos: Consumo[], movimientos: M[], otroMedio: DeOtroMedio<M> = () => false): { pares: Map<number, M>; libres: M[] } {
   const libres = movimientos.filter((m) => m.categoria?.Tipo === "G" && m.Monto > 0);
   const pares = new Map<number, M>();
   const ajeno = deOtroEstado(consumos);
@@ -496,13 +512,13 @@ function emparejar<M extends Registrado>(consumos: Consumo[], movimientos: M[]):
   for (const m of libres) if (m.Descripcion) exactos.set(clave(m), [...(exactos.get(clave(m)) ?? []), m]);
   // Primero el mismo texto: con varios Yapes de S/ 1.00 en un dia, el nuevo es el que no estaba
   consumos.forEach((c, i) => {
-    const m = c.tipo === "abono" || c.Moneda !== "PEN" ? undefined : exactos.get(clave(c))?.shift();
+    const m = c.tipo === "abono" || c.Moneda !== "PEN" ? undefined : exactos.get(clave(c))?.find((x) => libres.includes(x) && !otroMedio(i, x));
     if (m) { pares.set(i, m); libres.splice(libres.indexOf(m), 1); }
   });
   for (const dias of [0, 3]) {
     consumos.forEach((c, i) => {
       if (c.tipo === "abono" || c.Moneda !== "PEN" || pares.has(i)) return;
-      const j = libres.findIndex((m) => Math.abs(m.Monto - c.Monto) < 0.005 && Math.abs(enDias(m.Fecha) - enDias(c.Fecha)) <= dias && !(dias && ajeno(c, m)) && !otroYape(c, m));
+      const j = libres.findIndex((m) => Math.abs(m.Monto - c.Monto) < 0.005 && Math.abs(enDias(m.Fecha) - enDias(c.Fecha)) <= dias && !(dias && ajeno(c, m)) && !otroYape(c, m) && !otroMedio(i, m));
       if (j < 0) return;
       pares.set(i, libres.splice(j, 1)[0]); // cada movimiento explica un solo consumo
     });
@@ -511,7 +527,7 @@ function emparejar<M extends Registrado>(consumos: Consumo[], movimientos: M[]):
 }
 
 /** Con que movimiento ya registrado coincide cada consumo. */
-export const coincidencias = <M extends Registrado>(consumos: Consumo[], movimientos: M[]): Map<number, M> => emparejar(consumos, movimientos).pares;
+export const coincidencias = <M extends Registrado>(consumos: Consumo[], movimientos: M[], otroMedio?: DeOtroMedio<M>): Map<number, M> => emparejar(consumos, movimientos, otroMedio).pares;
 
 /**
  * Una compra que ya esta por sus cuotas: el correo trae el total y el estado de cuenta "TIENDA 02/06".
@@ -606,8 +622,10 @@ const palabras = (s?: string | null) => comercio(s ?? "").split(" ").filter((p) 
  * - mismo monto y fecha, pero con otra tarjeta o ninguna
  * Son propuestas: la persona decide si se corrigen.
  */
-export function porCorregir<M extends Registrado & { TarjetaId?: number | null; Descripcion?: string | null }>(consumos: Consumo[], movimientos: M[], tarjetaId: number): Map<number, M> {
-  const { pares, libres } = emparejar(consumos, movimientos);
+export function porCorregir<M extends Registrado & { TarjetaId?: number | null; Descripcion?: string | null }>(consumos: Consumo[], movimientos: M[], tarjetaId: number, otroMedio?: DeOtroMedio<M>): Map<number, M> {
+  const { pares, libres } = emparejar(consumos, movimientos, otroMedio);
+  const fechas = consumos.map((c) => c.Fecha).sort();
+  const fuera = (m: M) => m.Fecha.slice(0, 10) < fechas[0] || m.Fecha.slice(0, 10) > fechas.at(-1)!;
   const mismo = (c: Consumo, m: M) => {
     const suyas = palabras(m.Descripcion);
     return palabras(c.Descripcion).some((p) => suyas.includes(p));
@@ -619,40 +637,13 @@ export function porCorregir<M extends Registrado & { TarjetaId?: number | null; 
   consumos.forEach((c, i) => {
     if (c.tipo === "abono" || c.Moneda !== "PEN" || pares.has(i)) return;
     const lejos = (m: M) => Math.abs(enDias(m.Fecha) - enDias(c.Fecha));
-    const [elegido] = sueltos.filter((m) => lejos(m) <= (Math.abs(m.Monto - c.Monto) < 0.005 ? 10 : 3) && mismo(c, m) && !ajeno(c, m)).sort((a, b) => lejos(a) - lejos(b));
+    // Con otro monto y fuera de estas fechas es una compra del estado anterior o del siguiente
+    const igual = (m: M) => Math.abs(m.Monto - c.Monto) < 0.005;
+    const [elegido] = sueltos.filter((m) => lejos(m) <= (igual(m) ? 10 : 3) && (igual(m) || !fuera(m)) && mismo(c, m) && !ajeno(c, m)).sort((a, b) => lejos(a) - lejos(b));
     if (!elegido) return;
     sueltos.splice(sueltos.indexOf(elegido), 1);
     res.set(i, elegido);
   });
-  return res;
-}
-
-/**
- * Que hacer con cada pago de tarjeta del estado, para no contar dos veces el mismo dinero:
- * - registrado: ya esta en Transacciones
- * - incluido: suma lo mismo que los consumos de la lista que paga, que ya se restan
- * - anterior: paga consumos que no estan en la lista ni registrados (o justo el saldo anterior); hay que restarlo
- * - revisar: hay consumos antes del pago, pero no cuadran
- */
-export type SituacionPago = "registrado" | "incluido" | "anterior" | "revisar";
-
-export function situacionPagos(consumos: Consumo[], movimientos: (Registrado & { TarjetaId?: number | null; Descripcion?: string | null })[], tarjetaId: number, saldoAnterior = 0, /** Con varios estados, cierre del mas antiguo: desde ahi se paga lo que ya esta en la lista */ primerCierre?: string): Map<number, SituacionPago> {
-  const dia = (f: string) => Date.parse(f.slice(0, 10)) / 86_400_000;
-  const enSoles = consumos.map((c, i) => ({ ...c, i })).filter((c) => c.Moneda === "PEN").sort((a, b) => a.Fecha.localeCompare(b.Fecha));
-  const compras = enSoles.filter((c) => c.tipo !== "abono");
-  const gastos = movimientos.filter((m) => m.categoria?.Tipo === "G" && m.Monto > 0);
-  const res = new Map<number, SituacionPago>();
-  let previo = "";
-  for (const p of enSoles.filter((c) => c.tipo === "abono" && esPagoTarjeta(c.Descripcion))) {
-    const antes = compras.filter((c) => c.Fecha > previo && c.Fecha <= p.Fecha);
-    let suma = 0;
-    const cuadra = antes.some((c) => Math.abs((suma = centimos(suma + c.Monto)) - p.Monto) < 0.005);
-    const registrado = gastos.some((m) => Math.abs(m.Monto - p.Monto) < 0.005 && Math.abs(dia(m.Fecha) - dia(p.Fecha)) <= 3 && esPagoTarjeta(m.Descripcion));
-    // Consumos de esta tarjeta ya guardados en las semanas previas: el pago podria ser de ellos
-    const guardados = gastos.some((m) => m.TarjetaId === tarjetaId && !esPagoTarjeta(m.Descripcion) && dia(m.Fecha) <= dia(p.Fecha) && dia(p.Fecha) - dia(m.Fecha) <= 45);
-    res.set(p.i, registrado ? "registrado" : cuadra || (primerCierre && p.Fecha > primerCierre) ? "incluido" : guardados || (antes.length && Math.abs(p.Monto - saldoAnterior) >= 0.005) ? "revisar" : "anterior");
-    previo = p.Fecha;
-  }
   return res;
 }
 

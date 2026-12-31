@@ -84,9 +84,7 @@ export function colorBanco(banco: string): string {
   return OTROS[suma % OTROS.length];
 }
 
-/** "Interbank •• 0937"; una billetera, "Yape" o "Yape · PERSONAL" */
-export const nombreTarjeta = (t: { Banco: string; Alias: string; Ultimos4?: string | null }) =>
-  t.Ultimos4 ? `${t.Banco} •• ${t.Ultimos4}` : normalizar(t.Alias) === normalizar(t.Banco) ? t.Banco : `${t.Banco} · ${t.Alias}`;
+export { nombreTarjeta } from "@cf/shared";
 
 export const TIPOS: Record<Tipo, string> = { C: "Crédito", D: "Débito", B: "Billetera" };
 

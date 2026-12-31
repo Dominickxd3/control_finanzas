@@ -2,7 +2,7 @@
    TIPOS COMPARTIDOS - coinciden con las respuestas de la API NestJS
 ============================================================================ */
 
-import type { Modulo } from "@cf/shared";
+import type { Modulo, PagoAnotado } from "@cf/shared";
 
 export type TipoCategoria = "I" | "G";
 
@@ -141,6 +141,15 @@ export interface Buzon {
   /** Correos antiguos reenviados como adjuntos en el ultimo dia, ya comparados con lo registrado */
   Anteriores?: { Nuevos: number; Repetidos: number; Gastos: number; YaRegistrados: number; SinComprobar: number; Error: string | null } | null;
   Movimientos: { Id: number; Tipo: "S" | "G" | "T" | "C"; Fecha: string; Hora?: string | null; Monto: number; Cuenta: string | null; Tarjeta: string | null; Detalle: string | null; /** Gasto de una compra; null si falta su tarjeta */ TransaccionId: number | null }[];
+  /** Pagos de tarjeta que anoto la persona */
+  Pagos?: PagoAnotado[];
+}
+export interface Telegram {
+  /** El servidor tiene la llave del bot (TELEGRAM_BOT_TOKEN) */
+  Disponible: boolean;
+  Bot: string | null;
+  Conectado: boolean;
+  Error: string | null;
 }
 export interface CorreoAvisos {
   Activo: boolean;
@@ -168,6 +177,8 @@ export interface Tarjeta {
   Fondos?: number | null;
   /** Los que tuvo antes de renovarla: sus estados antiguos los llevan */
   NumerosAnteriores?: string[];
+  /** Las que fue antes de que el banco la cambiara, la mas reciente primero */
+  Cambios?: { Id: number; Alias: string; Ultimos4: string; Hasta: string }[];
   /** Debito: ultimos digitos de su cuenta de ahorros, y de las que tuvo antes */
   Cuentas?: string[];
 }

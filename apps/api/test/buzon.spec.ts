@@ -2,6 +2,7 @@
 import 'reflect-metadata';
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
+import { FindOperator } from 'typeorm';
 import { simpleParser } from 'mailparser';
 import { BuzonService } from '../src/buzon/buzon.service';
 import { LectorService } from '../src/buzon/lector.service';
@@ -17,8 +18,8 @@ const compra = (id: string, usuario = 1, numero = '1111') => correo({ id, para: 
   cuerpo: `<table><tr><td>Total del consumo</td><td>S/ 8.00</td></tr><tr><td>Operación realizada</td><td>Consumo Tarjeta de Crédito</td></tr><tr><td>Fecha y hora</td><td>26 de diciembre de 2026 - 08:26 AM</td></tr><tr><td>Número de Tarjeta de Crédito</td><td>************${numero}</td></tr><tr><td>Empresa</td><td>BODEGA DEMO</td></tr><tr><td>Número de operación</td><td>0001</td></tr></table>` });
 
 /** Como lo arma Gmail al "Reenviar como archivo adjunto" */
-const reenvio = (adjuntos: string[], { de = 'ana@ejemplo.test', auth = 'mx; dkim=pass header.i=@ejemplo.test', extra = '' } = {}) =>
-  [`Delivered-To: ${direccionDe(1, BUZON, SECRETO)}`, `Authentication-Results: ${auth}`, `From: Ana <${de}>`, ...(extra ? [extra] : []), `To: ${direccionDe(1, BUZON, SECRETO)}`, 'Subject: Fwd', 'Message-ID: <r@x>', `Date: ${new Date().toUTCString()}`, 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="sep"', '',
+const reenvio = (adjuntos: string[], { de = 'ana@ejemplo.test', auth = 'mx; dkim=pass header.i=@ejemplo.test', extra = '', para = direccionDe(1, BUZON, SECRETO) } = {}) =>
+  [`Delivered-To: ${para}`, `Authentication-Results: ${auth}`, `From: Ana <${de}>`, ...(extra ? [extra] : []), `To: ${para}`, 'Subject: Fwd', 'Message-ID: <r@x>', `Date: ${new Date().toUTCString()}`, 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="sep"', '',
     '--sep', 'Content-Type: text/plain; charset="UTF-8"', '', '',
     ...adjuntos.flatMap((a, i) => ['--sep', `Content-Type: message/rfc822; name="${i}.eml"`, `Content-Disposition: attachment; filename="${i}.eml"`, 'Content-Transfer-Encoding: base64', '', Buffer.from(a).toString('base64').replace(/.{76}/g, '$&\r\n')]), '--sep--', ''].join('\r\n');
 
@@ -33,7 +34,7 @@ function montar(crudos: string[], gastos: Fila[] = []) {
     return { affected: suyas.length };
   };
   const manager = {
-    find: async (_e: unknown, { where }: { where: Fila }) => gastos.filter((g) => g.UsuarioId === where.UsuarioId),
+    find: async (_e: unknown, { where, select }: { where: Fila; select?: Fila }) => gastos.filter((g) => g.UsuarioId === where.UsuarioId).map((g) => (select?.TarjetaId ? g : { ...g, TarjetaId: undefined })), // como la base: la tarjeta solo si se pide
     create: (_e: unknown, d: Fila) => d,
     save: async (_e: unknown, d: Fila) => { const g = { Id: 100 + gastos.length, categoria: { Tipo: 'G', Nombre: 'Otros gastos' }, ...d }; gastos.push(g); return g; },
     update: async (e: { name: string }, w: Fila, d: Fila) => cambiar(e.name === 'Transaccion' ? gastos : filas, w, d),
@@ -46,12 +47,17 @@ function montar(crudos: string[], gastos: Fila[] = []) {
     find: vi.fn(async ({ where: w }: { where: Fila }) => filas.filter((f) => (w.Hora ? f.TransaccionId && f.Hora : w.Tipo ? f.Tipo === 'C' && !f.TransaccionId : f.UsuarioId === w.UsuarioId && (!w.TransaccionId || f.TransaccionId)))),
     update: async (w: Fila, d: Fila) => cambiar(filas, w, d),
     existsBy: vi.fn(async (w: Record<string, unknown>) => filas.some((f) => f.UsuarioId === w.UsuarioId && f.MensajeId === w.MensajeId)),
+    delete: async ({ Id, UsuarioId, MensajeId }: Fila) => {
+      const i = filas.findIndex((f) => f.Id === Id && f.UsuarioId === UsuarioId && String(f.MensajeId).startsWith((MensajeId as FindOperator<string>).value.replace('%', '')));
+      if (i >= 0) filas.splice(i, 1);
+      return { affected: i >= 0 ? 1 : 0 };
+    },
     insert: vi.fn(async (f: Record<string, unknown>) => void filas.push({ Id: filas.length + 1, ...f })),
   };
   const lector = { buzon: BUZON, recorrer: vi.fn(async (_v: Set<string>, usar: (m: ReturnType<typeof aMensaje>) => Promise<void>) => { for (const c of crudos) await usar(aMensaje(await simpleParser(c))); }) };
   const events = { emitir: vi.fn() };
   const config = { getOrThrow: () => SECRETO };
-  const usuarios = { findById: async (id: number) => ({ Id: id, Email: id === 1 ? 'Ana@ejemplo.test' : 'luis@ejemplo.test' }) };
+  const usuarios = { findById: async (id: number) => ({ Id: id, Email: id === 1 ? 'Ana@ejemplo.test' : 'luis@ejemplo.test' }), findByEmail: async (e: string) => (e === 'ana@ejemplo.test' ? { Id: 1, Email: 'Ana@ejemplo.test', Estado: 'A' } : e === 'espera@ejemplo.test' ? { Id: 3, Email: e, Estado: 'P' } : null) };
   return { filas, gastos, tarjetas, repo, lector, events, servicio: new BuzonService(...([repo, lector, tarjetas, categorias, events, config, usuarios] as unknown as ConstructorParameters<typeof BuzonService>)) };
 }
 
@@ -65,6 +71,25 @@ describe('avisos del banco por correo', () => {
     expect((await servicio.estado(2)).Movimientos).toHaveLength(1);
     expect((await servicio.estado(3)).Movimientos).toHaveLength(0);
     expect(events.emitir.mock.calls).toEqual([[1, 'buzon'], [2, 'buzon']]);
+  });
+
+  it('guarda el pago que anota la persona y solo deja quitar los suyos', async () => {
+    const { servicio, filas, tarjetas } = montar([correo()]);
+    tarjetas.listar.mockImplementation(async (id) => (id === 1 ? [{ Id: 10, Tipo: 'C' }, { Id: 11, Tipo: 'D' }] : []));
+    const pago = { TarjetaId: 10, CuentaId: 11, Fecha: '2026-12-28', Monto: 200 };
+    await servicio.leer();
+    expect(await servicio.anotarPago(1, pago)).toEqual({ mensaje: 'Pago anotado' }); // la web espera un cuerpo
+    await servicio.anotarPago(1, { ...pago, CuentaId: null });
+    expect(String(filas[1].MensajeId)).toHaveLength(64);
+    const e = await servicio.estado(1);
+    expect([e.Movimientos.length, e.Pagos]).toEqual([1, [{ Id: 2, ...pago }, { Id: 3, ...pago, CuentaId: null }]]);
+    expect(JSON.stringify(e)).not.toContain('MensajeId');
+    for (const malo of [{ ...pago, TarjetaId: 11 }, { ...pago, CuentaId: 10 }]) await expect(servicio.anotarPago(1, malo)).rejects.toThrow(/no encontrada/);
+    await expect(servicio.anotarPago(2, pago)).rejects.toThrow('Tarjeta no encontrada');
+    await expect(servicio.quitarPago(2, 2)).rejects.toThrow('Pago no encontrado');
+    await expect(servicio.quitarPago(1, 1)).rejects.toThrow('Pago no encontrado'); // lo dijo el banco
+    expect(await servicio.quitarPago(1, 2)).toEqual({ mensaje: 'Pago quitado' });
+    expect((await servicio.estado(1)).Pagos.map((p) => p.Id)).toEqual([3]);
   });
 
   it('descarta lo que no es del banco o no se sabe de quien es', async () => {
@@ -94,6 +119,13 @@ describe('avisos del banco por correo', () => {
     gastos.splice(1); // si borra el gasto, el correo no lo vuelve a crear
     await servicio.leer();
     expect(gastos).toHaveLength(1);
+  });
+
+  it('una compra con la tarjeta no se toma por un Yapeo del mismo monto', async () => {
+    const { servicio, filas, tarjetas } = montar([compra('<1@x>')], [{ Id: 50, UsuarioId: 1, TarjetaId: 5, Monto: 8, Fecha: new Date(2026, 11, 25), Descripcion: 'ROSA PRU', categoria: { Tipo: 'G', Nombre: 'Otros gastos' } }]);
+    tarjetas.listar.mockResolvedValue([{ Id: 10, Tipo: 'C', Ultimos4: '1111', NumerosAnteriores: [] }, { Id: 4, Tipo: 'D' }, { Id: 5, Tipo: 'B', Banco: 'Yape', VinculadaId: 4 }]);
+    await servicio.leer();
+    expect(filas.map((f) => f.TransaccionId)).toEqual([101]);
   });
 
   it('guarda la hora del aviso y la pasa a su gasto; sin su columna espera', async () => {
@@ -168,6 +200,19 @@ describe('avisos del banco por correo', () => {
       expect(filas).toEqual([]);
       expect((await servicio.estado(1)).Anteriores?.Error).toMatch(/otra dirección/);
     }
+  });
+
+  it('sin el codigo en la direccion, los adjuntos son de quien los envio desde el correo de su cuenta', async () => {
+    const corta = (o: object = {}) => reenvio([correo()], { para: BUZON, ...o });
+    const { servicio, filas } = montar([corta()]);
+    await servicio.leer();
+    expect(filas).toMatchObject([{ UsuarioId: 1 }]);
+    const { servicio: s2, filas: nada } = montar([
+      corta({ de: 'nadie@ejemplo.test' }), corta({ de: 'espera@ejemplo.test' }), corta({ auth: 'mx; dkim=pass header.i=@malo.test' }),
+      corta({ para: direccionDe(1, BUZON, SECRETO).replace('cf1-', 'cf2-') }), // un codigo falso no cuenta como olvidado
+    ]);
+    await s2.leer();
+    expect(nada).toEqual([]);
   });
 
   it('un correo grande se baja entero solo si es de su dueño', async () => {

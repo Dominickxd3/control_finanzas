@@ -72,7 +72,7 @@ export function MetaDialog({ meta, open, onOpenChange, token, onSaved }: MetaDia
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!nombre.trim() || !montoObjetivo) {
-      toast.error("Nombre y monto objetivo son obligatorios");
+      toast.error(!nombre.trim() ? "Escriba un nombre para la meta" : "Escriba cuánto quiere ahorrar");
       return;
     }
     // Al corregir viaja solo lo que cambio: asi no pisa un abono hecho en otro equipo

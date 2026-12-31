@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BilleteraForm } from "@/components/tarjetas/billetera";
+import { CambioTarjeta } from "@/components/tarjetas/cambio";
 import { ImportarEstado } from "@/components/tarjetas/importar-estado";
 import { WalletDetalle } from "@/components/tarjetas/wallet";
 import { avisarRecuperado, leerBorrador, useBorrador } from "@/lib/borrador";
@@ -51,6 +52,7 @@ export default function TarjetasPage() {
   useEffect(() => { if (borrador) avisarRecuperado(); }, [borrador]);
   const [saving, setSaving] = useState(false);
   const [billetera, setBilletera] = useState<Tarjeta | "nueva" | null>(null);
+  const [cambiar, setCambiar] = useState<Tarjeta | null>(null);
   const [importar, setImportar] = useState<Tarjeta | null>(null);
 
   // Confirmacion breve bajo las tarjetas al agregar o editar una
@@ -170,7 +172,7 @@ export default function TarjetasPage() {
       ) : tarjetas.length === 0 ? (
         <Card className="p-16 text-center text-sm text-muted-foreground">Aún no hay tarjetas ni billeteras. Agregue la primera.</Card>
       ) : (
-        <WalletDetalle key={visita} inicial={Number(new URLSearchParams(search).get("tarjeta")) || null} tarjetas={tarjetas} onGasto={(t) => void navigate("/transacciones", { state: { tarjetaId: t.Id } })} onImportar={setImportar} onEdit={editar} onDelete={(t) => void eliminar(t)} />
+        <WalletDetalle key={visita} inicial={Number(new URLSearchParams(search).get("tarjeta")) || null} tarjetas={tarjetas} onGasto={(t) => void navigate("/transacciones", { state: { tarjetaId: t.Id } })} onImportar={setImportar} onEdit={editar} onDelete={(t) => void eliminar(t)} onCambiar={setCambiar} />
       )}
       <div role="status">
         {listo && (
@@ -264,6 +266,7 @@ export default function TarjetasPage() {
         </DialogContent>
       </Dialog>
       <BilleteraForm billetera={billetera} tarjetas={tarjetas} onCerrar={() => setBilletera(null)} />
+      <CambioTarjeta tarjeta={cambiar} onCerrar={() => setCambiar(null)} />
       <ImportarEstado tarjeta={importar} onCerrar={() => setImportar(null)} />
     </div>
   );

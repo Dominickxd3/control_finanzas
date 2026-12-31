@@ -1,6 +1,6 @@
 /* Pagos de tarjeta y Wardadito, leidos de los estados de cuenta (en este navegador) y de los avisos del banco por correo (en la base). */
 import { useMemo } from "react";
-import { clavePago, conBilleteras, pagosDeCuentas, pagosDeTarjeta, parseDate, porPagar, unirCorreos, type MovimientoInterno, type PagoHecho } from "@cf/shared";
+import { clavePago, conBilleteras, esPagoTarjeta, pagosDeCuentas, pagosDeTarjeta, parseDate, porPagar, unirAnotados, unirCorreos, type MovimientoInterno, type PeriodoPago, type PagoHecho } from "@cf/shared";
 import { nombreTarjeta } from "@/lib/bancos";
 import { useBuzon, useTarjetas, useTransacciones } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
@@ -12,12 +12,12 @@ const TIPOS = { S: "saca", G: "guarda", T: "tarjeta" } as const;
 /** Por tarjeta de debito. Los primeros de cada lista son los guardados en el navegador, en el mismo orden. */
 export function useInternos(): Record<number, MovimientoInterno[]> {
   const guardados = useUI((s) => s.internos);
-  const correos = useBuzon().data?.Movimientos;
+  const { Movimientos: correos, Pagos: anotados } = useBuzon().data ?? {};
   const { data: tarjetas } = useTarjetas();
-  return useMemo(
-    () => (correos?.length && tarjetas ? unirCorreos(guardados, correos.flatMap(({ Tipo, Cuenta, ...c }) => (Tipo !== "C" && Cuenta ? [{ ...c, Cuenta, tipo: TIPOS[Tipo] }] : [])), tarjetas) : guardados),
-    [guardados, correos, tarjetas],
-  );
+  return useMemo(() => {
+    const conCorreos = correos?.length && tarjetas ? unirCorreos(guardados, correos.flatMap(({ Tipo, Cuenta, ...c }) => (Tipo !== "C" && Cuenta ? [{ ...c, Cuenta, tipo: TIPOS[Tipo] }] : [])), tarjetas) : guardados;
+    return unirAnotados(conCorreos, anotados ?? []);
+  }, [guardados, correos, anotados, tarjetas]);
 }
 
 /** Los pagos que salieron de las cuentas, con la tarjeta que recibio cada uno (null si no se pudo reconocer). */
@@ -33,7 +33,10 @@ export function usePagosDeTarjeta(id: number): PagoHecho[] {
   return useMemo(() => pagosDeTarjeta(id, deCuentas, estados), [id, deCuentas, estados]);
 }
 
-/** Lo pagado por vencimiento ("3:2027-01-12"): lo que anoto la persona y, si no anoto nada, lo que dicen sus estados de cuenta. */
+/** Primer dia en que un pago cuenta para ese vencimiento: el siguiente al anterior. El total del banco ya descuenta lo pagado antes de su cierre. */
+export const inicioPagos = ({ delBanco, cierre, vence }: PeriodoPago) => (delBanco ? new Date(cierre.getFullYear(), cierre.getMonth(), cierre.getDate() + 1) : new Date(vence.getFullYear(), vence.getMonth() - 1, vence.getDate() + 1));
+
+/** Lo pagado por vencimiento ("3:2027-01-12"): lo anotado, los avisos del banco y los estados de cuenta. */
 export function usePagosHechos(): Record<string, number> {
   const anotados = useUI((s) => s.pagosTarjeta);
   const estados = useUI((s) => s.estadosTarjeta);
@@ -43,14 +46,15 @@ export function usePagosHechos(): Record<string, number> {
   return useMemo(() => {
     const leidos: Record<string, number> = {};
     for (const t of tarjetas ?? []) {
-      const p = porPagar({ ...t, DiaCorte: t.DiaCorte ?? null, DiaPago: t.DiaPago ?? null }, conBilleteras(t.Id, tarjetas ?? [], movimientos ?? []), new Date())?.proximo;
+      const p = porPagar({ ...t, DiaCorte: t.DiaCorte ?? null, DiaPago: t.DiaPago ?? null }, conBilleteras(t.Id, tarjetas ?? [], movimientos ?? []), new Date(), estados[t.Id]?.cierres)?.proximo;
       if (!p) continue;
-      // Pertenece a este vencimiento lo pagado desde el dia siguiente al anterior
-      const antes = new Date(p.vence.getFullYear(), p.vence.getMonth() - 1, p.vence.getDate());
-      const suma = pagosDeTarjeta(t.Id, deCuentas, estados).reduce((s, x) => { const f = parseDate(x.Fecha); return s + (f > antes && f <= p.vence ? x.Monto : 0); }, 0);
+      const desde = inicioPagos(p);
+      const suma = pagosDeTarjeta(t.Id, deCuentas, estados).reduce((s, x) => { const f = parseDate(x.Fecha); return s + (f >= desde && f <= p.vence ? x.Monto : 0); }, 0);
       if (suma) leidos[clavePago(t.Id, p.vence)] = Math.round(Math.max(suma, p.pagado) * 100) / 100;
     }
-    return { ...leidos, ...anotados };
+    // Antes lo anotado se guardaba solo en este navegador: vale mientras no haya mas que eso
+    for (const [clave, monto] of Object.entries(anotados)) leidos[clave] = Math.max(leidos[clave] ?? 0, monto);
+    return leidos;
   }, [anotados, estados, deCuentas, tarjetas, movimientos]);
 }
 
@@ -66,8 +70,10 @@ export const INTERNOS = {
 export function useMovimientosInternos() {
   const internos = useInternos();
   const pagos = usePagosDeCuentas();
+  const estados = useUI((s) => s.estadosTarjeta);
   const { data: tarjetas } = useTarjetas();
-  return useMemo(() => Object.entries(internos).flatMap(([cuenta, lista]) => lista.map((m, indice) => {
+  const { data: movimientos } = useTransacciones();
+  return useMemo(() => [...Object.entries(internos).flatMap(([cuenta, lista]) => lista.map((m, indice) => {
     const cuentaId = Number(cuenta);
     const pago = m.tipo === "tarjeta" ? pagos.find((p) => p.cuentaId === cuentaId && p.indice === indice) : undefined;
     const destino = tarjetas?.find((c) => c.Tipo === "C" && c.Id === pago?.destino);
@@ -79,5 +85,13 @@ export function useMovimientosInternos() {
       /** No se sabe a que tarjeta fue: la persona la elige */
       porElegir: !!pago && !m.porCorreo && (!destino || !!m.tarjetaId),
     };
-  })), [internos, pagos, tarjetas]);
+  })),
+  // Los que solo dice el estado de la tarjeta: aun no se sabe de que cuenta salieron. Uno anotado a mano ya esta en la lista
+  ...(tarjetas ?? []).filter((t) => t.Tipo === "C").flatMap((t) => pagosDeTarjeta(t.Id, pagos, estados)
+    .filter((p) => p.cuentaId === undefined && !movimientos?.some((m) => esPagoTarjeta(m.Descripcion) && Math.abs(m.Monto - p.Monto) < 0.005 && Math.abs(Date.parse(m.Fecha.slice(0, 10)) - Date.parse(p.Fecha)) <= 3 * 86_400_000))
+    .map((p, indice) => ({
+      clave: `pago-${t.Id}-${indice}`, cuentaId: 0, indice, tipo: "tarjeta" as const, fecha: p.Fecha, hora: undefined, monto: p.Monto, categoria: INTERNOS.tarjeta.categoria, tarjetaId: t.Id,
+      titulo: `Pagó ${nombreTarjeta(t)}`, detalle: INTERNOS.tarjeta.categoria.Nombre, porElegir: false,
+    }))),
+  ], [internos, pagos, estados, tarjetas, movimientos]);
 }

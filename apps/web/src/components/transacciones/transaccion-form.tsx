@@ -152,7 +152,7 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!categoriaId || !monto || !fecha) {
-      toast.error("Completa los campos obligatorios");
+      toast.error(!monto ? "Escriba el monto" : !fecha ? "Elija la fecha" : "Elija la categoría");
       return;
     }
     // Un ingreso no se paga con tarjeta, aunque el importado recuerda a donde llego. Solo se envia si cambio

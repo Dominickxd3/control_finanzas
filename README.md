@@ -18,7 +18,7 @@ Node.js 22.22 o superior y el archivo `.env` en la raiz (`DB_*`, `JWT_SECRET`, `
 
 ## Base de datos
 
-Ejecutar en orden los scripts de `database` que falten: `schema.sql`, `002`, `004`, `005`, `006`, `007`, `008`, `009`, `010`, `011`, `012`, `013`, `014`, `015` y `016`. `003` es opcional.
+Ejecutar en orden los scripts de `database` que falten: `schema.sql`, `002`, `004`, `005`, `006`, `007`, `008`, `009`, `010`, `011`, `012`, `013`, `014`, `015`, `016`, `017`, `018`, `019` y `020`. `003` es opcional.
 `007_neto_y_tarjeta.sql` agrega los descuentos del sueldo, el ingreso de un solo mes y la tarjeta de cada gasto.
 `008_boletas.sql` crea el historial de boletas. Los PDF se leen en el navegador: no se envian ni se guardan.
 `009_boleta_ingreso.sql` une cada boleta con el ingreso de Sueldo que registra.
@@ -27,6 +27,7 @@ administrador: la cuenta mas antigua o la del correo que se escriba en `@Correo`
 `011_billeteras.sql` permite agregar billeteras digitales (Yape, Plin, Bim, Sip) con saldo propio o vinculadas a una tarjeta.
 `012_numeros_anteriores.sql` permite que una tarjeta renovada recuerde sus numeros anteriores para reconocer estados de cuenta antiguos.
 `018_hora.sql` guarda la hora de cada pago, cuando la dan los correos o el reporte de Yape.
+`020_cambios_tarjeta.sql` guarda que tarjeta era antes cuando el banco la cambia por otra.
 `017_motivo.sql` guarda en que se gasto cada pago, aparte del nombre de quien lo recibio.
 `015_cuenta_ahorros.sql` guarda los ultimos digitos de la cuenta de ahorros de cada tarjeta de debito.
 `013_gratificacion_cts.sql` guarda las boletas de gratificacion y CTS, y agrega esas dos categorias de ingreso.
@@ -96,3 +97,17 @@ el retiro o aporte del Wardadito y el pago de tarjeta solo se relacionan, no son
 
 Para los meses anteriores, el usuario reenvia los correos del BCP como adjuntos a su misma direccion, desde el correo con el que entra a la app.
 Cada adjunto debe conservar la comprobacion (DKIM) de cuando llego del banco, y se compara con lo ya registrado, tambien si la compra entro por cuotas.
+
+### Bot de Telegram
+
+Un solo bot sirve a todos los usuarios; cada chat solo ve y registra lo de su cuenta.
+
+1. Cree el bot con @BotFather y ponga su llave en `.env`: `TELEGRAM_BOT_TOKEN=`. No la comparta ni la suba al repositorio.
+2. Ejecute `database/019_telegram.sql` y reinicie la app.
+3. Cada usuario entra a Mi perfil, Conexiones, Telegram, Conectar. Se hace una sola vez: el chat queda conectado. Solo el enlace vence, a los 10 minutos si no se abre.
+
+Se le escribe `gasté 15 en almuerzo`, `ayer pagué 8 de taxi con yape`, `recibí 200 de una venta`, `este mes`, `reporte de noviembre`, `mis tarjetas` o `ultimos`.
+Para corregir: `era 18.50`, `editar` o `eliminar`; antes de eliminar pide confirmar.
+Se le escribe como a una persona: anota gastos, ingresos y pagos de tarjeta (el mismo registro que «Ya pagué»), corrige, y da reportes escritos o en PDF, de todo o de una sola tarjeta. Las de credito van de cierre a cierre, con los mismos dias que la web, y tambien por mes. Avisa 7 y 3 dias antes y el mismo dia del pago de cada tarjeta, y si se pasa el limite del mes; los avisos usan la tabla de `006_avisos_correo.sql`. El monto exacto por pagar solo esta en la web.
+
+La API consulta a Telegram, asi que el bot responde mientras la app este encendida; no necesita una direccion publica.

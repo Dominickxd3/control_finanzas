@@ -14,6 +14,7 @@ import { JwtStrategy } from '../src/auth/jwt.strategy';
 import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard';
 import { EventsModule } from '../src/events/events.module';
 import { TarjetasController } from '../src/tarjetas/tarjetas.controller';
+import { TarjetaCambio } from '../src/tarjetas/entities/tarjeta-cambio.entity';
 import { TarjetasService } from '../src/tarjetas/tarjetas.service';
 import { Tarjeta } from '../src/tarjetas/entities/tarjeta.entity';
 import { PlanMensualController } from '../src/usuarios/plan-mensual.controller';
@@ -53,6 +54,7 @@ beforeAll(async () => {
       { provide: UsuariosService, useValue: usuarios },
       { provide: AccesosService, useValue: {} }, // sin 010: no hay sesiones que revisar
       { provide: getRepositoryToken(Tarjeta), useValue: repo },
+      { provide: getRepositoryToken(TarjetaCambio), useValue: { find: async () => [] } },
       { provide: APP_GUARD, useClass: JwtAuthGuard },
     ],
   }).compile();

@@ -92,6 +92,11 @@ export default function TransaccionesPage() {
     () => (medio === null ? delMes : delMes.filter((t) => t.categoria?.Tipo === "G" && (tarjetas.some((x) => x.Id === t.TarjetaId) ? t.TarjetaId : SIN_TARJETA) === medio)),
     [delMes, medio, tarjetas],
   );
+  const porClasificarDe = useMemo(() => {
+    if (medio === null) return undefined;
+    const t = tarjetas.find((x) => x.Id === medio);
+    return { nombre: t ? nombreTarjeta(t) : "Sin tarjeta", Ids: new Set(transacciones.filter((x) => (tarjetas.some((y) => y.Id === x.TarjetaId) ? x.TarjetaId : SIN_TARJETA) === medio).map((x) => x.Id)) };
+  }, [transacciones, medio, tarjetas]);
   const todosInternos = useMovimientosInternos();
   const propios = useEnviosPropios();
   const registrados = useMemo(() => [...transacciones, ...(propios ?? [])], [transacciones, propios]);
@@ -153,7 +158,7 @@ export default function TransaccionesPage() {
         <GastoPorTarjeta transacciones={delMes} tarjetas={tarjetas} elegida={medio} onElegir={(id) => { setMedio(id); if (id !== null) setFiltro("TODAS"); }} />
       )}
 
-      {!loading && !fallo && <ClasificarGastos transacciones={transacciones} categorias={qCat.data ?? []} tarjetas={tarjetas} />}
+      {!loading && !fallo && <ClasificarGastos transacciones={transacciones} categorias={qCat.data ?? []} tarjetas={tarjetas} solo={porClasificarDe} />}
 
       <div className="flex flex-wrap items-center justify-between gap-3 max-sm:*:w-full">
       <Segmentos

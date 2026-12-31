@@ -13,5 +13,6 @@ import { LectorService } from './lector.service';
   imports: [TypeOrmModule.forFeature([MovimientoCorreo]), EventsModule, TarjetasModule, CategoriasModule, UsuariosModule],
   controllers: [BuzonController],
   providers: [BuzonService, LectorService],
+  exports: [BuzonService],
 })
 export class BuzonModule {}

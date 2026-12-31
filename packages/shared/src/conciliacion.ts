@@ -5,7 +5,7 @@ import { esPagoTarjeta } from "./neto.js";
 
 type Pago = { Fecha: string; Monto: number };
 /** Movimiento de la cuenta que no es un gasto. `tarjetaId`: la que indico la persona, si no se pudo reconocer */
-export type MovimientoInterno = Pago & { tipo: "tarjeta" | "guarda" | "saca"; Hora?: string | null; tarjetaId?: number; /** Lo confirmo un correo del banco */ porCorreo?: boolean };
+export type MovimientoInterno = Pago & { tipo: "tarjeta" | "guarda" | "saca"; Hora?: string | null; tarjetaId?: number; /** Lo confirmo un correo del banco o lo anoto la persona: ya se sabe que tarjeta se pago */ porCorreo?: boolean };
 /** Lo que dicen los estados de cuenta de una tarjeta: cuanto habia que pagar en cada cierre y los pagos que llegaron */
 export type EstadosTarjeta = { cierres: { hasta: string; total: number }[]; pagos: Pago[] };
 export type PagoHecho = Pago & { /** Cuenta de donde salio, si se conoce */ cuentaId?: number; /** Parte que se saco del Wardadito ese dia o los tres anteriores */ wardadito: number };
@@ -61,6 +61,36 @@ export function pagosDeCuentas(internos: Record<number, MovimientoInterno[]>, es
   });
 }
 
+/** Un pago que la persona anoto con «Ya pagué» */
+export type PagoAnotado = Pago & { Id: number; TarjetaId: number; CuentaId: number | null };
+
+/** Suma los pagos anotados a mano. El que ademas llego por correo o en un estado de cuenta es el mismo: se queda uno. */
+export function unirAnotados(internos: Record<number, MovimientoInterno[]>, anotados: PagoAnotado[]): Record<number, MovimientoInterno[]> {
+  if (!anotados.length) return internos;
+  const unidos: Record<number, MovimientoInterno[]> = Object.fromEntries(Object.entries(internos).map(([id, l]) => [id, [...l]]));
+  const usados = new Set<MovimientoInterno>();
+  const esEl = (a: PagoAnotado) => (m: MovimientoInterno) => !usados.has(m) && m.tipo === "tarjeta" && Math.abs(m.Monto - a.Monto) < 0.005 && (m.tarjetaId ?? a.TarjetaId) === a.TarjetaId && Math.abs(dias(m.Fecha, a.Fecha)) <= DIAS;
+  for (const a of anotados) {
+    const cuenta = a.CuentaId ?? 0;
+    // Primero en la cuenta que dijo; luego en cualquiera
+    const donde = [cuenta, ...Object.keys(unidos).map(Number)].find((id) => unidos[id]?.some(esEl(a)));
+    const i = donde == null ? -1 : unidos[donde].findIndex(esEl(a));
+    const final: MovimientoInterno = { ...(i < 0 ? { Fecha: a.Fecha, Monto: a.Monto, tipo: "tarjeta" as const } : unidos[donde!][i]), tarjetaId: a.TarjetaId, porCorreo: true };
+    usados.add(final);
+    if (i >= 0 && (donde || !cuenta)) unidos[donde!][i] = final;
+    else {
+      if (i >= 0) unidos[donde!].splice(i, 1); // el correo no decia de que cuenta salio
+      (unidos[cuenta] ??= []).push(final);
+    }
+  }
+  return unidos;
+}
+
+/** De que cuenta salio un pago que recibio esa tarjeta: el mismo monto, con pocos dias de diferencia. */
+export const salidaDelPago = (pago: Pago, tarjetaId: number, deCuentas: PagoCuenta[]): PagoCuenta | undefined =>
+  deCuentas.filter((p) => (p.destino ?? tarjetaId) === tarjetaId && Math.abs(p.Monto - pago.Monto) < 0.005 && Math.abs(dias(p.Fecha, pago.Fecha)) <= DIAS)
+    .sort((a, b) => Math.abs(dias(a.Fecha, pago.Fecha)) - Math.abs(dias(b.Fecha, pago.Fecha)))[0];
+
 /** Todos los pagos conocidos de una tarjeta, una sola vez aunque salgan en su estado y en el de la cuenta. */
 export function pagosDeTarjeta(tarjetaId: number, deCuentas: PagoCuenta[], estados: Record<number, EstadosTarjeta>): PagoHecho[] {
   const suyos = deCuentas.filter((p) => p.destino === tarjetaId);
@@ -95,5 +125,6 @@ export function deudaDelMes(t: Tarjeta, mes: string, estado: EstadosTarjeta | un
   }, 0));
   const suyos = pagos.filter((p) => p.Fecha > cierre.hasta && p.Fecha <= siguiente.hasta);
   const debia = cierre.total ?? registrado();
-  return { hasta: cierre.hasta, debia, /** El monto es el del banco, no la suma de lo registrado */ delBanco: cierre.total != null, pagos: suyos, pagado: suma(suyos), falta: centimos(debia - suma(suyos)) };
+  const falta = centimos(debia - suma(suyos));
+  return { hasta: cierre.hasta, debia, /** Pago mas de lo registrado: faltan compras, no es que pagara de mas */ incompleto: cierre.total == null && falta < 0, /** El monto es el del banco, no la suma de lo registrado */ delBanco: cierre.total != null, pagos: suyos, pagado: suma(suyos), falta };
 }

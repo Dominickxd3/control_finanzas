@@ -19,14 +19,14 @@ function armar(existe = true) {
     delete: vi.fn(async (_d: object) => ({ affected: 1 })),
     manager: { transaction: vi.fn(async (f: (x: typeof m) => unknown) => f(m)) },
   };
-  return { repo, m, servicio: new TarjetasService(repo as unknown as Repository<Tarjeta>) };
+  return { repo, m, servicio: new TarjetasService(repo as unknown as Repository<Tarjeta>, { find: async () => [] } as unknown as ConstructorParameters<typeof TarjetasService>[1]) };
 }
 
 describe('billeteras', () => {
   it('sin billeteras no lee las columnas de 011', async () => {
     const { repo, servicio } = armar();
     repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'C' }]);
-    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: [], Cuentas: [] }]);
+    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: [], Cuentas: [], Cambios: [] }]);
     expect(JSON.stringify(repo.find.mock.calls)).not.toMatch(/Fondos|VinculadaId/);
     repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'C' }, { Id: 2, Tipo: 'B' }]).mockResolvedValueOnce([{ Id: 2, Fondos: 50, VinculadaId: null }]);
     expect((await servicio.listar(1))[1]).toMatchObject({ Id: 2, Fondos: 50 });
@@ -60,9 +60,9 @@ describe('billeteras', () => {
   it('recuerda los numeros anteriores, y sin 012 la lista funciona igual', async () => {
     const { repo, servicio } = armar();
     repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'C' }]).mockResolvedValueOnce([{ Id: 1, NumerosAnteriores: ['1111'] }]);
-    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: ['1111'], Cuentas: [] }]);
+    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: ['1111'], Cuentas: [], Cambios: [] }]);
     repo.find.mockResolvedValueOnce([{ Id: 1, Tipo: 'C' }]).mockRejectedValueOnce(errorSql(207));
-    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: [], Cuentas: [] }]);
+    expect(await servicio.listar(1)).toEqual([{ Id: 1, Tipo: 'C', NumerosAnteriores: [], Cuentas: [], Cambios: [] }]);
 
     await servicio.numerosAnteriores(1, 4, ['1111', '2222']);
     expect(repo.update.mock.lastCall).toMatchObject([{ Id: 4, UsuarioId: 1 }, { NumerosAnteriores: ['1111', '2222'] }]);

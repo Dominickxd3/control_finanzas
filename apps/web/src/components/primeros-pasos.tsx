@@ -34,7 +34,7 @@ export function PrimerosPasos({ onRegistrar }: { onRegistrar: () => void }) {
     { titulo: "Fije su plan del mes", hecho: !!plan.Ingreso, abrir: () => setFijarPlan(true) },
     ...(puede("/tarjetas") ? [{ titulo: "Agregue su tarjeta", hecho: tarjetas.length > 0, abrir: () => void navigate("/tarjetas") }] : []),
     ...(puede("/transacciones") ? [{ titulo: "Registre su primer gasto", hecho: transacciones.some((t) => t.categoria?.Tipo === "G"), abrir: onRegistrar }] : []),
-    ...(buzon?.Disponible ? [{ titulo: "Vincule su correo", hecho: buzon.Movimientos.length > 0, abrir: () => void navigate("/perfil") }] : []),
+    ...(buzon?.Disponible ? [{ titulo: "Vincule su correo", hecho: buzon.Movimientos.length > 0, abrir: () => void navigate("/perfil?ver=conexiones") }] : []),
   ];
   const hechos = pasos.filter((p) => p.hecho).length;
   if (hechos === pasos.length) return null;

@@ -163,6 +163,15 @@ export const clasificarSchema = z.object({ Ids: ids, CategoriaId: z.number().int
 export type ClasificarInput = z.infer<typeof clasificarSchema>;
 export const moverSchema = z.object({ Ids: ids, TarjetaId: z.number().int().positive() });
 
+/* Pago de una tarjeta que la persona anota. Sin cuenta: salio de otra que no tiene en la app */
+export const pagoTarjetaSchema = z.object({
+  TarjetaId: z.number().int().positive(),
+  CuentaId: z.number().int().positive().nullable(),
+  Fecha: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "Elija el día del pago"),
+  Monto: dinero(0.01, "Escriba cuánto pagó"),
+});
+export type PagoTarjetaInput = z.infer<typeof pagoTarjetaSchema>;
+
 export const correoAvisosSchema = z.object({ Activo: z.boolean() });
 
 const dia = z.number().int().min(1, "Dia entre 1 y 31").max(31, "Dia entre 1 y 31");
@@ -190,6 +199,18 @@ export const tarjetaSchema = z.object({
 export const numerosAnterioresSchema = z.object({
   Numeros: z.array(z.string().regex(/^\d{4}$/, "Cada número anterior debe tener 4 dígitos")).max(10, "Máximo 10 números anteriores").transform((n) => [...new Set(n)]),
 });
+
+/* El banco la cambio por otra (upgrade, robo o renovacion): los datos de la nueva y el dia del cambio */
+export const cambioTarjetaSchema = z.object({
+  Alias: texto(2, 60, "El nombre"),
+  Ultimos4: z.string().regex(/^\d{4}$/, "Escriba solo los últimos 4 dígitos"),
+  Marca: z.enum(["VISA", "MASTERCARD", "AMEX"], { error: "Marca no valida" }).optional(),
+  LineaCredito: dinero(0, "La linea no puede ser negativa").optional(),
+  DiaCorte: dia.optional(),
+  DiaPago: dia.optional(),
+  Fecha: z.iso.date("Fecha no válida"),
+});
+export type CambioTarjetaInput = z.infer<typeof cambioTarjetaSchema>;
 
 /* Finales de la cuenta de ahorros de una tarjeta de debito, la actual y las anteriores: reemplaza la lista completa */
 export const cuentasSchema = z.object({
@@ -223,3 +244,4 @@ export type RecargaInput = z.infer<typeof recargaSchema>;
 export * from "./conciliacion.js";
 export * from "./correos.js";
 export * from "./propios.js";
+export * from "./reporte.js";

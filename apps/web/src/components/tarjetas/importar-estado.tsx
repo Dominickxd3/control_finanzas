@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, entra, esDevolucion, esPagoTarjeta, importadosDe, importarSchema, internosDe, leerEstado, llegaACuentaSuya, porCorregir, recibidosRegistrados, reemplazarFechas, situacionPagos, sugerirCategoria, type Consumo, type Linea, type LineaEstado, type SituacionPago } from "@cf/shared";
-import { CircleCheck, Loader2, TriangleAlert } from "lucide-react";
+import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, conOtroMedio, entra, esDevolucion, esPagoTarjeta, importadosDe, importarSchema, internosDe, leerEstado, llegaACuentaSuya, porCorregir, recibidosRegistrados, reemplazarFechas, salidaDelPago, sugerirCategoria, type Consumo, type Linea, type LineaEstado } from "@cf/shared";
+import { CircleCheck, CreditCard, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Estado } from "@/components/comun";
@@ -12,24 +12,19 @@ import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { esSuNumero, nombreTarjeta, tarjetaDelArchivo } from "@/lib/bancos";
+import { usePagosDeCuentas } from "@/lib/conciliacion";
 import { mensajeError, useCategorias, useRefrescar, useTarjetas, useRegistradas } from "@/lib/data";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatHora, formatMoney } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
 import { useUI } from "@/lib/ui-store";
 import { confirmar } from "@/lib/confirmar";
 import { validar } from "@/lib/validar";
 
-type Fila = Consumo & { id: number; /** Dinero que entro: un ingreso o algo que le devolvieron */ recibido: boolean; elegido: boolean; /** Si se marco sola al leer */ propuesto: boolean; repetido: boolean; pago?: SituacionPago; corrige?: Transaccion; categoriaId: string; monto: string;
+type Fila = Consumo & { id: number; /** Dinero que entro: un ingreso o algo que le devolvieron */ recibido: boolean; elegido: boolean; /** Si se marco sola al leer */ propuesto: boolean; repetido: boolean; /** Paga la deuda de una tarjeta: nunca es un gasto */ pago: boolean; corrige?: Transaccion; categoriaId: string; monto: string;
   /** Medio del gasto ya registrado con el que coincide, si fue otro */ conOtro?: Tarjeta;
   /** El banco nombra una billetera suya */ billetera?: ReturnType<typeof billeteraDelConsumo<Tarjeta>>;
 };
 
-const PAGOS: Record<SituacionPago, string> = {
-  registrado: "Pago ya registrado",
-  incluido: "Pago de los consumos de esta lista",
-  anterior: "Paga consumos anteriores: se resta",
-  revisar: "Pago de tarjeta: revise",
-};
 const DIA = 86_400_000;
 const contar = (n: number, uno: string, varios = `${uno}s`) => `${n} ${n === 1 ? uno : varios}`;
 /** "2/6" -> " · quedan 4" */
@@ -127,7 +122,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     setLeidas(lineas);
     const movimientos = conBilleteras(tarjeta.Id, tarjetas ?? [], base);
     const [a, m] = (mes ?? claveMes(new Date())).split("-").map(Number);
-    const { consumos: leido, ultimos4: leidos, anioSupuesto, saldoAnterior, total: comprobado, periodos: estados } = leerEstado(lineas, new Date(Math.min(new Date(a, m, 0).getTime(), Date.now())), tarjeta.Tipo !== "C");
+    const { consumos: leido, ultimos4: leidos, anioSupuesto, total: comprobado, periodos: estados } = leerEstado(lineas, new Date(Math.min(new Date(a, m, 0).getTime(), Date.now())), tarjeta.Tipo !== "C");
     // Un Plin a su nombre que va a un banco que no tiene en la app si es un gasto
     const consumos = leido.map((c) => (c.interno === "propio" && c.sale && /^(?:PLIN|YAPE|BIM)-/.test(c.Descripcion) && !llegaACuentaSuya(c.Descripcion, tarjeta.Id, tarjetas ?? []) ? { ...c, tipo: "compra" as const, interno: undefined } : c));
     setSinAnio(anioSupuesto ? { lineas, mes: mes ?? "" } : null);
@@ -137,7 +132,8 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     if (leidos && tarjeta.Ultimos4 && esSuNumero(tarjeta, leidos)) { anotarLinea(tarjeta); if (consumos.length) anotarPagos(tarjeta); }
     setVacio(consumos.length === 0);
     if (!consumos.length) return;
-    const repetidos = new Map([...coincidencias(consumos, base), ...recibidosRegistrados(consumos, tarjeta.Tipo === "C" ? base.filter(esDevolucion) : base)]);
+    const otroMedio = (i: number, m: Transaccion) => conOtroMedio(consumos[i].Descripcion, tarjeta.Id, m, tarjetas ?? []);
+    const repetidos = new Map([...coincidencias(consumos, base, otroMedio), ...recibidosRegistrados(consumos, tarjeta.Tipo === "C" ? base.filter(esDevolucion) : base)]);
     const importados = importadosDe(consumos, base);
     setYaImportados(importados);
     // Lo registrado antes de guardar la hora la toma de este archivo
@@ -146,9 +142,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     if (importados.some((m) => conBilleteras(tarjeta.Id, tarjetas ?? [], [m])[0].TarjetaId === tarjeta.Id)) anotarPagos(tarjeta);
     vistos.current = new Set(base.map((m) => m.Id));
     const varios = estados.length > 1;
-    // En una cuenta, pagar la tarjeta no es un gasto: ya lo son sus consumos
-    const pagos = tarjeta.Tipo === "C" ? situacionPagos(consumos, movimientos, tarjeta.Id, saldoAnterior, varios ? estados.at(-1)!.hasta : undefined) : new Map<number, SituacionPago>();
-    const malos = porCorregir(consumos, movimientos, tarjeta.Id);
+    const malos = porCorregir(consumos, movimientos, tarjeta.Id, otroMedio);
     const medio = (id?: number | null) => tarjetas?.find((t) => t.Id === id);
     // Un gasto ya anotado con una billetera se queda en ella, aunque tambien salga en esta cuenta
     for (const [i, m] of malos) if (tarjeta.Tipo !== "B" && medio(m.TarjetaId)?.Tipo === "B") malos.delete(i);
@@ -159,7 +153,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     setViendo(varios ? estados[0].hasta : "");
     const deNombre = (nombre: string) => String(categorias.find((c) => c.Tipo === "I" && c.Nombre.toUpperCase() === nombre)?.Id ?? "");
     const nuevas: Fila[] = consumos.map((c, id) => {
-      const recibido = c.tipo === "abono" && !c.interno && !pagos.has(id) && !(tarjeta.Tipo === "C" && /\bPAGO\b/.test(c.Descripcion));
+      const recibido = c.tipo === "abono" && !c.interno && !(tarjeta.Tipo === "C" && /\bPAGO\b/.test(c.Descripcion));
       // En una cuenta o billetera, lo recibido es un ingreso salvo que la persona diga que se lo devolvieron
       const ingreso = !recibido || tarjeta.Tipo === "C" ? "" : (/\b(?:SUELDO|HABERES|REMUNERACION)/.test(c.Descripcion) && deNombre("SUELDO")) || deNombre("OTROS INGRESOS");
       return {
@@ -170,9 +164,9 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
       repetido: repetidos.has(id),
       conOtro: repetidos.get(id)?.TarjetaId === tarjeta.Id ? undefined : medio(repetidos.get(id)?.TarjetaId),
       billetera: usos[id],
-      pago: pagos.get(id),
+      pago: c.interno === "tarjeta" || (tarjeta.Tipo === "C" && c.tipo === "abono" && !recibido),
       corrige: malos.get(id),
-      elegido: pagos.get(id) === "anterior" || (malos.has(id) && !repetidos.has(id)) || ((c.tipo !== "abono" || !!ingreso) && c.Moneda === "PEN" && !repetidos.has(id) && usos[id]?.uso !== "recarga"),
+      elegido: (malos.has(id) && !repetidos.has(id)) || ((c.tipo !== "abono" || !!ingreso) && c.Moneda === "PEN" && !repetidos.has(id) && usos[id]?.uso !== "recarga"),
       categoriaId: ingreso || String(malos.get(id)?.CategoriaId ?? sugerirCategoria(c.Descripcion, categorias, movimientos)?.Id ?? ""),
       monto: c.Moneda === "PEN" ? c.Monto.toFixed(2) : "",
       };
@@ -229,7 +223,6 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   const total = grupos(elegidas);
   const otraTarjeta = !!ultimos4 && !!tarjeta?.Ultimos4 && !esSuNumero(tarjeta, ultimos4);
   const desconocida = otraTarjeta && !tarjetas?.some((t) => esSuNumero(t, ultimos4));
-  const hayPagos = filas?.some((f) => f.pago);
   // Un pago guardado antes puede ser de los consumos que ahora se importan: se contarian dos veces
   const pagoQueCubre = (lista: Fila[], de = tarjeta) => conBilleteras(de?.Id ?? 0, tarjetas ?? [], todos ?? []).find((m) => m.TarjetaId === de?.Id && esPagoTarjeta(m.Descripcion)
     && lista.some((f) => f.tipo !== "abono" && f.Fecha <= m.Fecha.slice(0, 10) && Date.parse(m.Fecha.slice(0, 10)) - Date.parse(f.Fecha) <= 45 * DIA));
@@ -309,6 +302,14 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
       toast.error(mensajeError(e, "No se pudo eliminar"));
     }
   }
+
+  const deCuentas = usePagosDeCuentas();
+  /** La salida de su debito que corresponde a un pago que recibio la tarjeta */
+  const deDonde = (f: Fila) => {
+    const p = salidaDelPago(f, tarjeta?.Id ?? 0, deCuentas);
+    const cuenta = p && tarjetas?.find((t) => t.Id === p.cuentaId);
+    return cuenta ? `Salió de ${nombreTarjeta(cuenta)} el ${formatDate(p.Fecha)}${p.Hora ? `, ${formatHora(p.Hora)}` : ""}` : "Aún no se ve su salida en ninguna cuenta";
+  };
 
   const destino = tarjeta;
   /** true si se guardo */
@@ -456,7 +457,6 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
                 <Button type="button" variant="outline" className="h-11 px-4" disabled={guardando} onClick={() => void quitarPago(pagoPrevio)}>Eliminar ese pago</Button>
               </div>
             )}
-            {hayPagos && <p className="text-sm text-muted-foreground">Un pago de tarjeta se marca solo si paga consumos anteriores que no están en la lista. Los demás ya se restan con sus consumos.</p>}
             {sinAnio && (
               <div className="flex flex-col gap-2 rounded-xl bg-muted p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                 <Label htmlFor="estado-mes" className="leading-snug">El archivo no indica el año. ¿De qué mes es?</Label>
@@ -489,17 +489,17 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
             )}
             <ul aria-label="Consumos encontrados" className="-mx-1 min-h-0 flex-1 divide-y divide-border overflow-y-auto px-1">
               {visibles.map((f) => (
-                <li key={f.id} className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 py-3 sm:grid-cols-[auto_minmax(0,1fr)_11rem_8rem] sm:items-center ${f.elegido ? "" : "text-muted-foreground"}`}>
-                  <label className="flex size-11 cursor-pointer items-center justify-center">
+                <li key={f.id} className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 py-3 sm:grid-cols-[auto_minmax(0,1fr)_11rem_8rem] sm:items-center ${f.elegido || f.pago ? "" : "text-muted-foreground"}`}>
+                  {f.pago ? <span className="flex size-11 items-center justify-center"><CreditCard aria-hidden="true" className="size-5" /></span> : <label className="flex size-11 cursor-pointer items-center justify-center">
                     <input type="checkbox" checked={f.elegido} onChange={(e) => cambiar(f.id, { elegido: e.target.checked })} aria-label={`Registrar ${f.Descripcion}`} className="size-5 accent-primary" />
-                  </label>
+                  </label>}
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium" title={f.Descripcion}>{f.Descripcion}</p>
-                    <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
                       {formatDate(f.Fecha)}
                       {f.repetido && <Estado tono="neutro">Ya registrado{f.conOtro && ` con ${nombreTarjeta(f.conOtro)}`}</Estado>}
                       {!f.repetido && f.billetera && <Estado tono="neutro">{f.billetera.uso === "gasto" ? `Pagado con ${nombreTarjeta(f.billetera.billetera)}` : `Recarga de ${nombreTarjeta(f.billetera.billetera)}: no es un gasto`}</Estado>}
-                      {f.pago ? <Estado tono={f.pago === "anterior" ? "mal" : "neutro"}>{PAGOS[f.pago]}</Estado> : f.interno ? <Estado tono="neutro">{f.interno === "tarjeta" ? "Pago de su tarjeta: no es un gasto" : "Entre sus cuentas: no es un gasto"}</Estado> : f.tipo === "abono" && <Estado tono="bien">{tarjeta?.Tipo === "C" ? "Pago o devolución" : "Dinero recibido"}</Estado>}
+                      {f.pago ? tarjeta?.Tipo === "C" && <span>{deDonde(f)}</span> : f.interno ? <Estado tono="neutro">Entre sus cuentas: no es un gasto</Estado> : f.tipo === "abono" && <Estado tono="bien">{tarjeta?.Tipo === "C" ? "Pago o devolución" : "Dinero recibido"}</Estado>}
                       {f.tipo === "cargo" && <Estado tono="mal">Interés o comisión</Estado>}
                       {f.cuota && <Estado tono="neutro">Cuota {f.cuota}{quedan(f.cuota)}</Estado>}
                       {f.Moneda === "USD" && <Estado tono="neutro">US$ {f.Monto.toFixed(2)}</Estado>}
@@ -515,6 +515,12 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
                       </p>
                     )}
                   </div>
+                  {f.pago ? (
+                    <>
+                      <p className="col-start-2 text-sm sm:col-start-auto">Pago de tarjeta</p>
+                      <p className="col-start-2 text-sm font-semibold tabular-nums sm:col-start-auto sm:pr-3 sm:text-right">{f.Moneda === "USD" ? `US$ ${f.Monto.toFixed(2)}` : formatMoney(f.Monto)}</p>
+                    </>
+                  ) : <>
                   <select aria-label={`Categoría de ${f.Descripcion}`} value={f.categoriaId} disabled={!f.elegido} onChange={(e) => cambiar(f.id, { categoriaId: e.target.value })}
                     className="col-start-2 h-11 w-full min-w-0 rounded-lg border border-border bg-card px-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 sm:col-start-auto md:text-sm">
                     {f.recibido ? (
@@ -536,6 +542,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
                     onBlur={() => Number(f.monto) && cambiar(f.id, { monto: Number(f.monto).toFixed(2) })}
                     className="h-11 pl-9 text-right font-semibold tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
                   </div>
+                  </>}
                 </li>
               ))}
             </ul>

@@ -33,7 +33,4 @@ export const proximaFecha = (dia: number) =>
   proximoDia(dia).toLocaleDateString("es-PE", { day: "2-digit", month: "short" });
 
 /** Variacion porcentual; null si no hay base para comparar. */
-export function variacion(actual: number, anterior: number): number | null {
-  if (!anterior) return null;
-  return Math.round(((actual - anterior) / Math.abs(anterior)) * 100);
-}
+export { variacion } from "@cf/shared";
