@@ -39,6 +39,9 @@ type UI = {
   /** Por usuario: la lista de bienvenida de Inicio */
   primerosPasos: Record<number, "ver" | "oculto">;
   setPrimerosPasos: (usuarioId: number, estado: "ver" | "oculto") => void;
+  /** Por usuario: ya termino o salto el recorrido inicial */
+  recorridoVisto: Record<number, boolean>;
+  vioRecorrido: (usuarioId: number) => void;
   setImportarSolo: (activo: boolean) => void;
   setTarjetaPredeterminada: (id: number | null) => void;
   alternarTema: () => void;
@@ -69,6 +72,8 @@ export const useUI = create<UI>()(
       internos: {},
       estadosTarjeta: {},
       primerosPasos: {},
+      recorridoVisto: {},
+      vioRecorrido: (usuarioId) => set((s) => ({ recorridoVisto: { ...s.recorridoVisto, [usuarioId]: true } })),
       setPrimerosPasos: (usuarioId, estado) => set((s) => ({ primerosPasos: { ...s.primerosPasos, [usuarioId]: estado } })),
       setPeriodo: (periodo) => set({ periodo }),
       setMenuAbierto: (menuAbierto) => set({ menuAbierto }),

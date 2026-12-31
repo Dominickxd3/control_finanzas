@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { mensajeError, usePlanMensual, useRefrescar } from "@/lib/data";
+import { useRecorridoPendiente } from "@/lib/recorrido";
 import { formatMoney } from "@/lib/format";
 import type { PlanMensual } from "@/lib/types";
 import { validar } from "@/lib/validar";
@@ -190,11 +191,12 @@ const LUEGO = "cf_plan_luego";
 /** Al ingresar, lo pide si falta. "Ahora no" vale hasta el siguiente inicio de sesion. */
 export function PedirPlan() {
   const { data } = usePlanMensual();
+  const recorrido = useRecorridoPendiente();
   const sesion = useAuth((s) => s.token)?.slice(-12) ?? "";
   const [luego, setLuego] = useState(() => sessionStorage.getItem(LUEGO));
   return (
     <PlanDialog
-      open={data?.Ingreso === null && luego !== sesion}
+      open={!recorrido && data?.Ingreso === null && luego !== sesion}
       onOpenChange={() => {
         sessionStorage.setItem(LUEGO, sesion);
         setLuego(sesion);

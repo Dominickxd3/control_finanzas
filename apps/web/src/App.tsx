@@ -14,6 +14,7 @@ import { RequireAuth } from "@/components/auth/require-auth";
 import { Confirmacion } from "@/components/ui/confirmacion";
 import { useCuadricula } from "@/lib/cuadricula";
 import { useEventos } from "@/lib/events";
+import { RecorridoInicial } from "@/lib/recorrido";
 import AuthLayout from "@/layouts/auth-layout";
 import Ahorros from "@/pages/ahorros";
 import Boletas from "@/pages/boletas";
@@ -39,6 +40,7 @@ function Privado() {
         </motion.div>
       </AppShell>
       <SonidoAvisos />
+      <RecorridoInicial />
       <PedirPlan />
       <PedirUbicacion />
       <Confirmacion />

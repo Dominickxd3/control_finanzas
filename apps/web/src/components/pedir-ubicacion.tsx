@@ -7,6 +7,7 @@ import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { usePerfil, useRefrescar } from "@/lib/data";
+import { useRecorridoPendiente } from "@/lib/recorrido";
 
 type Motivo = Extract<UbicacionInput, { Motivo: string }>["Motivo"];
 
@@ -23,7 +24,8 @@ const punto = () =>
 export function PedirUbicacion() {
   const token = useAuth((s) => s.token);
   const refrescar = useRefrescar();
-  const falta = !!usePerfil().data?.pedirUbicacion;
+  const recorrido = useRecorridoPendiente();
+  const falta = !!usePerfil().data?.pedirUbicacion && !recorrido;
   const [abierto, setAbierto] = useState(false);
   const [buscando, setBuscando] = useState(false);
   const enviado = useRef<string | null>(null);

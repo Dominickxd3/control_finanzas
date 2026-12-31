@@ -2449,19 +2449,23 @@ for (const [equipo, ancho, pasos] of [["computadora", 1280, 7], ["celular", 320,
     await page.setViewportSize({ width: ancho, height: 800 });
     await conSesion(page);
     let transacciones: unknown[] = [];
+    let plan: Record<string, unknown> = { Ingreso: null, Gasto: null };
     const vacios: Record<string, () => unknown> = {
-      transacciones: () => transacciones, tarjetas: () => [], "metas-ahorro": () => [], "plan-mensual": () => ({ Ingreso: 2000, Gasto: 1000 }),
+      transacciones: () => transacciones, tarjetas: () => [], "metas-ahorro": () => [], "plan-mensual": () => plan,
       buzon: () => ({ Disponible: true, Direccion: null, Enlace: null, UltimaLectura: null, Error: null, SinLeer: [], Movimientos: [] }),
     };
     for (const [ruta, datos] of Object.entries(vacios)) await page.route(`**/api/${ruta}`, (r) => r.fulfill({ json: datos() }));
     await page.goto("/");
     const lista = page.getByRole("region", { name: "Primeros pasos" });
-    await expect(lista).toContainText("1 de 4 listos");
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: `test-results/primeros-pasos-${ancho}.png` });
-
-    await lista.getByRole("button", { name: "Ver recorrido" }).click();
     const globo = page.locator(".driver-popover");
+    // Sale solo y antes que las demas ventanas; ni un toque fuera ni recargar lo dan por visto
+    await expect(globo).toContainText(`1 de ${pasos}`);
+    await page.waitForTimeout(600);
+    await expect(page.getByRole("dialog").filter({ hasText: "plan" })).toHaveCount(0);
+    await page.mouse.click(ancho - 8, 400);
+    await page.waitForTimeout(400);
+    await expect(globo).toBeVisible();
+    await page.reload();
     for (let i = 1; i <= pasos; i++) {
       await expect(globo).toContainText(`${i} de ${pasos}`);
       await page.waitForTimeout(500);
@@ -2471,6 +2475,14 @@ for (const [equipo, ancho, pasos] of [["computadora", 1280, 7], ["celular", 320,
       await globo.getByRole("button", { name: i < pasos ? "Siguiente" : "Listo" }).click();
     }
     await expect(globo).toBeHidden();
+    await expect(page.getByRole("dialog")).toBeVisible(); // recien ahora pide el plan
+
+    plan = { Ingreso: 2000, Gasto: 1000 };
+    await page.reload();
+    await expect(lista).toContainText("1 de 4 listos");
+    await page.waitForTimeout(800);
+    await expect(globo).toBeHidden(); // una sola vez
+    await page.screenshot({ path: `test-results/primeros-pasos-${ancho}.png` });
 
     await lista.getByRole("button", { name: "Registre su primer gasto" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
