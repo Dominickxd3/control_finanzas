@@ -1,7 +1,9 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
@@ -9,7 +11,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { UsuariosService } from '../usuarios/usuarios.service';
 import { Usuario } from '../usuarios/entities/usuario.entity';
-import type { LoginInput, RegistroInput } from '@cf/shared';
+import type { ClaveInput, LoginInput, RegistroInput } from '@cf/shared';
 import { AccesosService, type Origen } from '../accesos/accesos.service';
 import { EventsService } from '../events/events.service';
 import { GoogleService } from './google.service';
@@ -104,6 +106,31 @@ export class AuthService {
     const datos = await this.usuariosService.findById(usuario.Id);
     if (!datos) throw new UnauthorizedException('Usuario no encontrado');
     return datos;
+  }
+
+  async cambiarNombre(usuario: Usuario, Nombre: string): Promise<void> {
+    await this.usuariosService.cambiarAcceso(usuario.Id, { Nombre });
+    this.events.emitir(usuario.Id, 'perfil');
+  }
+
+  /** Pide la actual aunque la sesion este abierta, y cierra las demas. */
+  async cambiarClave(usuario: Usuario, { Actual, Nueva }: ClaveInput, origen: Origen): Promise<void> {
+    const guardado = await this.usuariosService.findByEmail(usuario.Email);
+    if (!guardado || !(await bcrypt.compare(Actual, guardado.PasswordHash))) {
+      await this.accesos.registrar(usuario.Id, 'CLAVE', 'C', origen);
+      throw new BadRequestException('La contraseña actual no es correcta'); // con 401 la web cerraria la sesion
+    }
+    await this.usuariosService.cambiarClave(usuario.Id, await bcrypt.hash(Nueva, 10));
+    await this.cerrarSesiones(usuario);
+  }
+
+  /** Una de las suyas o, sin Id, todas menos la que esta usando. */
+  async cerrarSesiones(usuario: Usuario, Id?: number): Promise<number> {
+    const suyas = (await this.accesos.deUsuario(usuario.Id)).filter((a) => (Id ? a.Id === Id : a.Id !== usuario.Sesion));
+    if (Id && !suyas.length) throw new NotFoundException('Esa sesión ya no está abierta');
+    for (const a of suyas) await this.accesos.cerrar({ Id: a.Id });
+    if (suyas.length) this.events.emitir(usuario.Id, 'perfil'); // las pantallas cerradas salen al momento
+    return suyas.length;
   }
 
   private buildAuthResponse(usuario: Usuario, sid: number | null): AuthResponse {

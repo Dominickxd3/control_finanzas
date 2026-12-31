@@ -11,6 +11,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AbonoDialog } from "@/components/ahorros/meta-form";
 import { Anillo } from "@/components/ahorros/anillo";
+import { PrimerosPasos } from "@/components/primeros-pasos";
 import { ProximosPagos } from "@/components/tarjetas/por-pagar";
 import { Wallet } from "@/components/tarjetas/wallet";
 import { useReabrir } from "@/lib/borrador";
@@ -210,6 +211,7 @@ export default function Inicio() {
         </Panel>
       ) : (
         <>
+          <PrimerosPasos onRegistrar={() => setModal(true)} />
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Indicador icono={WalletCards} titulo="Disponible según registros" valor={disponible}
               nota={`En el periodo: ${formatMoney(ingresos - gastos)}`} />

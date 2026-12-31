@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type CompositionEvent, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { MAX_MOTIVO, transaccionSchema } from "@cf/shared";
+import { categoriaDeMotivo, MAX_MOTIVO, transaccionSchema } from "@cf/shared";
 import { validar } from "@/lib/validar";
 
 import { IconoCategoria } from "@/components/icono-categoria";
@@ -28,6 +28,8 @@ import {
 } from "@/components/ui/select";
 import { apiRequest } from "@/lib/api";
 import { avisarRecuperado, leerBorrador, useBorrador } from "@/lib/borrador";
+import { sinClasificar } from "@/lib/categorias";
+import { useTransacciones } from "@/lib/data";
 import { nombreTarjeta, TIPOS } from "@/lib/bancos";
 import { formatDate, formatHora, formatMoney, toDateInputValue } from "@/lib/format";
 import { useUI } from "@/lib/ui-store";
@@ -83,6 +85,9 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
   const [horaSugerida, setHoraSugerida] = useState(false);
   const [descripcion, setDescripcion] = useState("");
   const [motivo, setMotivo] = useState("");
+  /** La categoria la puso la app por el motivo: sigue al motivo hasta que la persona elija otra */
+  const [porMotivo, setPorMotivo] = useState(false);
+  const historial = useTransacciones().data;
   /** Dinero que le regresaron: se guarda en negativo y se resta de los gastos */
   const [devolucion, setDevolucion] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -90,6 +95,7 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
   // Al abrir: precarga los valores (edicion) o valores por defecto (creacion)
   useEffect(() => {
     if (!open) return;
+    setPorMotivo(false);
     const b = leerBorrador<BorradorTransaccion>("transaccion");
     if (b && b.id === (transaccion?.Id ?? null) && !tarjetaInicial) {
       setCategoriaId(b.categoriaId);
@@ -130,6 +136,16 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
   useBorrador("transaccion", open, id || categoriaId || monto || descripcion ? { id, categoriaId, tarjetaId, monto, fecha, descripcion, motivo, hora, devolucion } : null);
 
   const esIngreso = categorias.find((c) => String(c.Id) === categoriaId)?.Tipo === "I";
+
+  function escribirMotivo(texto: string) {
+    setMotivo(texto);
+    const actual = categorias.find((c) => String(c.Id) === categoriaId);
+    if (!porMotivo && !sinClasificar(actual)) return; // ya la eligio la persona
+    const propuesta = categoriaDeMotivo(texto, categorias, historial) ?? categorias.find(sinClasificar);
+    if (!propuesta) return;
+    setCategoriaId(String(propuesta.Id));
+    setPorMotivo(true);
+  }
 
   const aPersona = !esIngreso && !!transaccion && tarjetas.some((t) => String(t.Id) === tarjetaId && t.Tipo === "B");
 
@@ -190,7 +206,7 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
           {/* Categoria (agrupada por tipo) */}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="categoria">Categoría</Label>
-            <Select value={categoriaId} onValueChange={setCategoriaId} required>
+            <Select value={categoriaId} onValueChange={(v) => { setCategoriaId(v); setPorMotivo(false); }} required>
               <SelectTrigger id="categoria" className="w-full data-[size=default]:h-14 rounded-xl px-4 text-base">
                 <SelectValue placeholder="Elija una categoría" />
               </SelectTrigger>
@@ -302,7 +318,7 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
           {transaccion?.Descripcion && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="motivo">Motivo{!soloMotivo && " (opcional)"}</Label>
-              <Input id="motivo" maxLength={MAX_MOTIVO} placeholder="Ej: almuerzo" className="h-12" value={motivo} {...letrasYNumeros(setMotivo)} />
+              <Input id="motivo" maxLength={MAX_MOTIVO} placeholder="Ej: almuerzo" className="h-12" value={motivo} {...letrasYNumeros(escribirMotivo)} />
             </div>
           )}
 

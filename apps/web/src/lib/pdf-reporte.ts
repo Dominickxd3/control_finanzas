@@ -5,6 +5,7 @@ import { jsPDF } from "jspdf";
 
 import { formatMoney } from "@/lib/format";
 import type { Grupo, Reporte } from "@/lib/reporte";
+import { BARRAS, CURVA, LETRA, MARCO } from "@/lib/marca";
 
 type Rgb = [number, number, number];
 const TINTA: Rgb = [28, 28, 30];
@@ -114,8 +115,10 @@ export function crearPdf(r: Reporte, usuario: string): Blob {
 
   /* ---- Hoja 1: el resumen ---- */
   fondo();
-  logo(doc, HOJA / 2 - 24, 15);
-  letra(14, TINTA, "bold").text("ControlFinanzas", HOJA / 2 - 12, 22.2);
+  logo(doc, HOJA / 2 - 23, 15);
+  letra(14, [10, 34, 64], "bold").text("Finanzas", HOJA / 2 - 10, 22.2);
+  const trasNombre = HOJA / 2 - 10 + doc.getTextWidth("Finanzas");
+  letra(14, [35, 135, 26], "bold").text("Don", trasNombre, 22.2);
   const nombre = usuario.trim().split(/\s+/)[0];
   letra(20, TINTA, "normal", "times").text(nombre ? `¡Hola, ${nombre}!` : "Su reporte", HOJA / 2, 43, { align: "center" });
   mixto([["Este es su "], ["reporte de finanzas", true], [", con lo que recibió y lo que gastó"]], HOJA / 2, 54, 11, true);
@@ -163,7 +166,7 @@ export function crearPdf(r: Reporte, usuario: string): Blob {
   const paginas = doc.getNumberOfPages();
   for (let i = 1; i <= paginas; i++) {
     doc.setPage(i);
-    letra(8, GRIS).text("Calculado con lo registrado en ControlFinanzas. No es un documento bancario.", BORDE, 289);
+    letra(8, GRIS).text("Calculado con lo registrado en FinanzasDon. No es un documento bancario.", BORDE, 289);
     doc.text(`Página ${i} de ${paginas}`, HOJA - BORDE, 289, { align: "right" });
   }
   return doc.output("blob");
@@ -171,11 +174,25 @@ export function crearPdf(r: Reporte, usuario: string): Blob {
 
 const soles = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** El mismo del menu: cuadro negro con la linea que sube */
+/** El simbolo del menu, como imagen por su degradado */
 function logo(doc: jsPDF, x: number, y: number) {
-  doc.setFillColor(0, 0, 0).roundedRect(x, y, 10, 10, 2.4, 2.4, "F");
-  doc.setDrawColor(255, 255, 255).setLineWidth(0.7).setLineCap("round").setLineJoin("round");
-  doc.lines([[1.8, -1.8], [1.4, 1.4], [2.6, -2.6]], x + 2.1, y + 6.5).lines([[1.7, 0], [0, 1.7]], x + 6.2, y + 3.5);
+  const lienzo = document.createElement("canvas");
+  Object.assign(lienzo, { width: MARCO.ancho * 2, height: MARCO.alto * 2 });
+  const c = lienzo.getContext("2d");
+  if (!c) return;
+  c.scale(2, 2);
+  c.translate(-MARCO.x, -MARCO.y);
+  const pintar = (color: string | CanvasGradient, trazos: string[]) => {
+    c.fillStyle = color;
+    for (const t of trazos) c.fill(new Path2D(t));
+  };
+  const verde = c.createLinearGradient(0, 611, 0, 737);
+  verde.addColorStop(0, "#69c33d");
+  verde.addColorStop(1, "#2c9a1c");
+  pintar("#0a3158", LETRA);
+  pintar(verde, BARRAS);
+  pintar("#2b9a1f", [CURVA]);
+  doc.addImage(lienzo.toDataURL("image/png"), "PNG", x, y, 10, (10 * MARCO.alto) / MARCO.ancho);
 }
 
 /** Esa linea, gruesa y en degradado, en la esquina de cada hoja. jsPDF no dibuja degradados: va como imagen. */

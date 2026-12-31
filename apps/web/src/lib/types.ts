@@ -43,11 +43,23 @@ export interface Usuario {
   id: number;
   nombre: string;
   email: string;
+  /** Cuando se creo la cuenta */
+  desde?: string;
   admin?: boolean;
   /** Modulos que un administrador le quito */
   bloqueados?: string[];
   /** Aun no se registro desde donde ingreso en esta sesion */
   pedirUbicacion?: boolean;
+}
+
+/** Donde la persona tiene su cuenta abierta */
+export interface Sesion {
+  Id: number;
+  Fecha: string;
+  Metodo: "C" | "G";
+  Navegador: string | null;
+  /** La que se esta usando */
+  Actual: boolean;
 }
 
 /** Una cuenta, vista por el administrador */

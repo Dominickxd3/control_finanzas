@@ -9,6 +9,7 @@ import { Encabezado, Estado, Segmentos } from "@/components/comun";
 import { FiltroMes } from "@/components/filtro-mes";
 import { IconoCategoria } from "@/components/icono-categoria";
 import { PlanMes, ResumenPeriodo } from "@/components/plan-mes";
+import { ClasificarGastos } from "@/components/transacciones/clasificar-gastos";
 import { EliminarVarios } from "@/components/transacciones/eliminar-varios";
 import { GastoPorTarjeta, SIN_TARJETA } from "@/components/transacciones/gasto-tarjeta";
 import { TransaccionForm, type BorradorTransaccion } from "@/components/transacciones/transaccion-form";
@@ -151,6 +152,8 @@ export default function TransaccionesPage() {
       {!loading && !fallo && (
         <GastoPorTarjeta transacciones={delMes} tarjetas={tarjetas} elegida={medio} onElegir={(id) => { setMedio(id); if (id !== null) setFiltro("TODAS"); }} />
       )}
+
+      {!loading && !fallo && <ClasificarGastos transacciones={transacciones} categorias={qCat.data ?? []} tarjetas={tarjetas} />}
 
       <div className="flex flex-wrap items-center justify-between gap-3 max-sm:*:w-full">
       <Segmentos

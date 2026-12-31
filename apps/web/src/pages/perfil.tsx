@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { Encabezado } from "@/components/comun";
 import { BuzonCard } from "@/components/buzon";
 import { CorreoAvisosCard } from "@/components/correo-avisos";
+import { EditarNombre, PreferenciasCard, SeguridadCard } from "@/components/perfil-cuenta";
 import { PlanDialog, Reparto } from "@/components/plan-mensual";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -12,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/lib/auth";
 import { cerrarSesion } from "@/lib/cerrar-sesion";
 import { mensajeError, useBoletas, useMetas, usePerfil, usePlanMensual, useTarjetas, useRegistradas } from "@/lib/data";
-import { formatMoney } from "@/lib/format";
+import { formatDate, formatMoney } from "@/lib/format";
 import { totalDescuentos } from "@cf/shared";
 
 /* PAGINA: PERFIL - a la izquierda quien es; a la derecha lo que puede ajustar. */
@@ -30,9 +31,10 @@ export default function PerfilPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Encabezado titulo="Mi perfil" detalle="Su cuenta, su plan del mes y sus avisos." />
+      <Encabezado titulo="Mi perfil" detalle="Sus datos, la seguridad de su cuenta y sus preferencias." />
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <div className="flex min-w-0 flex-col gap-4">
         {consulta.isLoading && !user ? (
           <Skeleton className="h-80 w-full rounded-xl" />
         ) : consulta.error ? (
@@ -42,12 +44,16 @@ export default function PerfilPage() {
           </Card>
         ) : (
           <Card className="entra gap-0 p-0">
-            <div className="flex flex-col items-center gap-1 px-5 pt-8 pb-6 text-center">
-              <span aria-hidden="true" className="mb-3 flex size-20 items-center justify-center rounded-full bg-primary text-2xl font-semibold text-primary-foreground">
+            <div className="flex items-center gap-4 p-5">
+              <span aria-hidden="true" className="flex size-16 shrink-0 items-center justify-center rounded-full bg-primary text-xl font-semibold text-primary-foreground">
                 {iniciales}
               </span>
-              <p className="max-w-full text-lg font-semibold break-words">{nombre}</p>
-              <p className="max-w-full break-words text-muted-foreground">{email}</p>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-lg font-semibold break-words">{nombre}</h2>
+                <p className="break-words text-muted-foreground">{email}</p>
+                {consulta.data?.desde && <p className="text-sm text-muted-foreground">Cuenta creada el {formatDate(consulta.data.desde)}{consulta.data.admin && " · Administrador"}</p>}
+              </div>
+              <EditarNombre nombre={nombre} />
             </div>
             <ul className="divide-y divide-border border-y border-border">
               <Acceso a="/transacciones" icono={ArrowRightLeft} texto="Movimientos" cantidad={movimientos?.length} />
@@ -62,11 +68,14 @@ export default function PerfilPage() {
             </div>
           </Card>
         )}
+          <SeguridadCard email={email} />
+        </div>
 
         <div className="flex min-w-0 flex-col gap-4">
           <PlanCard />
           <BuzonCard />
           <CorreoAvisosCard />
+          <PreferenciasCard />
         </div>
       </div>
     </div>

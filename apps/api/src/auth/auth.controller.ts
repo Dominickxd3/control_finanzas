@@ -1,5 +1,8 @@
-import { Body, Controller, Get, HttpCode, Post, Req } from '@nestjs/common';
-import { googleSchema, loginSchema, registroSchema, ubicacionSchema, type GoogleInput, type LoginInput, type RegistroInput, type UbicacionInput } from '@cf/shared';
+import { Body, Controller, Get, HttpCode, Patch, Post, Req } from '@nestjs/common';
+import {
+  cerrarSesionesSchema, claveSchema, googleSchema, loginSchema, nombreSchema, registroSchema, ubicacionSchema,
+  type CerrarSesionesInput, type ClaveInput, type GoogleInput, type LoginInput, type NombreInput, type RegistroInput, type UbicacionInput,
+} from '@cf/shared';
 import { ZodPipe } from '../common/pipes/zod.pipe';
 import type { Origen } from '../accesos/accesos.service';
 import { AuthService } from './auth.service';
@@ -16,6 +19,10 @@ import { Usuario } from '../usuarios/entities/usuario.entity';
    - POST /auth/ubicacion : desde donde ingreso
    - POST /auth/salir     : cerrar la sesion
    - GET  /auth/perfil    : datos del usuario autenticado (JWT)
+   - PATCH /auth/perfil   : cambiar su nombre
+   - POST /auth/clave     : cambiar su contrasena
+   - GET  /auth/sesiones  : donde tiene la cuenta abierta
+   - POST /auth/sesiones/cerrar : cerrar una o todas las demas
 ============================================================================ */
 
 type Peticion = { ip: string; headers: Record<string, string | undefined> };
@@ -69,10 +76,34 @@ export class AuthController {
     const datos = await this.authService.perfil(usuario);
     const sesion = usuario.Sesion ? await this.authService.accesos.porId(usuario.Sesion) : null;
     return {
-      id: datos.Id, nombre: datos.Nombre, email: datos.Email,
+      id: datos.Id, nombre: datos.Nombre, email: datos.Email, desde: datos.FechaCreacion,
       admin: datos.Rol === 'A',
       bloqueados: datos.Bloqueados?.split(',').filter(Boolean) ?? [],
       pedirUbicacion: !!sesion && sesion.Latitud === null && sesion.SinUbicacion === null,
     };
+  }
+
+  @Patch('perfil')
+  async cambiarNombre(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(nombreSchema)) { Nombre }: NombreInput) {
+    await this.authService.cambiarNombre(usuario, Nombre);
+    return { nombre: Nombre };
+  }
+
+  @Post('clave')
+  @HttpCode(200)
+  async clave(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(claveSchema)) dto: ClaveInput, @Req() req: Peticion) {
+    await this.authService.cambiarClave(usuario, dto, origen(req));
+    return { mensaje: 'Contraseña cambiada' };
+  }
+
+  @Get('sesiones')
+  async sesiones(@CurrentUser() usuario: Usuario) {
+    return (await this.authService.accesos.deUsuario(usuario.Id)).map(({ Id, Fecha, Metodo, Navegador }) => ({ Id, Fecha, Metodo, Navegador, Actual: Id === usuario.Sesion }));
+  }
+
+  @Post('sesiones/cerrar')
+  @HttpCode(200)
+  async cerrarSesiones(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(cerrarSesionesSchema)) { Id }: CerrarSesionesInput) {
+    return { cerradas: await this.authService.cerrarSesiones(usuario, Id) };
   }
 }

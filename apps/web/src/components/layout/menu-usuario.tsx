@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { cerrarSesion } from "@/lib/cerrar-sesion";
 import { usePerfil } from "@/lib/data";
 import { useUI } from "@/lib/ui-store";
+import { texto } from "@/components/layout/texto-menu";
 import { cn } from "@/lib/utils";
 
 const ITEM = "flex min-h-[42px] cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 text-sm outline-none";
@@ -26,28 +27,25 @@ export function MenuUsuario({ contraido, movil, onElegir }: { contraido: boolean
       <DropdownMenu.Trigger
         aria-label={`Menú de ${nombre}`}
         className={cn(
-          "group/usuario flex items-center gap-2.5 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-          contraido ? "size-11 justify-center rounded-full" : "min-w-0 flex-1 rounded-lg p-2",
+          "group/usuario flex h-11 w-full min-w-0 items-center gap-2.5 rounded-full px-0.5 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
         )}
       >
         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-[13px] font-semibold text-sidebar-primary-foreground">
           {iniciales}
         </span>
-        {!contraido && (
-          <>
-            <span className="flex min-w-0 flex-1 flex-col leading-snug">
-              <strong className="truncate text-sm font-semibold" title={nombre}>{palabras[0]}</strong>
-              <span className="truncate text-xs text-muted-foreground" title={email}>{email}</span>
-            </span>
-            <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground", movil && "-rotate-90")} aria-hidden="true" />
-          </>
-        )}
+        <span className={cn("flex min-w-0 flex-1 items-center gap-2.5 pr-2", texto(contraido))}>
+          <span className="flex min-w-0 flex-1 flex-col leading-snug">
+            <strong className="truncate text-sm font-semibold" title={nombre}>{palabras[0]}</strong>
+            <span className="truncate text-xs text-muted-foreground" title={email}>{email}</span>
+          </span>
+          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground", movil && "-rotate-90")} aria-hidden="true" />
+        </span>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           side={movil ? "top" : "right"}
           align={movil ? "start" : "end"}
-          sideOffset={movil ? 8 : contraido ? 18 : 66}
+          sideOffset={movil ? 8 : contraido ? 20 : 68}
           collisionPadding={12}
           className="z-[60] w-[230px] rounded-[14px] border border-border bg-popover p-1.5 text-popover-foreground shadow-[0_12px_32px_rgb(0_0_0/0.12)] data-[state=open]:animate-in data-[state=open]:fade-in-0"
         >

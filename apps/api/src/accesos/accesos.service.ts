@@ -45,6 +45,16 @@ export class AccesosService {
     await this.repo.update({ ...donde, Resultado: 'INGRESO', CerradaEn: IsNull() }, { CerradaEn: new Date() });
   }
 
+  /** Las que una persona tiene abiertas, de la mas reciente a la mas antigua. Sin la tabla (falta 010) no hay. */
+  async deUsuario(UsuarioId: number): Promise<Acceso[]> {
+    return this.repo
+      .find({ where: { UsuarioId, Resultado: 'INGRESO', CerradaEn: IsNull(), Fecha: MoreThan(new Date(Date.now() - VIGENCIA_MS)) }, order: { Id: 'DESC' } })
+      .catch((e): Acceso[] => {
+        if (!faltaColumna(e)) throw e;
+        return [];
+      });
+  }
+
   /** Aun sirve para entrar: es un ingreso, nadie lo cerro y el token no vencio. */
   vigente(a: Acceso): boolean {
     return a.Resultado === 'INGRESO' && !a.CerradaEn && Date.now() - a.Fecha.getTime() < VIGENCIA_MS;

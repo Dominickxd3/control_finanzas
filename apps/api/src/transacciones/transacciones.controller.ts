@@ -11,6 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import {
+  clasificarSchema,
   filtrosTransaccionSchema,
   horasSchema,
   importarSchema,
@@ -18,6 +19,7 @@ import {
   retirarSchema,
   transaccionParcialSchema,
   transaccionSchema,
+  type ClasificarInput,
   type FiltrosTransaccion,
   type HorasInput,
   type ImportarInput,
@@ -39,6 +41,7 @@ import { Usuario } from '../usuarios/entities/usuario.entity';
    POST   /transacciones/importar : crear varios gastos de una tarjeta
    POST   /transacciones/retirar  : eliminar varios
    POST   /transacciones/mover    : pasar varios a otra tarjeta
+   POST   /transacciones/clasificar : poner la categoria de varios
    POST   /transacciones/horas    : completar la hora de varios
    PATCH  /transacciones/:id  : actualizar
    DELETE /transacciones/:id  : eliminar
@@ -87,6 +90,12 @@ export class TransaccionesController {
   @HttpCode(200)
   mover(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(moverSchema)) dto: MoverInput) {
     return this.transaccionesService.mover(usuario.Id, dto);
+  }
+
+  @Post('clasificar')
+  @HttpCode(200)
+  clasificar(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(clasificarSchema)) dto: ClasificarInput) {
+    return this.transaccionesService.clasificar(usuario.Id, dto);
   }
 
   @Post('horas')

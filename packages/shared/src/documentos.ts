@@ -6,7 +6,7 @@ import { entra, claveMes, esPagoTarjeta, type Descuento } from "./neto.js";
 /** Una linea del PDF; los trozos conservan su posicion para distinguir columnas. */
 export type Linea = { texto: string; trozos: { texto: string; x: number; fin: number }[] };
 
-const plano = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().replace(/\s+/g, " ").trim();
+export const plano = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().replace(/\s+/g, " ").trim();
 const centimos = (v: number) => Math.round(v * 100) / 100;
 
 /** Tambien ".96": el BCP omite el cero */
@@ -416,7 +416,7 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
 }
 
 /* Palabras habituales en los comercios -> nombre de la categoria (database/schema.sql) */
-const PISTAS: [RegExp, string][] = [
+export const PISTAS: [RegExp, string][] = [
   [/METROPOLITANO|LINEA 1\b|TREN ELECTRICO/, "TRANSPORTE"], // antes que el supermercado Metro
   [/PLAZA ?VEA|WONG|\bMETRO\b|TOTTUS|VIVANDA|MAKRO|TAMBO|OXXO|\bMASS\b|MARKET|LISTO!?|REPSHOP|BODEGA|RESTAUR|POLLER|CHIFA|CEVICH|CAFE|STARBUCKS|KFC|BEMBOS|MCDONALD|PIZZA|BURGER|RAPPI|PEDIDOSYA|PANADER|PASTELER|HELADER|JUGUER|SANGUCH|CEVICHE|POPEYES|SUBWAY|DOMINO|PAPA JOHN|TANTA|NORKYS|ROKYS|DUNKIN|JUAN VALDEZ|TOSTAO/, "ALIMENTACION"],
   [/UBER|CABIFY|DIDI|INDRIVE|TAXI|REPSOL|PRIMAX|PETROPERU|PECSA|GRIFO|PEAJE|ESTACIONAMIENTO|PARKING|LATAM|SKY AIR|JETSMART|CRUZ DEL SUR|\bOLTURSA|CIVA\b|TERPEL|COPETROL|RUTAS DE LIMA|LAMSAC|YANGO/, "TRANSPORTE"],
@@ -432,7 +432,7 @@ export const comercio = (descripcion: string) => plano(descripcion).replace(/[^A
 
 type Historial = { Descripcion?: string | null; Fecha: string; categoria?: { Nombre: string; Tipo: string } | null }[];
 /** "Pago YAPE a 191027": solo el numero dice a quien, asi que uno no sirve de ejemplo para los demas */
-const claveComercio = (s: string) => (/^PAGO YAPE (?:A|DE)$/.test(comercio(s)) ? plano(s) : comercio(s));
+export const claveComercio = (s: string) => (/^PAGO YAPE (?:A|DE)$/.test(comercio(s)) ? plano(s) : comercio(s));
 
 /** Ultima categoria de cada comercio. Se arma una vez por historial: un anio importado compara miles de movimientos. */
 const USADAS = new WeakMap<Historial, Map<string, { Fecha: string; Nombre: string }>>();

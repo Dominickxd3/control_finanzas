@@ -38,7 +38,7 @@ export class CorreoService {
     });
     try {
       await transporte.sendMail({
-        from: { name: 'ControlFinanzas', address: this.remitente },
+        from: { name: 'FinanzasDon', address: this.remitente },
         to: { name: '', address: para },
         subject: asunto,
         text: texto,

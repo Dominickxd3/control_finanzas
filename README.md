@@ -1,4 +1,4 @@
-# ControlFinanzas
+# FinanzasDon
 
 Control de gastos personales, tarjetas y metas de ahorro.
 

@@ -15,6 +15,8 @@ type AuthState = {
   loginGoogle: (token: string) => Promise<void>;
   /** Pide la cuenta; no inicia sesion: la acepta un administrador */
   register: (nombre: string, email: string, password: string) => Promise<{ pendiente: boolean }>;
+  /** Tras cambiarlo en Mi perfil */
+  renombrar: (nombre: string) => void;
   logout: () => void;
 };
 
@@ -45,6 +47,12 @@ export const useAuth = create<AuthState>()((set, get) => {
     loginGoogle: async (token) => guardar(await apiRequest<AuthResponse>("/auth/google", { method: "POST", body: { Token: token } })),
     register: (nombre, email, password) =>
       apiRequest("/auth/registro", { method: "POST", body: { Nombre: nombre, Email: email, Password: password } }),
+    renombrar: (nombre) => {
+      const { user } = get();
+      if (!user) return;
+      window.localStorage.setItem(USER_KEY, JSON.stringify({ ...user, nombre }));
+      set({ user: { ...user, nombre } });
+    },
     logout: () => {
       const { token } = get();
       if (token) void apiRequest("/auth/salir", { method: "POST", token }).catch(() => undefined); // aqui se cierra igual

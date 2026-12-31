@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository, type EntityManager } from 'typeorm';
-import type { FiltrosTransaccion, ImportarInput, MoverInput, TransaccionInput } from '@cf/shared';
+import type { FiltrosTransaccion, ClasificarInput, ImportarInput, MoverInput, TransaccionInput } from '@cf/shared';
 import { exigirScript, faltaColumna, tieneDependientes } from '../common/columna';
 import { Categoria } from '../categorias/entities/categoria.entity';
 import { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
@@ -166,6 +166,22 @@ export class TransaccionesService {
       })
       .catch((e) => exigirScript(e, SCRIPT));
     return { retirados };
+  }
+
+  /** Pone la misma categoria de gasto a varios. El motivo solo llega a los que no tenian. */
+  async clasificar(usuarioId: number, { Ids, CategoriaId, Motivo }: ClasificarInput): Promise<{ clasificados: number }> {
+    const clasificados = await this.transaccionesRepository.manager
+      .transaction(async (m) => {
+        if ((await m.findOneBy(Categoria, { Id: CategoriaId }))?.Tipo !== 'G') throw new BadRequestException('Elija una categoria de gasto');
+        const suyos = await m.find(Transaccion, { where: { Id: In(Ids), UsuarioId: usuarioId, categoria: { Tipo: 'G' } }, relations: ['categoria'], select: { Id: true, categoria: { Id: true } } });
+        if (!suyos.length) return 0;
+        const donde = { Id: In(suyos.map((t) => t.Id)), UsuarioId: usuarioId };
+        await m.update(Transaccion, donde, { CategoriaId });
+        if (Motivo) await m.update(Transaccion, { ...donde, Motivo: IsNull() }, { Motivo });
+        return suyos.length;
+      })
+      .catch((e) => exigirScript(e, SCRIPT_MOTIVO));
+    return { clasificados };
   }
 
   /** Pasa a una tarjeta lo que se importo en otra. Conserva categorias y montos. */

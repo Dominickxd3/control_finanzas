@@ -36,6 +36,9 @@ type UI = {
   setEstadosTarjeta: (tarjetaId: number, estados: EstadosTarjeta) => void;
   /** Quita lo leido de los estados de esas tarjetas en un mes ("2026-12"), o todo con "" */
   olvidarEstados: (tarjetas: number[], mes: string) => void;
+  /** Por usuario: la lista de bienvenida de Inicio */
+  primerosPasos: Record<number, "ver" | "oculto">;
+  setPrimerosPasos: (usuarioId: number, estado: "ver" | "oculto") => void;
   setImportarSolo: (activo: boolean) => void;
   setTarjetaPredeterminada: (id: number | null) => void;
   alternarTema: () => void;
@@ -65,6 +68,8 @@ export const useUI = create<UI>()(
       lineaEstado: {},
       internos: {},
       estadosTarjeta: {},
+      primerosPasos: {},
+      setPrimerosPasos: (usuarioId, estado) => set((s) => ({ primerosPasos: { ...s.primerosPasos, [usuarioId]: estado } })),
       setPeriodo: (periodo) => set({ periodo }),
       setMenuAbierto: (menuAbierto) => set({ menuAbierto }),
       marcarAvisos: (claves) => set((s) => ({ avisosLeidos: sumar(s.avisosLeidos, claves) })),

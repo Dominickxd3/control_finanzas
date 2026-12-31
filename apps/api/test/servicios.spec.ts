@@ -10,7 +10,7 @@ import type { Usuario } from '../src/usuarios/entities/usuario.entity';
 import { UsuariosService } from '../src/usuarios/usuarios.service';
 import { BoletasService } from '../src/boletas/boletas.service';
 import { BoletaExtra, type Boleta } from '../src/boletas/entities/boleta.entity';
-import type { Transaccion } from '../src/transacciones/entities/transaccion.entity';
+import { Transaccion } from '../src/transacciones/entities/transaccion.entity';
 
 const sinColumna = () => Object.assign(new Error('Invalid column name'), { number: 207 });
 
@@ -100,6 +100,23 @@ describe('transacciones', () => {
     expect(await s.retirar(2, [7])).toEqual({ retirados: 0 });
     await expect(s.mover(2, { Ids: [7], TarjetaId: 6 })).rejects.toThrow('Tarjeta no encontrada');
     expect(m.delete).not.toHaveBeenCalled();
+  });
+
+  it('clasifica solo los gastos del usuario y en una categoria de gasto', async () => {
+    const m = {
+      findOneBy: vi.fn(async (_e: unknown, { Id }: { Id: number }) => ({ Id, Tipo: Id === 1 ? 'I' : 'G' })),
+      find: vi.fn(async () => [{ Id: 7 }, { Id: 8 }]), update: vi.fn(),
+    };
+    const r = { manager: { transaction: (f: (x: typeof m) => unknown) => Promise.resolve().then(() => f(m)) } };
+    const s = new TransaccionesService(r as unknown as Repository<Transaccion>, {} as unknown as Repository<Tarjeta>);
+    await expect(s.clasificar(1, { Ids: [7], CategoriaId: 1 })).rejects.toThrow('categoria de gasto');
+    expect(m.update).not.toHaveBeenCalled();
+    expect(await s.clasificar(1, { Ids: [7, 8, 99], CategoriaId: 4, Motivo: 'Almuerzo' })).toEqual({ clasificados: 2 });
+    expect(m.find.mock.lastCall).toMatchObject([Transaccion, { where: { UsuarioId: 1, categoria: { Tipo: 'G' } } }]);
+    expect(m.update.mock.calls.map((c) => c.slice(1))).toMatchObject([
+      [{ Id: { value: [7, 8] }, UsuarioId: 1 }, { CategoriaId: 4 }],
+      [{ Id: { value: [7, 8] }, UsuarioId: 1, Motivo: { type: 'isNull' } }, { Motivo: 'Almuerzo' }],
+    ]);
   });
 
   it('una descripcion vacia la borra; si no viene, no la toca', async () => {

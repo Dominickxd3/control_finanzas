@@ -24,8 +24,8 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
       },
       manifest: {
-        name: "ControlFinanzas",
-        short_name: "Finanzas",
+        name: "FinanzasDon",
+        short_name: "FinanzasDon",
         lang: "es",
         id: "/",
         start_url: "/",

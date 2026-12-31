@@ -5,7 +5,7 @@ import { conBilleteras, separarPropios } from "@cf/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { Boleta, Buzon, Categoria, CorreoAvisos, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, Tarjeta, Transaccion, Usuario } from "@/lib/types";
+import type { Boleta, Buzon, Categoria, CorreoAvisos, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, Sesion, Tarjeta, Transaccion, Usuario } from "@/lib/types";
 
 function useRecurso<T>(clave: string, ruta = `/${clave}`, activo = true) {
   const token = useAuth((s) => s.token);
@@ -20,6 +20,7 @@ export const useCategorias = () => useRecurso<Categoria[]>("categorias");
 export const useMetas = () => useRecurso<MetaAhorro[]>("metas-ahorro");
 export const useTarjetas = () => useRecurso<Tarjeta[]>("tarjetas");
 export const usePerfil = () => useRecurso<Usuario>("perfil", "/auth/perfil");
+export const useSesiones = () => useRecurso<Sesion[]>("sesiones", "/auth/sesiones");
 export const usePlanMensual = () => useRecurso<PlanMensual>("plan-mensual");
 export const useBoletas = () => useRecurso<Boleta[]>("boletas");
 export const useBuzon = () => useRecurso<Buzon>("buzon");

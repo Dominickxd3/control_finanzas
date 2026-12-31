@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDown, Copy, Inbox, Loader2, RefreshCw } from "lucide-react";
+import { ChevronDown, Inbox, Loader2, RefreshCw } from "lucide-react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { tarjetaDeCuenta, YAPE } from "@cf/shared";
 
 import { Estado } from "@/components/comun";
+import { enlaceGoogle, Fuentes, GuiaBuzon } from "@/components/guia-buzon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { apiRequest } from "@/lib/api";
@@ -12,10 +13,9 @@ import { useAuth } from "@/lib/auth";
 import { mensajeError, useBuzon, usePerfil, useRefrescar, useTarjetas } from "@/lib/data";
 import type { Buzon } from "@/lib/types";
 
-const REMITENTES = "notificaciones@notificacionesbcp.com.pe OR notificaciones@yape.pe";
 const hora = (iso: string) => new Date(iso).toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" });
 
-/** Avisos del banco que la app lee del correo: la direccion propia del usuario y como reenviarlos. */
+/** Avisos del banco que la app lee del correo: si estan llegando, lo que falta resolver y la guia para vincularlo. */
 export function BuzonCard() {
   const token = useAuth((s) => s.token);
   const correo = usePerfil().data?.email;
@@ -23,10 +23,17 @@ export function BuzonCard() {
   const { data: tarjetas } = useTarjetas();
   const refrescar = useRefrescar();
   const [leyendo, setLeyendo] = useState(false);
+  const [guia, setGuia] = useState(false);
   const leidos = data?.Movimientos ?? [];
   const sinTarjeta = tarjetas ? [...new Set(leidos.flatMap((m) => m.Cuenta ?? []))].filter((c) => !tarjetaDeCuenta(c, tarjetas)) : [];
   const porRegistrar = [...new Set(leidos.flatMap((m) => (m.Tipo === "C" && !m.TransaccionId && m.Tarjeta && m.Tarjeta !== YAPE ? m.Tarjeta : [])))];
   const faltaYape = leidos.some((m) => m.Tarjeta === YAPE && !m.TransaccionId);
+
+  const enlace = enlaceGoogle(data);
+  /** Los que se repiten van una vez, con su cantidad */
+  const sinLeer = new Map<string, number>();
+  for (const { Asunto } of data?.SinLeer ?? []) sinLeer.set(Asunto, (sinLeer.get(Asunto) ?? 0) + 1);
+  const a = data?.Anteriores;
 
   async function leer() {
     setLeyendo(true);
@@ -54,63 +61,42 @@ export function BuzonCard() {
               {isError ? "No se pudo consultar."
                 : data && !data.Disponible ? "Falta conectar el correo de la app."
                 : data?.Error ? data.Error
-                : leidos.length ? `${leidos.length} ${leidos.length === 1 ? "movimiento leído" : "movimientos leídos"}${data?.UltimaLectura ? ` · revisado ${hora(data.UltimaLectura)}` : ""}`
-                : "Reenvíe aquí los correos del BCP y de Yape y se anotan solos."}
+                : leidos.length ? `Se registran solos${data?.UltimaLectura ? ` · revisado ${hora(data.UltimaLectura)}` : ""}`
+                : "Vincule su Gmail y los avisos del BCP y de Yape se registran solos."}
             </p>
           </div>
         </div>
         {data?.Disponible ? (
-          <Button variant="outline" className="h-11 px-5" disabled={leyendo} onClick={() => void leer()}>
-            {leyendo ? <Loader2 className="animate-spin" /> : <RefreshCw />} Leer ahora
-          </Button>
+          <div className="flex gap-2 max-sm:*:flex-1">
+            {leidos.length > 0 && (
+              <Button variant="outline" className="h-11 px-5" disabled={leyendo} onClick={() => void leer()}>
+                {leyendo ? <Loader2 className="animate-spin" /> : <RefreshCw />} Leer ahora
+              </Button>
+            )}
+            <Button variant={leidos.length ? "outline" : "default"} className="h-11 px-5" onClick={() => setGuia(true)}>{leidos.length ? "Ver guía" : "Vincular mi correo"}</Button>
+          </div>
         ) : data && <Estado tono="neutro">Por configurar</Estado>}
       </div>
 
-      {data?.Enlace && /^https:\/\/mail(-settings)?\.google\.com\//.test(data.Enlace) && (
-        <div className="flex flex-col gap-3 rounded-xl border border-border p-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm">Gmail pide confirmar el reenvío. Hágalo solo si usted lo pidió.</p>
-          <Button asChild className="h-11 px-5"><a href={data.Enlace} target="_blank" rel="noreferrer">Confirmar en Google</a></Button>
-        </div>
+      {leidos.length > 0 && <Fuentes movimientos={leidos} />}
+      {enlace && (
+        <Pendiente texto="Gmail pide confirmar el reenvío. Hágalo solo si usted lo pidió.">
+          <Button asChild className="h-11 px-5"><a href={enlace} target="_blank" rel="noreferrer">Confirmar en Google</a></Button>
+        </Pendiente>
       )}
-      {data?.Direccion && <Copiable etiqueta="Su dirección de reenvío" valor={data.Direccion} />}
-      {sinTarjeta.length > 0 && (
-        <p className="text-sm">
-          ¿De qué tarjeta es la cuenta terminada en {sinTarjeta.join(", ")}? Anótelo al editar su tarjeta de débito en <Link to="/tarjetas" className="font-medium underline underline-offset-4">Tarjetas</Link>.
-        </p>
+      {sinTarjeta.length > 0 && <Pendiente texto={`¿De qué tarjeta de débito es la cuenta terminada en ${sinTarjeta.join(", ")}?`}><IrATarjetas>Anotarla en su tarjeta</IrATarjetas></Pendiente>}
+      {faltaYape && <Pendiente texto="Hay yapeos por registrar. Se anotan solos cuando tenga una sola billetera Yape."><IrATarjetas>Ver billeteras</IrATarjetas></Pendiente>}
+      {porRegistrar.length > 0 && <Pendiente texto={`Hay compras con la tarjeta terminada en ${porRegistrar.join(", ")}, que no está en la app.`}><IrATarjetas>Agregar tarjeta</IrATarjetas></Pendiente>}
+      {/* Si todo ya se habia leido no hay nada que contar */}
+      {a && (a.Error || a.Nuevos + a.Gastos + a.YaRegistrados + a.SinComprobar > 0) && <ResumenAnteriores a={a} />}
+      {sinLeer.size > 0 && (
+        <Pasos titulo={`Correos que no se registraron (${data?.SinLeer.length})`}>
+          {[...sinLeer].map(([asunto, n]) => <li key={asunto} className="break-words">{asunto}{n > 1 && ` (${n})`}</li>)}
+        </Pasos>
       )}
-      {faltaYape && (
-        <p className="text-sm">
-          Hay yapeos por registrar. Tenga una sola billetera Yape en <Link to="/tarjetas" className="font-medium underline underline-offset-4">Tarjetas</Link> y se anotan solos.
-        </p>
-      )}
-      {porRegistrar.length > 0 && (
-        <p className="text-sm">
-          Hay compras con la tarjeta terminada en {porRegistrar.join(", ")}, que no está en la app. Agréguela en <Link to="/tarjetas" className="font-medium underline underline-offset-4">Tarjetas</Link> y se registran solas.
-        </p>
-      )}
-      {data?.Anteriores && <ResumenAnteriores a={data.Anteriores} />}
-      {!!data?.SinLeer?.length && (
-        <div className="text-sm">
-          <p className="text-muted-foreground">Correos que la app aún no sabe leer</p>
-          <ul className="mt-1 list-disc pl-5">{data.SinLeer.map((s, i) => <li key={i} className="break-words">{s.Asunto}</li>)}</ul>
-        </div>
-      )}
+      {data?.Disponible && <GuiaBuzon open={guia} onOpenChange={setGuia} buzon={data} correo={correo} leyendo={leyendo} onLeer={() => void leer()} />}
 
-      {data && (data.Disponible ? (
-        <>
-        <Pasos titulo="Cómo reenviar los correos desde Gmail">
-          <li>En Gmail, en una computadora, abra Configuración, «Reenvío y correo POP/IMAP», y agregue su dirección de reenvío.</li>
-          <li>Pulse «Leer ahora»: aparecerá el botón «Confirmar en Google». Ábralo y acepte.</li>
-          <li>Recargue Gmail y, en «Filtros y direcciones bloqueadas», cree un filtro con De: <code className="break-all text-foreground">{REMITENTES}</code> y marque «Reenviar a» con esa dirección. No active el reenvío de todo su correo.</li>
-        </Pasos>
-        <Pasos titulo="Cómo traer los meses anteriores">
-          <li>En una computadora, abra Gmail{correo && <> con <span className="break-all text-foreground">{correo}</span></>} y busque: <code className="break-all text-foreground">{`from:(notificacionesbcp.com.pe OR yape.pe) after:${new Date().getFullYear()}/01/01`}</code></li>
-          <li>Marque los correos, abra los tres puntos de arriba y elija «Reenviar como archivo adjunto».</li>
-          <li>Envíelos a su dirección de reenvío. Si son varias páginas, repita con cada una.</li>
-          <li>Pulse «Leer ahora». Lo que ya tenía registrado no se duplica.</li>
-        </Pasos>
-        </>
-      ) : (
+      {data && !data.Disponible && (
         <Pasos titulo="Cómo conectarlo">
           <li>Cree un Gmail solo para la app, active la verificación en dos pasos y cree una contraseña de aplicación.</li>
           <li>
@@ -119,7 +105,7 @@ export function BuzonCard() {
           </li>
           <li>Reinicie la app. Aquí aparecerá la dirección de reenvío de cada usuario.</li>
         </Pasos>
-      ))}
+      )}
     </Card>
   );
 }
@@ -151,22 +137,14 @@ function Pasos({ titulo, children }: { titulo: string; children: ReactNode }) {
   );
 }
 
-function Copiable({ etiqueta, valor }: { etiqueta: string; valor: string }) {
-  async function copiar() {
-    try {
-      await navigator.clipboard.writeText(valor);
-      toast.success("Copiado");
-    } catch {
-      toast.error("No se pudo copiar. Selecciónelo y cópielo.");
-    }
-  }
+/** Algo por resolver, con el boton que lo resuelve */
+function Pendiente({ texto, children }: { texto: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl border border-border py-2 pr-2 pl-4">
-      <div className="min-w-0">
-        <p className="text-xs text-muted-foreground">{etiqueta}</p>
-        <p className="font-medium break-all tabular-nums">{valor}</p>
-      </div>
-      <Button variant="outline" size="icon" className="size-11 shrink-0" aria-label={`Copiar: ${etiqueta}`} onClick={() => void copiar()}><Copy /></Button>
+    <div className="flex flex-col gap-3 rounded-xl border border-border p-4 sm:flex-row sm:items-center sm:justify-between">
+      <p className="min-w-0 text-sm">{texto}</p>
+      {children}
     </div>
   );
 }
+
+const IrATarjetas = ({ children }: { children: ReactNode }) => <Button asChild variant="outline" className="h-11 shrink-0 px-5"><Link to="/tarjetas">{children}</Link></Button>;

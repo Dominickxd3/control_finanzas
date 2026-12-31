@@ -46,6 +46,7 @@ async function conSesion(page: Page) {
   await page.route("**/api/**", (route) => {
     const recurso = new URL(route.request().url()).pathname.split("/")[2];
     if (recurso === "events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
+    if (route.request().url().endsWith("/auth/sesiones")) return route.fulfill({ json: [] });
     return route.fulfill({ json: DATOS[recurso] ?? {} });
   });
 }
@@ -399,7 +400,7 @@ test("sueldo con descuentos: calcula el neto y ajusta solo este mes", async ({ p
     return r.fulfill({ json: plan });
   });
   await page.goto("/perfil");
-  await page.getByRole("button", { name: "Cambiar" }).click();
+  await page.getByRole("button", { name: "Cambiar", exact: true }).click();
   const d = page.getByRole("dialog");
   await d.getByRole("button", { name: "Agregar AFP" }).click();
   await d.getByLabel("Monto del descuento 1").fill("221");
@@ -1891,18 +1892,38 @@ test("avisos del banco: direccion propia, confirmacion, y el pago leido por corr
 
   buzon = { ...buzon, Disponible: true, Direccion: "app+cf1-0123456789ab@ejemplo.test", Enlace: "https://mail-settings.google.com/mail/vf-demo" };
   await page.reload();
-  await expect(tarjeta).toContainText("app+cf1-0123456789ab@ejemplo.test");
+  // La guia abre en la confirmacion si Google ya la mando
+  await tarjeta.getByRole("button", { name: "Vincular mi correo" }).click();
+  const guia = page.getByRole("dialog");
+  await expect(guia).toContainText("Paso 2 de 5");
+  await expect(guia.getByRole("link", { name: "Confirmar en Google" })).toHaveAttribute("href", "https://mail-settings.google.com/mail/vf-demo");
+  await guia.getByRole("button", { name: "Atrás" }).click();
+  await expect(guia).toContainText("app+cf1-0123456789ab@ejemplo.test");
+  await expect(guia.getByRole("link", { name: "Abrir reenvío en Gmail" })).toHaveAttribute("href", /^https:\/\/mail\.google\.com\/.*#settings\/fwdandpop$/);
+  for (const [i, texto] of ["app+cf1", "Confirmar en Google", "notificaciones@notificacionesbcp.com.pe OR notificaciones@yape.pe", "from:(notificacionesbcp.com.pe OR yape.pe) after:", "Aún no llega ninguno"].entries()) {
+    await expect(guia).toContainText(texto);
+    for (const ancho of [320, 1280]) {
+      await page.setViewportSize({ width: ancho, height: 900 });
+      await page.waitForTimeout(250);
+      expect(await guia.evaluate((e) => e.scrollWidth <= e.clientWidth), `${ancho}: paso ${i + 1}`).toBe(true);
+      await page.screenshot({ path: `test-results/guia-${i + 1}-${ancho}.png` });
+    }
+    await guia.getByRole("button", { name: i < 4 ? "Siguiente" : "Listo" }).click();
+  }
+  await expect(guia).toBeHidden();
   await expect(tarjeta.getByRole("link", { name: "Confirmar en Google" })).toHaveAttribute("href", "https://mail-settings.google.com/mail/vf-demo");
-  await tarjeta.getByRole("button", { name: "Leer ahora" }).click();
+  await tarjeta.getByRole("button", { name: "Vincular mi correo" }).click();
+  for (let i = 0; i < 3; i++) await guia.getByRole("button", { name: "Siguiente" }).click();
+  await guia.getByRole("button", { name: "Leer ahora" }).click();
   await expect(page.getByText("4 avisos nuevos del banco")).toBeVisible();
+  await expect(guia).toContainText(/BCP\s*4 avisos/);
+  await guia.getByRole("button", { name: "Listo" }).click();
   await expect(tarjeta).toContainText("la cuenta terminada en 022");
   await expect(tarjeta).toContainText("la tarjeta terminada en 9999");
+  await tarjeta.getByText("Correos que no se registraron (1)").click();
   await expect(tarjeta).toContainText("Aviso de prueba");
   await expect(tarjeta).toContainText(/Gastos agregados\s*12\s*Compras que ya estaban registradas\s*25/);
   await expect(tarjeta).not.toContainText("no se pudo comprobar");
-  await tarjeta.getByText("Cómo traer los meses anteriores").click();
-  await expect(tarjeta).toContainText("from:(notificacionesbcp.com.pe OR yape.pe) after:");
-  await tarjeta.getByText("Cómo reenviar los correos desde Gmail").click();
   for (const ancho of [320, 1280]) {
     await page.setViewportSize({ width: ancho, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -1934,6 +1955,69 @@ test("avisos del banco: direccion propia, confirmacion, y el pago leido por corr
     await page.screenshot({ path: `test-results/internos-tx-${ancho}.png`, fullPage: true });
   }
   expect(errores).toEqual([]);
+});
+
+test("mi perfil: nombre, contrasena, sesiones y preferencias", async ({ page }) => {
+  await conSesion(page);
+  const enviados: unknown[] = [];
+  let perfil = { id: 1, nombre: "Usuario Demo", email: "demo@ejemplo.test", desde: "2026-01-15T15:00:00.000Z" };
+  const chrome = "Mozilla/5.0 (Windows NT 10.0) Chrome/140 Safari/537";
+  let sesiones = [{ Id: 3, Fecha: "2026-12-29T15:00:00.000Z", Metodo: "C", Navegador: chrome, Actual: true }, { Id: 2, Fecha: "2026-12-28T15:00:00.000Z", Metodo: "C", Navegador: "Android Chrome/140", Actual: false }, { Id: 1, Fecha: "2026-12-27T15:00:00.000Z", Metodo: "G", Navegador: null, Actual: false }];
+  await page.route("**/api/auth/perfil", (r) => {
+    if (r.request().method() === "PATCH") { enviados.push(r.request().postDataJSON()); perfil = { ...perfil, nombre: r.request().postDataJSON().Nombre }; }
+    return r.fulfill({ json: perfil });
+  });
+  await page.route("**/api/auth/sesiones", (r) => r.fulfill({ json: sesiones }));
+  await page.route("**/api/auth/sesiones/cerrar", (r) => {
+    const { Id } = r.request().postDataJSON() as { Id?: number };
+    enviados.push({ Id });
+    sesiones = sesiones.filter((s) => (Id ? s.Id !== Id : s.Actual));
+    return r.fulfill({ json: { cerradas: 1 } });
+  });
+  let correcta = false;
+  await page.route("**/api/auth/clave", (r) => { enviados.push(Object.keys(r.request().postDataJSON())); return correcta ? r.fulfill({ json: {} }) : r.fulfill({ status: 400, json: { message: "La contraseña actual no es correcta" } }); });
+  await page.goto("/perfil");
+
+  await page.getByRole("button", { name: "Editar nombre" }).click();
+  await page.getByLabel("Nombre completo").fill("Usuario Nuevo");
+  await page.getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByRole("heading", { name: "Usuario Nuevo" })).toBeVisible();
+
+  const seguridad = page.getByRole("region", { name: "Seguridad" });
+  await expect(seguridad.getByRole("listitem")).toHaveCount(3);
+  await expect(seguridad.getByRole("listitem").first()).toContainText("Este equipo");
+  for (const ancho of [320, 768, 1280]) {
+    await page.setViewportSize({ width: ancho, height: 900 });
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(ancho)).toBe(true);
+    await page.screenshot({ path: `test-results/perfil-${ancho}.png`, fullPage: true });
+  }
+  await seguridad.getByRole("button", { name: /^Cerrar Chrome en Android/ }).click();
+  await expect(seguridad.getByRole("listitem")).toHaveCount(2);
+
+  await seguridad.getByRole("button", { name: "Cambiar contraseña" }).click();
+  const clave = async (nueva: string, repetida: string) => {
+    await page.getByLabel("Contraseña actual").fill("clave-de-prueba");
+    await page.getByLabel("Contraseña nueva", { exact: true }).fill(nueva);
+    await page.getByLabel("Repita la contraseña nueva").fill(repetida);
+    await page.getByRole("button", { name: "Guardar" }).click();
+  };
+  await clave("clave-nueva-1", "clave-nueva-2");
+  await expect(page.getByText("no coincide en los dos campos")).toBeVisible();
+  await clave("clave-nueva-1", "clave-nueva-1");
+  await expect(page.getByText("La contraseña actual no es correcta")).toBeVisible();
+  await expect(page).toHaveURL(/perfil/); // equivocarse no cierra la sesion
+  correcta = true;
+  await clave("clave-nueva-1", "clave-nueva-1");
+  await expect(page.getByText("Contraseña cambiada")).toBeVisible();
+  expect(enviados).toEqual([{ Nombre: "Usuario Nuevo" }, { Id: 2 }, ["Actual", "Nueva"], ["Actual", "Nueva"]]);
+
+  const preferencias = page.getByRole("region", { name: "Preferencias" });
+  await preferencias.getByRole("switch", { name: "Modo oscuro" }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await preferencias.getByLabel("Tarjeta para gastos nuevos").selectOption({ index: 1 });
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cf_ui")!).state.tarjetaPredeterminada)).toBeGreaterThan(0);
+  await page.screenshot({ path: "test-results/perfil-oscuro.png", fullPage: true });
 });
 
 test("motivo: se pone sin perder el nombre de la persona", async ({ page }) => {
@@ -2215,4 +2299,129 @@ test("wallet: al leer por correo el pago de la tarjeta, su linea vuelve sola", a
   await buzon([{ Id: 1, Tipo: "T", Fecha: "2026-12-29", Monto: 2000, Cuenta: "011", Tarjeta: "1111", Detalle: "VISA", TransaccionId: null }]);
   await page.reload();
   await expect(linea).toContainText(/Consumido\s*S\/.0\.00\s*Disponible\s*S\/.3,500\.00/);
+});
+
+test("menu lateral: al contraerlo los iconos no se mueven de su sitio", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await conSesion(page);
+  await page.goto("/transacciones");
+  const recorrido = page.evaluate(() => new Promise<{ xs: number[]; anchos: number[] }>((listo) => {
+    const icono = document.querySelector("[data-slot=sidebar] nav a svg")!;
+    const menu = document.querySelector("[data-slot=sidebar-container]")!;
+    const xs = new Set<number>(), anchos: number[] = [], inicio = performance.now();
+    const medir = (n: number) => {
+      xs.add(icono.getBoundingClientRect().x);
+      anchos.push(menu.getBoundingClientRect().width);
+      if (n - inicio < 1500) requestAnimationFrame(medir);
+      else listo({ xs: [...xs], anchos });
+    };
+    requestAnimationFrame(medir);
+  }));
+  await page.getByRole("button", { name: "Contraer menú" }).click();
+  const { xs, anchos } = await recorrido;
+  expect(xs).toHaveLength(1);
+  expect(anchos.at(-1)).toBe(64);
+  expect(new Set(anchos).size).toBeGreaterThan(4); // pasa por anchos intermedios
+  await expect(page.getByRole("navigation", { name: "Módulos" }).getByText("Transacciones")).toBeHidden();
+  const [campana, usuario] = await Promise.all([page.getByRole("button", { name: /^Notificaciones/ }).filter({ visible: true }).boundingBox(), page.getByRole("button", { name: "Menú de Usuario Demo" }).boundingBox()]);
+  expect(campana!.y + campana!.height).toBeLessThanOrEqual(usuario!.y);
+});
+
+for (const [equipo, ancho, pasos] of [["computadora", 1280, 7], ["celular", 320, 5]] as const)
+  test(`primera vez en ${equipo}: primeros pasos y recorrido`, async ({ page }) => {
+    await page.setViewportSize({ width: ancho, height: 800 });
+    await conSesion(page);
+    let transacciones: unknown[] = [];
+    const vacios: Record<string, () => unknown> = {
+      transacciones: () => transacciones, tarjetas: () => [], "metas-ahorro": () => [], "plan-mensual": () => ({ Ingreso: 2000, Gasto: 1000 }),
+      buzon: () => ({ Disponible: true, Direccion: null, Enlace: null, UltimaLectura: null, Error: null, SinLeer: [], Movimientos: [] }),
+    };
+    for (const [ruta, datos] of Object.entries(vacios)) await page.route(`**/api/${ruta}`, (r) => r.fulfill({ json: datos() }));
+    await page.goto("/");
+    const lista = page.getByRole("region", { name: "Primeros pasos" });
+    await expect(lista).toContainText("1 de 4 listos");
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `test-results/primeros-pasos-${ancho}.png` });
+
+    await lista.getByRole("button", { name: "Ver recorrido" }).click();
+    const globo = page.locator(".driver-popover");
+    for (let i = 1; i <= pasos; i++) {
+      await expect(globo).toContainText(`${i} de ${pasos}`);
+      await page.waitForTimeout(500);
+      const caja = (await globo.boundingBox())!;
+      expect(caja.x >= 0 && caja.x + caja.width <= ancho && caja.y >= 0 && caja.y + caja.height <= 800, `paso ${i}`).toBe(true);
+      if (i === 1 || i === pasos) await page.screenshot({ path: `test-results/recorrido-${ancho}-${i}.png` });
+      await globo.getByRole("button", { name: i < pasos ? "Siguiente" : "Listo" }).click();
+    }
+    await expect(globo).toBeHidden();
+
+    await lista.getByRole("button", { name: "Registre su primer gasto" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    transacciones = [tx(1, comida, 10, "Mercado")];
+    await page.reload();
+    await expect(lista).toContainText("2 de 4 listos");
+    await lista.getByRole("button", { name: "Ocultar" }).click();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Resumen financiero" })).toBeVisible();
+    await expect(page.getByText("Movimientos recientes")).toBeVisible();
+    await expect(lista).toHaveCount(0);
+
+    await page.goto("/perfil");
+    await page.getByRole("button", { name: "Ver recorrido por la app" }).click();
+    await page.getByRole("button", { name: "Saltar recorrido" }).click();
+    await expect(globo).toBeHidden();
+  });
+
+test("otros gastos: el motivo pone la categoria y se clasifican juntos", async ({ page }) => {
+  await conSesion(page);
+  const otros = { ...comida, Id: 77, Nombre: "Otros gastos" };
+  const transporte = { ...comida, Id: 78, Nombre: "Transporte" };
+  const alimentacion = { ...comida, Id: 79, Nombre: "Alimentacion" };
+  const yape = (id: number, monto: number, nombre: string, Motivo: string | null) => ({ ...tx(id, otros, monto, nombre), TarjetaId: 5, Motivo });
+  let lista = [yape(1, 1.5, "PERSONA A", "Movilidad mototaxi"), yape(2, 1.5, "PERSONA B", "Movilidad mototaxi"), yape(3, 1.5, "PERSONA C", "Movilidad mototaxi"), yape(4, 1.5, "PERSONA D", null), yape(5, 48, "PERSONA E", "Regalo"), yape(6, 12, "PERSONA F", null)];
+  await page.route("**/api/categorias", (r) => r.fulfill({ json: [sueldo, alimentacion, transporte, otros] }));
+  await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [{ Id: 5, Banco: "Yape", Alias: "Personal", Tipo: "B", Ultimos4: null, Marca: null, Moneda: "PEN", Fondos: null, VinculadaId: null, Cuentas: [], NumerosAnteriores: [] }] }));
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: lista }));
+  let enviado: Record<string, unknown> = {};
+  await page.route("**/api/transacciones/6", (r) => { enviado = r.request().postDataJSON(); return r.fulfill({ json: {} }); });
+  const clasificados: { Ids: number[]; CategoriaId: number; Motivo?: string }[] = [];
+  await page.route("**/api/transacciones/clasificar", (r) => {
+    const c = r.request().postDataJSON();
+    clasificados.push(c);
+    lista = lista.map((t) => (c.Ids.includes(t.Id) ? { ...t, Motivo: t.Motivo ?? c.Motivo, categoria: transporte } : t));
+    return r.fulfill({ json: { clasificados: c.Ids.length } });
+  });
+  await page.goto("/transacciones");
+
+  // Al escribir el motivo se elige sola; si la persona elige otra, se respeta
+  await page.getByRole("button", { name: "Poner motivo del gasto a PERSONA F" }).click();
+  const motivo = page.getByRole("dialog");
+  await motivo.getByLabel("Motivo").fill("Almuerzo");
+  await expect(motivo.getByLabel("Categoría")).toContainText("Alimentacion");
+  await motivo.getByLabel("Motivo").fill("Movilidad");
+  await expect(motivo.getByLabel("Categoría")).toContainText("Transporte");
+  await motivo.getByLabel("Categoría").click();
+  await page.getByRole("option", { name: "Alimentacion" }).click();
+  await motivo.getByLabel("Motivo").fill("Movilidad bus");
+  await expect(motivo.getByLabel("Categoría")).toContainText("Alimentacion");
+  await motivo.getByRole("button", { name: "Guardar" }).click();
+  await expect(motivo).toBeHidden();
+  expect(enviado).toMatchObject({ CategoriaId: 79, Motivo: "Movilidad bus" });
+
+  await expect(page.getByText("4 gastos de «Otros gastos» pueden tener su categoría")).toBeVisible();
+  await page.getByRole("button", { name: "Clasificar", exact: true }).click();
+  const dialogo = page.getByRole("dialog", { name: "Clasificar gastos" });
+  await expect(dialogo.getByRole("button", { name: "Clasificar 3" })).toBeEnabled(); // lo supuesto y el regalo, sin marcar
+  for (const ancho of [320, 1280]) {
+    await page.setViewportSize({ width: ancho, height: 900 });
+    await page.waitForTimeout(400);
+    expect(await dialogo.evaluate((e) => e.scrollWidth <= e.clientWidth), String(ancho)).toBe(true);
+    await page.screenshot({ path: `test-results/clasificar-${ancho}.png` });
+  }
+  await dialogo.getByRole("region", { name: "Sin motivo, parecidos a esos" }).getByRole("checkbox").check();
+  await dialogo.getByRole("button", { name: "Clasificar 4" }).click();
+  await expect(page.getByText("4 gastos clasificados")).toBeVisible();
+  expect(clasificados).toEqual([{ Ids: [1, 2, 3], CategoriaId: 78 }, { Ids: [4], CategoriaId: 78, Motivo: "Movilidad mototaxi" }]);
+  await expect(page.getByRole("button", { name: "Clasificar", exact: true })).toHaveCount(0);
 });

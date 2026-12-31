@@ -3,6 +3,7 @@ import { z } from "zod";
 import { totalDescuentos } from "./neto.js";
 
 export * from "./avisos.js";
+export * from "./clasificar.js";
 export * from "./documentos.js";
 export * from "./formato.js";
 export * from "./neto.js";
@@ -34,6 +35,14 @@ const password = z
 
 export const loginSchema = z.object({ Email: email, Password: password });
 export const registroSchema = z.object({ Nombre: texto(2, 100, "El nombre"), Email: email, Password: password });
+/* Lo que cada persona cambia de su propia cuenta */
+export const nombreSchema = registroSchema.pick({ Nombre: true });
+export const claveSchema = z.object({ Actual: z.string({ error: "Escriba su contraseña actual" }).min(1, "Escriba su contraseña actual").max(200), Nueva: password });
+/** Sin Id cierra todas menos la que se esta usando */
+export const cerrarSesionesSchema = z.object({ Id: z.number().int().positive().optional() });
+export type NombreInput = z.infer<typeof nombreSchema>;
+export type ClaveInput = z.infer<typeof claveSchema>;
+export type CerrarSesionesInput = z.infer<typeof cerrarSesionesSchema>;
 export const googleSchema = z.object({ Token: z.string().min(20).max(5000) });
 /** Desde donde ingresa: el punto que da el navegador o por que no lo dio */
 export const ubicacionSchema = z.union([
@@ -149,6 +158,9 @@ export const importarSchema = z.object({
 const ids = z.array(z.number().int().positive()).min(1, "Elija al menos un gasto").max(1000, "Máximo 1000 gastos por vez");
 /* Deshacer una importacion, o pasarla a la tarjeta correcta */
 export const retirarSchema = z.object({ Ids: ids });
+/* Pone la categoria de varios y, si no lo tenian, el motivo */
+export const clasificarSchema = z.object({ Ids: ids, CategoriaId: z.number().int().positive(), Motivo: transaccionSchema.shape.Motivo });
+export type ClasificarInput = z.infer<typeof clasificarSchema>;
 export const moverSchema = z.object({ Ids: ids, TarjetaId: z.number().int().positive() });
 
 export const correoAvisosSchema = z.object({ Activo: z.boolean() });

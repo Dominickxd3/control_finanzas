@@ -5,6 +5,7 @@ import { AppSidebar } from "@/components/layout/AppSidebar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { Campana } from "@/components/layout/campana";
 import { BotonTema } from "@/components/layout/boton-tema";
+import { Nombre, Simbolo } from "@/components/logo";
 import { useUI } from "@/lib/ui-store";
 
 const ANCHOS = { "--sidebar-width": "calc(248px + env(safe-area-inset-left))", "--sidebar-width-icon": "calc(64px + env(safe-area-inset-left))" } as CSSProperties;
@@ -36,11 +37,12 @@ export default function AppShell({
 
       <SidebarInset className="min-w-0">
         {/* ======= Header movil (<768px): abre el drawer y muestra la marca ======= */}
-        <header className="sticky top-0 z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 border-b border-border bg-card/90 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur-md md:hidden">
+        <header className="sticky top-0 z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 max-[359px]:gap-1 border-b border-border bg-card/90 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur-md md:hidden">
           <SidebarTrigger className="h-12 w-12" aria-label="Abrir menú" />
-          <Separator orientation="vertical" className="h-5 data-[orientation=vertical]:self-center" />
-          <span className="truncate text-sm font-semibold text-foreground">
-            Control<span className="text-primary">Finanzas</span>
+          <Separator orientation="vertical" className="h-5 max-[359px]:hidden data-[orientation=vertical]:self-center" />
+          <span className="flex min-w-0 items-center gap-2">
+            <Simbolo className="size-7 shrink-0" />
+            <Nombre className="truncate text-sm" />
           </span>
           <Campana lado="bottom" className="ml-auto" />
           <BotonTema className="-ml-2 [&>span]:sr-only" />

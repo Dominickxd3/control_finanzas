@@ -214,6 +214,35 @@ describe('control de accesos', () => {
     expect(accesos.filas.some((a) => a.Id === 1)).toBe(false);
   });
 
+  it('cada persona cambia su nombre y su contrasena, y cierra sus otras sesiones', async () => {
+    expect((await pedir('/administracion/usuarios', { token: admin, body: { ...cuenta('Luz'), Rol: 'U', Bloqueados: [] } })).status).toBe(201);
+    const [una, otra] = [(await entrar('Luz')).json.accessToken, (await entrar('Luz')).json.accessToken];
+    const viva = async (token: string) => (await pedir('/auth/perfil', { token })).status;
+    expect((await pedir('/auth/perfil', { token: una, method: 'PATCH', body: { Nombre: ' Luz Demo ', Rol: 'A' } })).json).toEqual({ nombre: 'Luz Demo' });
+    expect((await pedir('/auth/perfil', { token: otra })).json).toMatchObject({ nombre: 'Luz Demo', admin: false });
+    expect((await pedir('/auth/perfil', { token: una, method: 'PATCH', body: { Nombre: ' ' } })).status).toBe(400);
+
+    const sesiones = (await pedir('/auth/sesiones', { token: una })).json as unknown as { Id: number; Actual: boolean }[];
+    expect(sesiones.map((s) => s.Actual)).toEqual([false, true]);
+    expect(JSON.stringify(sesiones)).not.toContain('Ip');
+    const ajena = accesos.filas.find((a) => a.UsuarioId === 1 && a.Resultado === 'INGRESO' && !a.CerradaEn)!.Id;
+    expect((await pedir('/auth/sesiones/cerrar', { token: una, body: { Id: ajena } })).status).toBe(404);
+    expect(await viva(admin)).toBe(200);
+    expect((await pedir('/auth/sesiones/cerrar', { token: una, body: {} })).json).toEqual({ cerradas: 1 });
+    expect([await viva(una), await viva(otra)]).toEqual([200, 401]);
+
+    const tercera = (await entrar('Luz')).json.accessToken;
+    const clave = (Actual: string, Nueva: string) => pedir('/auth/clave', { token: una, body: { Actual, Nueva } });
+    expect((await clave('no-es-esta', 'clave-nueva-demo')).status).toBe(400);
+    expect(accesos.filas.at(-1)).toMatchObject({ Resultado: 'CLAVE' });
+    expect((await clave(cuenta('Luz').Password, '123')).status).toBe(400);
+    expect((await clave(cuenta('Luz').Password, 'clave-nueva-demo')).status).toBe(200);
+    expect([await viva(una), await viva(tercera)]).toEqual([200, 401]);
+    expect((await entrar('Luz')).status).toBe(401);
+    expect((await pedir('/auth/login', { body: { Email: cuenta('Luz').Email, Password: 'clave-nueva-demo' } })).status).toBe(201);
+    usuarios.filas.pop();
+  });
+
   it('sin el script 010 no crea cuentas', async () => {
     vi.spyOn(usuarios, 'find').mockRejectedValueOnce(Object.assign(new Error('Invalid column'), { number: 207 }));
     const r = await pedir('/auth/registro', { body: cuenta('Eva') });
