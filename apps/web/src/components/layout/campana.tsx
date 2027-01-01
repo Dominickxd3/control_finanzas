@@ -9,10 +9,10 @@ import { sonar } from "@/lib/sonido";
 import { useUI } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
 
-type CampanaProps = { className?: string; lado: "top" | "right" | "bottom"; separacion?: number; onElegir?: () => void };
+type CampanaProps = { className?: string; lado: "top" | "right" | "bottom"; separacion?: number };
 
 /** Campana con su panel: muestra los avisos ahi mismo, sin salir de la pantalla. Al cerrarlo quedan leidos. */
-export function Campana({ className = "", lado, separacion = 10, onElegir }: CampanaProps) {
+export function Campana({ className = "", lado, separacion = 10 }: CampanaProps) {
   const { nuevos, vistos, marcar } = useAvisos();
   const { sonido, setSonido } = useUI();
   const [abierto, setAbierto] = useState(false);
@@ -24,7 +24,6 @@ export function Campana({ className = "", lado, separacion = 10, onElegir }: Cam
   }
   function elegir() {
     cambiar(false);
-    onElegir?.();
   }
 
   return (

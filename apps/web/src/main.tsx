@@ -18,7 +18,7 @@ createRoot(document.getElementById("root")!).render(
       <TooltipProvider delayDuration={0}>
         <App />
       </TooltipProvider>
-      <Toaster position="bottom-right" mobileOffset={{ bottom: "calc(104px + env(safe-area-inset-bottom))", left: 16, right: 16 }} duration={5000} />
+      <Toaster position="bottom-right" mobileOffset={{ bottom: "calc(76px + env(safe-area-inset-bottom))", left: 16, right: 16 }} duration={5000} />
     </QueryClientProvider>
   </StrictMode>,
 );

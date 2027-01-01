@@ -25,7 +25,8 @@ export async function verRecorrido() {
   const pasos = [
     ...Object.entries(PARA_QUE).map(([href, texto]) => ({ element: visible(`nav a[href="${href}"]`), title: nombre(href), description: texto })),
     { element: visible('button[aria-label^="Notificaciones"]'), title: "Notificaciones", description: "Le avisa de pagos por vencer y de su límite de gasto." },
-    { element: visible('[data-slot="sidebar"] button[aria-label^="Menú de"], nav a[href="/perfil"]'), title: "Mi perfil", description: "Su seguridad, sus preferencias y el vínculo con su correo." },
+    { element: visible('[data-slot="sidebar"] button[aria-label^="Menú de"]'), title: "Mi perfil", description: "Su seguridad, sus preferencias y el vínculo con su correo." },
+    { element: visible('nav button[aria-label^="Más opciones"]'), title: "Más", description: "Aquí está lo demás: sus boletas, sus reportes y su perfil." }, // solo en el celular
   ].flatMap(({ element, title, description }) => (element ? [{ element, popover: { title, description } }] : []));
   if (!pasos.length) return;
   await new Promise<void>((listo) => driver({

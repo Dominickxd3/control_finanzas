@@ -197,18 +197,46 @@ test("menu lateral: se contrae, lo recuerda y cierra la sesion", async ({ page }
   await expect(page).toHaveURL(/\/login$/);
 });
 
-test("menu lateral en movil se cierra al elegir una opcion", async ({ page }) => {
+test("en el celular hay un solo menu, abajo, y «Más» abre lo demas", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await conSesion(page);
+  await page.route("**/api/auth/perfil", (r) => r.fulfill({ json: { id: 1, nombre: "Usuario Demo", email: "demo@ejemplo.test", admin: true } }));
+  const persona = (Id: number, Estado: string) => ({ Id, Nombre: `Persona ${Id}`, Email: `p${Id}@ejemplo.test`, Estado, EsAdmin: false, Bloqueados: [], FechaCreacion: "2026-12-01" });
+  await page.route("**/api/administracion", (r) => r.fulfill({ json: { sesionActual: 10, usuarios: [persona(2, "P"), persona(3, "A")], accesos: [] } }));
   await page.goto("/");
-  await page.getByRole("button", { name: "Abrir menú" }).click();
-  const menu = page.getByRole("navigation", { name: "Módulos" });
-  await expect(menu).toBeVisible();
-  await page.waitForTimeout(400);
+  const barra = page.locator('nav[aria-label="Navegacion principal"]');
+  const mas = barra.locator("button");
+  const ventana = page.getByRole("dialog", { name: "Más opciones" });
+  await expect(page.getByRole("button", { name: /menú/i })).toHaveCount(0);
+  await expect(mas).toHaveAccessibleName("Más opciones: 1 por revisar");
+  await mas.click();
+  await expect(ventana.getByRole("link")).toHaveText([/Mis Boletas/, /Reportes/, /Control de Accesos.*1 por revisar/, /Mi perfil/]);
+  await page.waitForTimeout(350);
   await page.screenshot({ path: "test-results/menu-movil.png" });
-  await menu.getByRole("link", { name: "Metas de Ahorro" }).click();
+  const caja = (await ventana.getByRole("link", { name: /Mi perfil/ }).boundingBox())!;
+  expect(caja.height).toBeGreaterThanOrEqual(44);
+  expect(caja.y + caja.height).toBeLessThanOrEqual((await barra.boundingBox())!.y); // la barra no la tapa
+  await mas.click(); // el mismo boton la cierra
+  await expect(ventana).toBeHidden();
+  await mas.click();
+  await ventana.getByRole("link", { name: /Mis Boletas/ }).click();
+  await expect(page).toHaveURL(/\/boletas$/);
+  await expect(ventana).toBeHidden();
+  await mas.click();
+  await expect(ventana).toBeVisible();
+  await barra.locator('a[href="/ahorros"]').click(); // y la barra sigue sirviendo con la ventana abierta
   await expect(page).toHaveURL(/\/ahorros$/);
-  await expect(menu).toBeHidden();
+  await expect(ventana).toBeHidden();
+  await mas.click();
+  await page.keyboard.press("Escape");
+  await expect(ventana).toBeHidden();
+  await expect(mas).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await oscurecer(page);
+  await mas.click();
+  await page.waitForTimeout(350);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: "test-results/menu-movil-oscuro.png" });
 });
 
 test("todas las pantallas sin desbordes, con textos largos y muchos registros", async ({ page }) => {
@@ -1604,13 +1632,15 @@ test("corrige lo ahorrado y envia solo lo que cambio", async ({ page }) => {
   await expect(d.getByLabel("Nombre")).toHaveValue("");
 });
 
-test("el disponible incluye periodos anteriores", async ({ page }) => {
+test("el balance del inicio es solo del periodo elegido", async ({ page }) => {
   await conSesion(page);
   const antiguo = { ...tx(9, sueldo, 1000, "Antiguo"), Fecha: "2020-01-15T05:00:00.000Z" };
   await page.route("**/api/transacciones", (r) => r.fulfill({ json: [...(DATOS.transacciones as object[]), antiguo] }));
   await page.goto("/");
-  await expect(page.getByText("S/ 3,913.60")).toBeVisible();
-  await expect(page.getByText("En el periodo: S/ 2,913.60")).toBeVisible();
+  // El balance es solo del periodo: lo de antes no lo cambia
+  const resumen = page.getByRole("region", { name: "Resumen del periodo" });
+  await expect(resumen).toContainText(/Balance del mes\s*S\/.2,913\.60/);
+  await expect(resumen).not.toContainText("3,913.60");
 });
 
 test("en modo oscuro el icono activo contrasta con su fondo", async ({ page }) => {
@@ -1704,15 +1734,21 @@ test("todas las pantallas caben en cada tamano y respetan el notch", async ({ pa
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/tarjetas");
   const nav = (await page.getByRole("navigation", { name: "Navegacion principal" }).boundingBox())!;
-  expect(nav.y + nav.height).toBeLessThanOrEqual(844 - 34);
-  expect((await page.getByRole("button", { name: "Abrir menú" }).boundingBox())!.y).toBeGreaterThanOrEqual(47);
+  expect([nav.x, nav.width, nav.y + nav.height]).toEqual([0, 390, 844]); // pegado al borde, sin hueco debajo
+  const opcion = (await page.getByRole("navigation", { name: "Navegacion principal" }).getByRole("link").first().boundingBox())!;
+  expect(opcion.y + opcion.height).toBeLessThanOrEqual(844 - 34);
+  expect(opcion.height).toBeGreaterThanOrEqual(44);
+  expect((await page.getByRole("button", { name: /^Notificaciones/ }).filter({ visible: true }).boundingBox())!.y).toBeGreaterThanOrEqual(47);
   await page.waitForTimeout(400);
   await page.screenshot({ path: "test-results/pwa-iphone.png" });
+  await page.evaluate(() => document.documentElement.classList.add("dark")); await page.waitForTimeout(400);
+  await page.screenshot({ path: "test-results/pwa-iphone-oscuro.png" });
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   // El ultimo boton no queda tapado por la barra
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   const ultimo = (await page.getByRole("button", { name: /^Eliminar/ }).boundingBox())!;
   expect(ultimo.y + ultimo.height).toBeLessThanOrEqual(nav.y);
-  await page.getByRole("button", { name: "Abrir menú" }).click();
+  await page.getByRole("button", { name: /^Más opciones/ }).click();
   await page.waitForTimeout(400);
   await page.screenshot({ path: "test-results/pwa-menu.png" });
 });

@@ -40,6 +40,7 @@ const PERIODOS: { valor: Periodo; etiqueta: string }[] = [
   { valor: "month", etiqueta: "Mes" },
   { valor: "week", etiqueta: "Semana" },
 ];
+const DEL_PERIODO: Record<Periodo, string> = { year: "del año", month: "del mes", week: "de la semana" };
 
 export default function Inicio() {
   const { token } = useAuth();
@@ -77,11 +78,6 @@ export default function Inicio() {
   }, [transacciones, periodo]);
 
   const { ingresos, gastos, lista: delPeriodo } = resumen.actual;
-  // Saldo de todo lo registrado: no depende del periodo elegido
-  const disponible = useMemo(
-    () => transacciones.reduce((acc, t) => acc + (t.categoria?.Tipo === "I" ? t.Monto : -t.Monto), 0),
-    [transacciones],
-  );
   const ahorrado = metas.reduce((acc, m) => acc + m.MontoActual, 0);
 
   const categorias = useMemo(() => {
@@ -118,7 +114,7 @@ export default function Inicio() {
   // Flujo: ingresos hacia arriba, gastos hacia abajo
   const opcionFlujo = useMemo(
     () => ({
-      grid: { left: 0, right: 0, top: 16, bottom: 0, containLabel: true },
+      grid: { left: 0, right: 0, top: 16, bottom: 6, containLabel: true },
       tooltip: {
         trigger: "axis",
         renderMode: "richText",
@@ -186,14 +182,13 @@ export default function Inicio() {
         <div>
           <h1 className="t-titulo">Resumen financiero</h1>
           <p className="t-nota text-muted-foreground">
-            Registro manual
             {qTx.dataUpdatedAt > 0 &&
-              ` · Actualizado ${new Date(qTx.dataUpdatedAt).toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" })}`}
+              `Actualizado ${new Date(qTx.dataUpdatedAt).toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" })}`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Segmentos etiqueta="Periodo" opciones={PERIODOS} valor={periodo} onChange={setPeriodo} />
-          <Button className="t-nota h-11 gap-2 px-4" onClick={() => setModal(true)}>
+          <Button className="t-nota h-11 gap-2 px-4 max-sm:flex-1 max-sm:px-2.5" onClick={() => setModal(true)}>
             <Plus className="size-4" />
             Nuevo registro
           </Button>
@@ -212,18 +207,22 @@ export default function Inicio() {
       ) : (
         <>
           <PrimerosPasos onRegistrar={() => setModal(true)} />
-          <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Indicador icono={WalletCards} titulo="Disponible según registros" valor={disponible}
-              nota={`En el periodo: ${formatMoney(ingresos - gastos)}`} />
+          {/* En el celular, primero lo que hay que pagar */}
+          <div className="flex flex-col gap-4 max-sm:flex-col-reverse">
+          <section aria-label="Resumen del periodo" className="grid grid-cols-2 gap-2 sm:gap-4 xl:grid-cols-4">
+            {/* Solo del periodo: sumar todo lo registrado engaña si los gastos empiezan antes que los ingresos */}
+            <Indicador icono={WalletCards} titulo={`Balance ${DEL_PERIODO[periodo]}`} valor={ingresos - gastos}
+              nota="Ingresos − gastos" />
             <Indicador icono={ArrowUpRight} titulo="Ingresos" valor={ingresos}
               cambio={variacion(ingresos, resumen.anterior.ingresos)} />
             <Indicador icono={ArrowDownRight} titulo="Gastos" valor={gastos} menosEsMejor
               cambio={variacion(gastos, resumen.anterior.gastos)} />
-            <Indicador icono={PiggyBank} titulo="Ahorrado en metas" valor={ahorrado}
+            <Indicador icono={PiggyBank} titulo="En sus metas" valor={ahorrado}
               nota={`${metas.length} meta${metas.length === 1 ? "" : "s"}`} />
           </section>
 
           <ProximosPagos tarjetas={tarjetas ?? []} />
+          </div>
 
           {limite ? <DelMes limite={limite} gastado={meses[11].gastos} /> : null}
 
@@ -383,16 +382,16 @@ function Indicador({ icono: Icono, titulo, valor, cambio, nota, menosEsMejor }: 
 }) {
   const bueno = cambio != null && (menosEsMejor ? cambio <= 0 : cambio >= 0);
   return (
-    <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
-      <div className="flex items-center gap-2">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+    <div className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card p-3 sm:gap-2 sm:p-4">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground sm:size-8">
           <Icono className="size-4" aria-hidden="true" />
         </span>
-        <p className="t-nota text-muted-foreground">{titulo}</p>
+        <p className="t-nota min-w-0 text-muted-foreground">{titulo}</p>
       </div>
-      <p className="t-titulo truncate tabular-nums">{formatMoney(valor)}</p>
+      <p className="truncate text-lg font-semibold tracking-tight tabular-nums sm:text-2xl" title={formatMoney(valor)}>{formatMoney(valor)}</p>
       <p className={`t-nota ${cambio == null ? "text-muted-foreground" : bueno ? "text-positivo" : "text-destructive"}`}>
-        {nota ?? (cambio == null ? "Sin periodo anterior para comparar" : `${cambio > 0 ? "▲" : cambio < 0 ? "▼" : "="} ${Math.abs(cambio)} % frente al periodo anterior`)}
+        {nota ?? (cambio == null ? "Sin datos anteriores" : `${cambio > 0 ? "▲" : cambio < 0 ? "▼" : "="} ${Math.abs(cambio)} % vs. antes`)}
       </p>
     </div>
   );

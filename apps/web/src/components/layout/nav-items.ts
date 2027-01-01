@@ -17,6 +17,8 @@ export type NavItem = {
   label: string;
   /** Etiqueta abreviada (barra inferior movil) */
   short: string;
+  /** Para que sirve, en la ventana "Mas" del movil */
+  detalle?: string;
   /** Icono lucide asociado */
   icon: LucideIcon;
   /** Un administrador puede quitarselo a una persona */
@@ -28,8 +30,8 @@ export type NavItem = {
 /** Fuera del menu: se abre con la campana, junto al usuario (y en el encabezado del movil) */
 export const AVISOS = "/notificaciones";
 
-/** En escritorio se abre desde el usuario, al pie del menu; en el movil, desde la barra inferior */
-const PERFIL: NavItem = { href: "/perfil", label: "Mi perfil", short: "Perfil", icon: User };
+/** En escritorio se abre desde el usuario, al pie del menu; en el movil, desde "Mas" */
+export const PERFIL: NavItem = { href: "/perfil", label: "Mi perfil", short: "Perfil", detalle: "Su cuenta, conexiones y preferencias", icon: User };
 
 /** Menu lateral, agrupado como en los demas sistemas */
 export const NAV_GRUPOS: { titulo: string; items: NavItem[] }[] = [
@@ -40,16 +42,18 @@ export const NAV_GRUPOS: { titulo: string; items: NavItem[] }[] = [
       { href: "/tarjetas", label: "Wallet", short: "Wallet", icon: CreditCard, modulo: "tarjetas" },
       { href: "/transacciones", label: "Transacciones", short: "Movimientos", icon: ArrowRightLeft, modulo: "transacciones" },
       { href: "/ahorros", label: "Metas de Ahorro", short: "Metas", icon: PiggyBank, modulo: "metas-ahorro" },
-      { href: "/boletas", label: "Mis Boletas", short: "Boletas", icon: FileText, modulo: "boletas" },
-      { href: "/reportes", label: "Reportes", short: "Reportes", icon: ChartColumn, modulo: "reportes" },
+      { href: "/boletas", label: "Mis Boletas", short: "Boletas", detalle: "Sueldo, gratificación y CTS", icon: FileText, modulo: "boletas" },
+      { href: "/reportes", label: "Reportes", short: "Reportes", detalle: "Sus gastos en Excel y PDF", icon: ChartColumn, modulo: "reportes" },
     ],
   },
-  { titulo: "Administración", items: [{ href: "/accesos", label: "Control de Accesos", short: "Accesos", icon: ShieldCheck, admin: true }] },
+  { titulo: "Administración", items: [{ href: "/accesos", label: "Control de Accesos", short: "Accesos", detalle: "Quién puede entrar a la app", icon: ShieldCheck, admin: true }] },
 ];
 
-/** Barra inferior del movil: caben cinco; lo demas se abre desde el menu lateral */
+/** Barra inferior del movil: caben cinco. Estas cuatro y "Mas", que abre todas las demas */
 const EN_MOVIL = ["/", "/tarjetas", "/transacciones", "/ahorros"];
-export const NAV_MOVIL: NavItem[] = [...NAV_GRUPOS.flatMap((g) => g.items).filter((i) => EN_MOVIL.includes(i.href)), PERFIL];
+const TODAS = NAV_GRUPOS.flatMap((g) => g.items);
+export const NAV_MOVIL = TODAS.filter((i) => EN_MOVIL.includes(i.href));
+export const NAV_MAS = [...TODAS.filter((i) => !EN_MOVIL.includes(i.href)), PERFIL];
 
 /**
  * Determina si una ruta esta activa.

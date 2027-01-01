@@ -1,5 +1,4 @@
 import { Link, useLocation } from "react-router";
-import { X } from "lucide-react";
 
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, useSidebar } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -20,16 +19,17 @@ import { cn } from "@/lib/utils";
    - Los iconos quedan a 32 px del borde en los dos estados: solo cambia el
      ancho y los textos se desvanecen, sin quitarlos, para que nada salte.
    - Pie: usuario con su menu (perfil, tema y salir) y, al lado, la campana.
-   - Movil (<768px): panel deslizante que se cierra al elegir una opcion.
+   - Solo en escritorio: en movil (<768px) el menu es el de abajo.
 ============================================================================ */
 
 const FOCO = "outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring";
 
 export function AppSidebar() {
-  const { state, isMobile, toggleSidebar, setOpenMobile } = useSidebar();
+  const { state, isMobile, toggleSidebar } = useSidebar();
   const { grupos } = usePermisos();
   const pendientes = useAdministracion().data?.usuarios.filter((u) => u.Estado === "P").length ?? 0;
-  const contraido = state === "collapsed" && !isMobile;
+  const contraido = state === "collapsed";
+  if (isMobile) return null;
 
   return (
     <Sidebar collapsible="icon">
@@ -38,7 +38,7 @@ export function AppSidebar() {
           type="button"
           onClick={toggleSidebar}
           aria-expanded={!contraido}
-          aria-label={isMobile ? "Cerrar menú" : contraido ? "Expandir menú" : "Contraer menú"}
+          aria-label={contraido ? "Expandir menú" : "Contraer menú"}
           title={contraido ? "Expandir menú" : undefined}
           className={cn("flex min-w-0 flex-1 items-center gap-3 rounded-[10px] text-left focus-visible:ring-inset", FOCO)}
         >
@@ -48,16 +48,6 @@ export function AppSidebar() {
             <span className="text-xs text-muted-foreground">Tu dinero, bajo control</span>
           </span>
         </button>
-        {isMobile && (
-          <button
-            type="button"
-            aria-label="Cerrar"
-            onClick={() => setOpenMobile(false)}
-            className={cn("flex size-11 shrink-0 items-center justify-center rounded-full hover:bg-sidebar-accent", FOCO)}
-          >
-            <X className="size-5" aria-hidden="true" />
-          </button>
-        )}
       </SidebarHeader>
 
       <SidebarContent className={"overflow-x-hidden px-3 pt-1 pb-3"}>
@@ -68,7 +58,7 @@ export function AppSidebar() {
                 {titulo}
               </p>
               {items.map((item) => (
-                <Opcion key={item.href} item={item} cuenta={item.admin ? pendientes : 0} contraido={contraido} onElegir={() => setOpenMobile(false)} />
+                <Opcion key={item.href} item={item} cuenta={item.admin ? pendientes : 0} contraido={contraido} />
               ))}
             </div>
           ))}
@@ -78,9 +68,9 @@ export function AppSidebar() {
       <SidebarFooter className="border-t p-3">
         {/* Al contraer, la campana sube y el usuario se queda en su sitio */}
         <div className={cn("relative transition-[padding]", RITMO, contraido ? "pt-12" : "pr-12")}>
-          <MenuUsuario contraido={contraido} movil={isMobile} onElegir={() => setOpenMobile(false)} />
+          <MenuUsuario contraido={contraido} />
           <div className={cn("absolute -right-0.5 bottom-0 transition-[bottom]", RITMO, contraido && "bottom-12")}>
-            <Campana lado={isMobile ? "top" : "right"} separacion={isMobile ? 8 : 20} onElegir={() => setOpenMobile(false)} />
+            <Campana lado="right" separacion={20} />
           </div>
         </div>
       </SidebarFooter>
@@ -88,7 +78,7 @@ export function AppSidebar() {
   );
 }
 
-function Opcion({ item, cuenta, contraido, onElegir }: { item: NavItem; cuenta: number; contraido: boolean; onElegir: () => void }) {
+function Opcion({ item, cuenta, contraido }: { item: NavItem; cuenta: number; contraido: boolean }) {
   const { pathname } = useLocation();
   const activa = isNavActive(pathname, item.href);
   const Icono = item.icon;
@@ -97,7 +87,6 @@ function Opcion({ item, cuenta, contraido, onElegir }: { item: NavItem; cuenta: 
       <TooltipTrigger asChild>
         <Link
           to={item.href}
-          onClick={onElegir}
           aria-current={activa ? "page" : undefined}
           aria-label={cuenta ? `${item.label}: ${cuenta} por revisar` : contraido ? item.label : undefined}
           className={cn(

@@ -156,7 +156,7 @@ test("reportes: totales del periodo y descarga en Excel y PDF", async ({ page })
         const c = (await alerta.boundingBox())!;
         await page.screenshot({ path: `test-results/alerta-${ancho}.png` });
         expect(c.y).toBeGreaterThan(alto / 2);
-        if (ancho === 375) expect(c.y + c.height).toBeLessThanOrEqual(alto - 90);
+        if (ancho === 375) expect(c.y + c.height).toBeLessThanOrEqual((await page.getByRole("navigation", { name: "Navegacion principal" }).boundingBox())!.y - 8);
         else expect(c.x).toBeGreaterThan(ancho / 2);
       }
     }

@@ -71,10 +71,10 @@ export function ProximosPagos({ tarjetas }: { tarjetas: Tarjeta[] }) {
         </div>
         <p className="t-titulo tabular-nums">{formatMoney(lista.reduce((s, e) => s + e.falta, 0))}</p>
       </div>
-      <ul className="grid grid-cols-1 gap-2 lg:grid-cols-2 2xl:grid-cols-3">
+      <ul className="grid grid-cols-1 gap-2 max-sm:gap-0 max-sm:divide-y max-sm:divide-border lg:grid-cols-2 2xl:grid-cols-3">
         {lista.map((e) => (
           <li key={e.t.Id}>
-            <Link to={`/tarjetas?tarjeta=${e.t.Id}`} className="flex h-full items-center gap-3 rounded-xl border border-border p-3 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring">
+            <Link to={`/tarjetas?tarjeta=${e.t.Id}`} className="flex h-full items-center gap-3 rounded-xl border border-border p-3 max-sm:rounded-lg max-sm:border-0 max-sm:px-0 max-sm:py-2.5 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring">
               <MiniTarjeta t={e.t} />
               <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="flex items-baseline justify-between gap-2 text-sm">
@@ -82,7 +82,7 @@ export function ProximosPagos({ tarjetas }: { tarjetas: Tarjeta[] }) {
                   <span className="shrink-0 font-semibold tabular-nums">{cifra(e)}</span>
                 </span>
                 <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                  <span>Hasta el {dia(e.proximo.vence)}{e.cuotas.length > 0 && ` · ${e.cuotas.length} compra${e.cuotas.length === 1 ? "" : "s"} en cuotas`}</span>
+                  <span>Hasta el {dia(e.proximo.vence)}{e.cuotas.length > 0 && <span className="max-sm:hidden">{` · ${e.cuotas.length} compra${e.cuotas.length === 1 ? "" : "s"} en cuotas`}</span>}</span>
                   <Plazo e={e} />
                 </span>
               </span>

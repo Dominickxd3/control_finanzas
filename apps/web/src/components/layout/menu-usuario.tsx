@@ -11,8 +11,8 @@ import { cn } from "@/lib/utils";
 
 const ITEM = "flex min-h-[42px] cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 text-sm outline-none";
 
-/** Usuario con su menu: al costado en escritorio, hacia arriba en movil. */
-export function MenuUsuario({ contraido, movil, onElegir }: { contraido: boolean; movil: boolean; onElegir: () => void }) {
+/** Usuario con su menu, al pie del menu lateral. */
+export function MenuUsuario({ contraido }: { contraido: boolean }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { tema, alternarTema } = useUI();
@@ -38,18 +38,18 @@ export function MenuUsuario({ contraido, movil, onElegir }: { contraido: boolean
             <strong className="truncate text-sm font-semibold" title={nombre}>{palabras[0]}</strong>
             <span className="truncate text-xs text-muted-foreground" title={email}>{email}</span>
           </span>
-          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground", movil && "-rotate-90")} aria-hidden="true" />
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         </span>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          side={movil ? "top" : "right"}
-          align={movil ? "start" : "end"}
-          sideOffset={movil ? 8 : contraido ? 20 : 68}
+          side="right"
+          align="end"
+          sideOffset={contraido ? 20 : 68}
           collisionPadding={12}
           className="z-[60] w-[230px] rounded-[14px] border border-border bg-popover p-1.5 text-popover-foreground shadow-[0_12px_32px_rgb(0_0_0/0.12)] data-[state=open]:animate-in data-[state=open]:fade-in-0"
         >
-          <DropdownMenu.Item className={`${ITEM} focus:bg-accent`} onSelect={() => { onElegir(); navigate("/perfil"); }}>
+          <DropdownMenu.Item className={`${ITEM} focus:bg-accent`} onSelect={() => navigate("/perfil")}>
             <User className="size-4" aria-hidden="true" /> Mi perfil
           </DropdownMenu.Item>
           <DropdownMenu.Item className={`${ITEM} focus:bg-accent`} onSelect={alternarTema}>
@@ -57,7 +57,7 @@ export function MenuUsuario({ contraido, movil, onElegir }: { contraido: boolean
             {tema === "claro" ? "Modo oscuro" : "Modo claro"}
           </DropdownMenu.Item>
           <DropdownMenu.Separator className="mx-2 my-1.5 h-px bg-border" />
-          <DropdownMenu.Item className={`${ITEM} text-destructive focus:bg-destructive/10`} onSelect={() => { onElegir(); void cerrarSesion(); }}>
+          <DropdownMenu.Item className={`${ITEM} text-destructive focus:bg-destructive/10`} onSelect={() => void cerrarSesion()}>
             <LogOut className="size-4" aria-hidden="true" /> Cerrar sesión
           </DropdownMenu.Item>
         </DropdownMenu.Content>
