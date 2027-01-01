@@ -18,6 +18,7 @@ import { AccesosModule } from './accesos/accesos.module';
 import { BuzonModule } from './buzon/buzon.module';
 import { EventsModule } from './events/events.module';
 import { TelegramModule } from './telegram/telegram.module';
+import { WhatsappModule } from './whatsapp/whatsapp.module';
 
 /* ============================================================================
    APP MODULE - Modulo raiz de la API NestJS
@@ -84,6 +85,7 @@ import { TelegramModule } from './telegram/telegram.module';
     AvisosModule,
     BuzonModule,
     TelegramModule,
+    WhatsappModule,
   ],
   providers: [
     // Guard global de JWT (las rutas @Public() quedan exentas)

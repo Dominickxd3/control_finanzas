@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router";
 import { Encabezado, Segmentos } from "@/components/comun";
 import { BuzonCard } from "@/components/buzon";
 import { TelegramCard } from "@/components/telegram";
+import { WhatsappCard } from "@/components/whatsapp";
 import { CorreoAvisosCard } from "@/components/correo-avisos";
 import { EditarNombre, PreferenciasCard, SeguridadCard } from "@/components/perfil-cuenta";
 import { PlanDialog, Reparto } from "@/components/plan-mensual";
@@ -87,6 +88,7 @@ export default function PerfilPage() {
           <BuzonCard />
           <div className="flex flex-col gap-4">
             <TelegramCard />
+            <WhatsappCard />
             <CorreoAvisosCard />
           </div>
         </div>

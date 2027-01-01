@@ -25,6 +25,7 @@ export const usePlanMensual = () => useRecurso<PlanMensual>("plan-mensual");
 export const useBoletas = () => useRecurso<Boleta[]>("boletas");
 export const useBuzon = () => useRecurso<Buzon>("buzon");
 export const useTelegram = () => useRecurso<Telegram>("telegram");
+export const useWhatsapp = () => useRecurso<Telegram>("whatsapp");
 export const useCorreoAvisos = () => useRecurso<CorreoAvisos>("correo-avisos");
 /** Todo lo guardado, tambien lo que se envio a si mismo: para saldos y para no importar dos veces */
 export const useRegistradas = () => useRecurso<Transaccion[]>("transacciones");

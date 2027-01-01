@@ -16,5 +16,6 @@ import { TelegramService } from './telegram.service';
   imports: [TypeOrmModule.forFeature([TelegramChat, AvisoEnviado]), EventsModule, BuzonModule, TarjetasModule, CategoriasModule, TransaccionesModule, UsuariosModule],
   controllers: [TelegramController],
   providers: [TelegramApi, TelegramService],
+  exports: [TelegramService],
 })
 export class TelegramModule {}
