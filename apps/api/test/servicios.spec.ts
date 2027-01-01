@@ -2,6 +2,7 @@
 import 'reflect-metadata';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Repository } from 'typeorm';
+import { NO_DISPONIBLE } from '../src/common/columna';
 import { MetasAhorroService } from '../src/metas-ahorro/metas-ahorro.service';
 import type { MetaAhorro } from '../src/metas-ahorro/entities/meta-ahorro.entity';
 import { TransaccionesService } from '../src/transacciones/transacciones.service';
@@ -46,7 +47,7 @@ describe('transacciones', () => {
     await expect(servicio.actualizar(2, 1, { TarjetaId: 4 })).rejects.toThrow('Tarjeta no encontrada');
     expect(manager.save).not.toHaveBeenCalled();
     manager.update.mockRejectedValueOnce(sinColumna());
-    await expect(servicio.crear(1, gasto)).rejects.toThrow('007_neto_y_tarjeta.sql');
+    await expect(servicio.crear(1, gasto)).rejects.toThrow(NO_DISPONIBLE);
     await servicio.actualizar(1, 1, { TarjetaId: null });
     expect(repo.update.mock.lastCall![1]).toEqual({ TarjetaId: null });
   });
@@ -78,7 +79,7 @@ describe('transacciones', () => {
     expect(manager.save).not.toHaveBeenCalled();
     // Sin el 014 la base la rechaza: se dice que script falta
     manager.save.mockRejectedValueOnce(Object.assign(new Error('CHECK'), { number: 547 }));
-    await expect(servicio.importar(1, { TarjetaId: 5, Movimientos: [mov(1, -4)] })).rejects.toThrow('014_devoluciones.sql');
+    await expect(servicio.importar(1, { TarjetaId: 5, Movimientos: [mov(1, -4)] })).rejects.toThrow(NO_DISPONIBLE);
     repo.findOne.mockResolvedValueOnce({ Id: 1, Monto: 5, CategoriaId: 3, categoria: { Tipo: 'I' } } as never);
     await expect(servicio.actualizar(1, 1, { Monto: -5 })).rejects.toThrow('categoria de gasto');
   });
@@ -134,7 +135,7 @@ describe('transacciones', () => {
     await servicio.crear(1, { CategoriaId: 1, Monto: 5, Fecha: '2026-12-01', Motivo: 'Almuerzo' });
     expect(manager.update.mock.lastCall!.slice(1)).toEqual([{ Id: 9, UsuarioId: 1 }, { Motivo: 'Almuerzo' }]);
     repo.update.mockRejectedValueOnce(sinColumna());
-    await expect(servicio.actualizar(1, 1, { Motivo: 'Almuerzo' })).rejects.toThrow('017_motivo.sql');
+    await expect(servicio.actualizar(1, 1, { Motivo: 'Almuerzo' })).rejects.toThrow(NO_DISPONIBLE);
   });
 
   it('guarda la hora escrita a mano; "" la quita y sin su columna avisa que script falta', async () => {
@@ -143,7 +144,7 @@ describe('transacciones', () => {
     await servicio.actualizar(1, 1, { Hora: '' });
     expect(repo.update.mock.lastCall![1]).toEqual({ Hora: null });
     repo.update.mockRejectedValueOnce(Object.assign(new Error("Invalid column name 'Hora'."), { number: 207 }));
-    await expect(servicio.actualizar(1, 1, { Hora: '19:30', Motivo: 'Cena' })).rejects.toThrow('018_hora.sql');
+    await expect(servicio.actualizar(1, 1, { Hora: '19:30', Motivo: 'Cena' })).rejects.toThrow(NO_DISPONIBLE);
     // Al crear, si no se puede anotar la hora el gasto queda igual
     repo.update.mockRejectedValueOnce(sinColumna());
     await servicio.crear(1, { CategoriaId: 1, Monto: 5, Fecha: '2026-12-01', Hora: '19:30' });
@@ -201,7 +202,7 @@ describe('plan del mes', () => {
     await servicio.guardarPlanMensual(1, { Sueldo: 1700, Descuentos: [] }, hoy);
     expect(repo.update.mock.lastCall![1]).toEqual({ IngresoMensual: 1700, GastoMensual: null });
     repo.update.mockRejectedValueOnce(sinColumna());
-    await expect(servicio.guardarPlanMensual(1, { Sueldo: 1700, Descuentos: [], IngresoMes: 1600 }, hoy)).rejects.toThrow('007_neto_y_tarjeta.sql');
+    await expect(servicio.guardarPlanMensual(1, { Sueldo: 1700, Descuentos: [], IngresoMes: 1600 }, hoy)).rejects.toThrow(NO_DISPONIBLE);
   });
 });
 
@@ -271,18 +272,18 @@ describe('boletas', () => {
     repo.manager.find.mockRejectedValueOnce(sinColumna());
     expect(await servicio.listar(1)).toHaveLength(1);
     repo.manager.findOne.mockRejectedValueOnce(sinColumna());
-    await expect(servicio.guardar(1, extra)).rejects.toThrow('013_gratificacion_cts.sql');
+    await expect(servicio.guardar(1, extra)).rejects.toThrow(NO_DISPONIBLE);
   });
 
   it('indica que script falta y sin el 009 sigue guardando la boleta', async () => {
     repo.find.mockRejectedValueOnce(sinColumna());
     expect(await servicio.listar(1)).toHaveLength(1);
     repo.find.mockRejectedValueOnce(sinColumna()).mockRejectedValueOnce(sinColumna());
-    await expect(servicio.listar(1)).rejects.toThrow('008_boletas.sql');
+    await expect(servicio.listar(1)).rejects.toThrow(NO_DISPONIBLE);
     repo.findOne.mockRejectedValueOnce(sinColumna());
     await servicio.guardar(1, dto);
     repo.findOne.mockRejectedValueOnce(sinColumna());
-    expect(await servicio.guardar(1, { ...dto, FechaIngreso: '2026-12-29' })).toMatchObject({ pendiente: '009_boleta_ingreso.sql' });
+    expect(await servicio.guardar(1, { ...dto, FechaIngreso: '2026-12-29' })).toMatchObject({ pendiente: true });
     expect(m.save).not.toHaveBeenCalled(); // la boleta si, el ingreso no
   });
 });

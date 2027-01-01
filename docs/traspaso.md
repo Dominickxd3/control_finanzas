@@ -16,5 +16,4 @@ Responder en español, tratando al usuario de usted. No hacer commit ni push sin
 - Asociar movimientos a tarjetas (consumo y disponible).
 - Busqueda y agrupacion por fecha en Movimientos.
 - Redisenar Wallet, Transacciones, Metas, Perfil y login.
-- Carpetas antiguas que hayan quedado (p. ej. `backend/`): revisar y mover a `_respaldo/`.
 - Google: falta que el usuario cree el ID de cliente y lo agregue al `.env` (`GOOGLE_CLIENT_ID`).

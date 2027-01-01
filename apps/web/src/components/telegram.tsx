@@ -59,14 +59,14 @@ export function TelegramCard() {
             <h2 id="telegram" className="text-base font-semibold">Telegram</h2>
             <p className="break-words text-muted-foreground">
               {isError ? "No se pudo consultar."
-                : data && !data.Disponible ? "Falta conectar el bot de la app."
+                : data && !data.Disponible ? "No disponible por ahora."
                 : data?.Error ? data.Error
                 : conectado ? "Conectado. Escríbale cuando quiera; también le avisa antes de que venza una tarjeta."
                 : "Registre gastos y pida reportes escribiendo por chat."}
             </p>
           </div>
         </div>
-        {data && !data.Disponible ? <Estado tono="neutro">Por configurar</Estado>
+        {data && !data.Disponible ? <Estado tono="neutro">No disponible</Estado>
           : conectado ? (
             <div className="flex grow gap-2 *:flex-1">
               {data?.Bot && <Button asChild variant="outline" className="h-11 px-5"><a href={`https://t.me/${data.Bot}`} target="_blank" rel="noreferrer">Abrir chat</a></Button>}
@@ -89,22 +89,6 @@ export function TelegramCard() {
           <dl className="grid gap-x-8 px-4 pb-3 sm:grid-cols-2">
             {PEDIDOS.map(([que, ejemplo]) => <div key={que} className="py-2"><dt className="text-muted-foreground">{que}</dt><dd className="font-medium">«{ejemplo}»</dd></div>)}
           </dl>
-        </details>
-      )}
-      {data && !data.Disponible && (
-        <details className="group/pasos rounded-xl bg-muted">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-4 font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-            Cómo conectarlo
-            <ChevronDown className="size-4 transition-transform duration-200 group-open/pasos:rotate-180" aria-hidden="true" />
-          </summary>
-          <ol className="list-decimal space-y-2 pr-4 pb-4 pl-9 text-muted-foreground">
-            <li>En Telegram, cree un bot con @BotFather. Le dará una llave: no la comparta.</li>
-            <li>
-              Agregue esta línea al archivo <code className="text-foreground">.env</code> del proyecto, con esa llave:
-              <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-card p-3 text-xs text-foreground">TELEGRAM_BOT_TOKEN=</pre>
-            </li>
-            <li>Ejecute <code className="text-foreground">database/019_telegram.sql</code> y reinicie la app.</li>
-          </ol>
         </details>
       )}
     </Card>

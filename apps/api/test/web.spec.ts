@@ -39,6 +39,10 @@ it('entrega la web, sus pantallas y la API en la misma direccion', async () => {
     const r = await pedir(url);
     expect([r.statusCode, r.body, r.headers['cache-control']], url).toEqual([200, '<title>App</title>', 'no-cache']);
   }
+  const inicio = await pedir('/');
+  expect(inicio.headers['content-security-policy']).toContain("script-src 'self' https://accounts.google.com/gsi/client;");
+  expect(inicio.headers).toMatchObject({ 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY' });
+  expect((await pedir('/api/demo')).headers['cache-control']).toBe('no-store');
   const js = await pedir('/assets/a-1.js');
   expect(js.headers['content-type']).toContain('javascript');
   expect(js.headers['cache-control']).toContain('immutable');

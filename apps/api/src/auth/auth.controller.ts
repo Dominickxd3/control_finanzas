@@ -3,6 +3,7 @@ import {
   cerrarSesionesSchema, claveSchema, googleSchema, loginSchema, nombreSchema, registroSchema, ubicacionSchema,
   type CerrarSesionesInput, type ClaveInput, type GoogleInput, type LoginInput, type NombreInput, type RegistroInput, type UbicacionInput,
 } from '@cf/shared';
+import { sinPuerto } from '../common/limite';
 import { ZodPipe } from '../common/pipes/zod.pipe';
 import type { Origen } from '../accesos/accesos.service';
 import { AuthService } from './auth.service';
@@ -26,7 +27,7 @@ import { Usuario } from '../usuarios/entities/usuario.entity';
 ============================================================================ */
 
 type Peticion = { ip: string; headers: Record<string, string | undefined> };
-const origen = (r: Peticion): Origen => ({ ip: r.ip, navegador: r.headers['user-agent'] });
+const origen = (r: Peticion): Origen => ({ ip: sinPuerto(r.ip), navegador: r.headers['user-agent'] });
 
 @Controller('auth')
 export class AuthController {

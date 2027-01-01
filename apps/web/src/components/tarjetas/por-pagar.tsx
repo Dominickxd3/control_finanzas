@@ -35,8 +35,11 @@ function estadoPago(t: Tarjeta, movimientos: Transaccion[], pagos: Record<string
   const pagado = indicado ?? p.pagado;
   const falta = Math.max(0, Math.round((p.total - pagado) * 100) / 100);
   const listo = !falta && (indicado != null || p.total > 0 || p.delBanco);
+  // Lo pagado por encima de este pago baja lo que queda en cuotas. Si solo una compra debe tanto, fue a esa
+  const adelanto = Math.min(r.luego.despues, Math.max(0, Math.round((pagado - p.total) * 100) / 100));
+  const posibles = adelanto >= 1 ? r.cuotas.filter((c) => c.resta >= adelanto) : [];
   const faltan = Math.round((p.vence.getTime() - new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()).getTime()) / 86_400_000);
-  return { ...r, t, pagado, falta, listo, faltan, /** El periodo cerro sin consumos registrados */ sinDatos: !p.abierto && p.consumos === 0 && !p.delBanco && !listo };
+  return { ...r, t, pagado, falta, listo, faltan, adelanto, adelantada: posibles.length === 1 ? posibles[0] : undefined, /** El periodo cerro sin consumos registrados */ sinDatos: !p.abierto && p.consumos === 0 && !p.delBanco && !listo };
 }
 type EstadoDePago = NonNullable<ReturnType<typeof estadoPago>>;
 
@@ -264,15 +267,20 @@ function Anillo({ n, de }: { n: number; de: number }) {
   );
 }
 
-/** Compras en cuotas del proximo pago, o las que tocaron en el mes elegido en el grafico. */
-export function Cuotas({ lista, mes }: { lista: (Omit<CuotaTarjeta, "termina"> & { termina?: Date })[]; /** "noviembre" */ mes?: string }) {
+/**
+ * Compras en cuotas del proximo pago, o las que tocaron en el mes elegido en el grafico.
+ * `pagadas`: este pago ya esta cubierto y el que sigue vence ese dia. Se muestran las cuotas que vienen y las compras que termino de pagar.
+ */
+export function Cuotas({ lista: todas, mes, pagadas, adelanto }: { lista: (Omit<CuotaTarjeta, "termina"> & { termina?: Date })[]; /** "noviembre" */ mes?: string; pagadas?: Date; /** La compra a la que se adelanto un pago, y cuanto */ adelanto?: { a: CuotaTarjeta; Monto: number } }) {
+  const terminadas = pagadas ? todas.filter((c) => c.quedan === 0) : [];
+  const lista = pagadas ? todas.filter((c) => c.quedan > 0).map((c) => ({ ...c, n: c.n + 1, quedan: c.quedan - 1, resta: Math.round((c.resta - c.Monto) * 100) / 100 })) : todas;
   return (
     <Card role="region" aria-label="Compras en cuotas" className="min-w-0 gap-4 p-5 xl:p-6">
       <p className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className="text-base font-semibold">Compras en cuotas</span>
-        <span className="text-sm text-muted-foreground tabular-nums">{formatMoney(lista.reduce((t, c) => t + c.Monto, 0))} en {mes ?? "este pago"}</span>
+        <span className="text-sm text-muted-foreground tabular-nums">{formatMoney(lista.reduce((t, c) => t + c.Monto, 0))} en {mes ?? (pagadas ? `el pago del ${dia(pagadas)}` : "este pago")}</span>
       </p>
-      {lista.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No hay cuotas registradas en ese mes.</p>}
+      {todas.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No hay cuotas registradas en ese mes.</p>}
       <ul className="flex flex-1 flex-col divide-y divide-border">
         {lista.map((c) => (
           <li key={`${c.nombre}|${c.de}|${c.Monto}`} className="flex max-h-36 flex-1 items-center gap-4 py-3">
@@ -283,7 +291,21 @@ export function Cuotas({ lista, mes }: { lista: (Omit<CuotaTarjeta, "termina"> &
                 <span className="shrink-0 font-semibold">{formatMoney(c.Monto)}</span>
               </p>
               <p className="mt-0.5">Cuota {c.n} de {c.de}{c.quedan === 0 && <span className="font-medium text-foreground"> · Es la última</span>}</p>
-              {c.quedan > 0 && <p>{c.quedan === 1 ? "Queda 1 más" : `Quedan ${c.quedan} más`}: {formatMoney(c.resta)}{c.termina && `, hasta ${c.termina.toLocaleDateString("es-PE", { month: "short", year: "numeric" })}`}</p>}
+              {adelanto && c.nombre === adelanto.a.nombre && c.de === adelanto.a.de && c.Monto === adelanto.a.Monto ? (
+                <p><span className="font-medium text-positivo">Adelantó {formatMoney(adelanto.Monto)}</span> · Le quedan cerca de {formatMoney(adelanto.a.resta - adelanto.Monto)}</p>
+              ) : c.quedan > 0 && <p>{c.quedan === 1 ? "Queda 1 más" : `Quedan ${c.quedan} más`}: {formatMoney(c.resta)}{c.termina && `, hasta ${c.termina.toLocaleDateString("es-PE", { month: "short", year: "numeric" })}`}</p>}
+            </div>
+          </li>
+        ))}
+        {terminadas.map((c) => (
+          <li key={`${c.nombre}|${c.de}|${c.Monto}`} className="flex max-h-36 flex-1 items-center gap-4 py-3">
+            <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center"><CircleCheck className="size-8 text-positivo" /></span>
+            <div className="min-w-0 flex-1 text-xs text-muted-foreground tabular-nums">
+              <p className="flex items-center justify-between gap-3 text-sm text-foreground">
+                <span className="min-w-0 truncate font-medium" title={c.nombre}>{c.nombre}</span>
+                <Estado tono="bien">Terminada</Estado>
+              </p>
+              <p className="mt-0.5">Pagó las {c.de} cuotas. Ya no la paga el {dia(pagadas!)}.</p>
             </div>
           </li>
         ))}

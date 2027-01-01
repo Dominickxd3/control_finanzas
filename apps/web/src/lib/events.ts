@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { API_URL } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { queryClient } from "@/lib/query";
+import { comprobarServicio, useServicio } from "@/lib/servicio";
 
 /** Una boleta tambien cambia el ingreso del mes y el plan */
 const RELACIONADOS: Record<string, string[]> = { boletas: ["transacciones", "plan-mensual"] };
@@ -48,7 +49,8 @@ export function useEventos() {
 
     function avisarCorte() {
       avisado = true;
-      toast.loading(navigator.onLine ? "Sin conexión con el servidor. Reconectando…" : "Sin internet. Reconectando…", {
+      if (navigator.onLine) return void comprobarServicio(); // si esta detenido, se ve la pantalla de mantenimiento
+      toast.loading("Sin internet. Reconectando…", {
         id: AVISO, duration: Infinity, description: "Lo que está escribiendo se conserva.",
       });
     }
@@ -110,8 +112,10 @@ export function useEventos() {
     window.addEventListener("offline", sinInternet);
     window.addEventListener("online", alVolver);
     document.addEventListener("visibilitychange", alMirar);
+    const alReanudar = useServicio.subscribe((s) => s.estado === "activo" && despertar());
     void mantener();
     return () => {
+      alReanudar();
       fin.abort();
       intento.abort();
       despertar();

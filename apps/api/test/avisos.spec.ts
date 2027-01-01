@@ -33,7 +33,7 @@ function montar() {
     planMensual: vi.fn(async () => ({ Ingreso: 3000, Gasto: 1000 })),
   };
   const correo = { disponible: true, enviar: vi.fn(async (_c: { para: string; asunto: string; texto: string }) => {}) };
-  const servicio = new AvisosService(...([enviados, transacciones, tarjetas, metas, usuarios, correo, config] as unknown as ConstructorParameters<typeof AvisosService>));
+  const servicio = new AvisosService(...([enviados, transacciones, tarjetas, metas, usuarios, correo, config, { find: async () => [] }] as unknown as ConstructorParameters<typeof AvisosService>));
   return { servicio, correo, usuarios, activos, filas: () => filas };
 }
 

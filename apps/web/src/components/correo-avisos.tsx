@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, Loader2, MailCheck } from "lucide-react";
+import { Loader2, MailCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { Estado } from "@/components/comun";
@@ -39,14 +39,14 @@ export function CorreoAvisosCard() {
         <div className="min-w-0">
           <h2 id="correo-avisos" className="text-base font-semibold">Avisos por correo</h2>
           <p className="break-words text-muted-foreground">
-            {isError ? "No disponible. Ejecute database/006_avisos_correo.sql."
-              : porConfigurar ? "Falta conectar la cuenta que enviará los correos."
+            {isError ? "No disponible por ahora. Intente más tarde."
+              : porConfigurar ? "No disponible por ahora."
               : activo ? `Se envían a ${data?.Correo}.`
               : "Reciba sus notificaciones aunque la app esté cerrada."}
           </p>
         </div>
       </div>
-      {porConfigurar && !activo ? <Estado tono="neutro">Por configurar</Estado> : <button
+      {porConfigurar && !activo ? <Estado tono="neutro">No disponible</Estado> : <button
         type="button"
         role="switch"
         aria-checked={activo}
@@ -62,22 +62,6 @@ export function CorreoAvisosCard() {
         </span>
       </button>}
       </div>
-      {porConfigurar && (
-        <details className="group/pasos rounded-xl bg-muted">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-4 font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-            Cómo activarlos
-            <ChevronDown className="size-4 transition-transform duration-200 group-open/pasos:rotate-180" aria-hidden="true" />
-          </summary>
-          <ol className="list-decimal space-y-2 pr-4 pb-4 pl-9 text-muted-foreground">
-            <li>En su cuenta de Google, active la verificación en dos pasos y cree una contraseña de aplicación.</li>
-            <li>
-              Agregue estas líneas al archivo <code className="text-foreground">.env</code> del proyecto, con su correo y esa contraseña:
-              <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-card p-3 text-xs text-foreground">{"SMTP_HOST=smtp.gmail.com\nSMTP_PORT=587\nSMTP_USER=\nSMTP_PASSWORD="}</pre>
-            </li>
-            <li>Reinicie la app con <code className="text-foreground">iniciar-local.bat</code>. Aquí aparecerá el interruptor.</li>
-          </ol>
-        </details>
-      )}
     </Card>
   );
 }

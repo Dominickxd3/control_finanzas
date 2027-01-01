@@ -30,14 +30,17 @@ const fecha = z
 const email = z.email("El correo no es válido").max(255);
 const password = z
   .string({ error: "La contraseña es obligatoria" })
-  .min(6, "La contraseña debe tener al menos 6 caracteres")
+  .min(1, "La contraseña es obligatoria")
   .max(200);
+/** Solo para las que se crean o cambian: las anteriores, mas cortas, siguen sirviendo para entrar */
+export const MIN_CLAVE = 8;
+const claveNueva = password.min(MIN_CLAVE, `La contraseña debe tener al menos ${MIN_CLAVE} caracteres`);
 
 export const loginSchema = z.object({ Email: email, Password: password });
-export const registroSchema = z.object({ Nombre: texto(2, 100, "El nombre"), Email: email, Password: password });
+export const registroSchema = z.object({ Nombre: texto(2, 100, "El nombre"), Email: email, Password: claveNueva });
 /* Lo que cada persona cambia de su propia cuenta */
 export const nombreSchema = registroSchema.pick({ Nombre: true });
-export const claveSchema = z.object({ Actual: z.string({ error: "Escriba su contraseña actual" }).min(1, "Escriba su contraseña actual").max(200), Nueva: password });
+export const claveSchema = z.object({ Actual: z.string({ error: "Escriba su contraseña actual" }).min(1, "Escriba su contraseña actual").max(200), Nueva: claveNueva });
 /** Sin Id cierra todas menos la que se esta usando */
 export const cerrarSesionesSchema = z.object({ Id: z.number().int().positive().optional() });
 export type NombreInput = z.infer<typeof nombreSchema>;
@@ -199,6 +202,15 @@ export const tarjetaSchema = z.object({
 export const numerosAnterioresSchema = z.object({
   Numeros: z.array(z.string().regex(/^\d{4}$/, "Cada número anterior debe tener 4 dígitos")).max(10, "Máximo 10 números anteriores").transform((n) => [...new Set(n)]),
 });
+
+/* Lo leido de los estados de cuenta de una tarjeta de credito: cada cierre con lo que habia que pagar y la linea usada, y los pagos que recibio */
+const diaIso = z.string().regex(/^2\d{3}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/, "Fecha no válida");
+export const estadoTarjetaSchema = z.object({
+  cierres: z.array(z.object({ hasta: diaIso, total: dinero(-9_999_999_999.99, "Total no válido").nullable(), utilizada: dinero(0, "Línea no válida").optional(), descontados: z.array(dinero(0, "Pago no válido")).max(200).optional() }))
+    .max(600, "Demasiados estados de cuenta").refine((l) => new Set(l.map((c) => c.hasta)).size === l.length, "Hay dos cierres con la misma fecha"),
+  pagos: z.array(z.object({ Fecha: diaIso, Monto: dinero(0.01, "El pago debe ser mayor a 0") })).max(5000, "Demasiados pagos"),
+});
+export type EstadoTarjetaInput = z.infer<typeof estadoTarjetaSchema>;
 
 /* El banco la cambio por otra (upgrade, robo o renovacion): los datos de la nueva y el dia del cambio */
 export const cambioTarjetaSchema = z.object({

@@ -1,5 +1,5 @@
 /* Relaciona lo que sale de la cuenta (Wardadito, pagos de tarjeta) con lo que se debia en cada tarjeta. Nada de esto es un gasto. */
-import type { Consumo } from "./documentos.js";
+import type { Consumo, LineaEstado } from "./documentos.js";
 import { parseDate, toDateInputValue } from "./formato.js";
 import { esPagoTarjeta } from "./neto.js";
 
@@ -7,7 +7,39 @@ type Pago = { Fecha: string; Monto: number };
 /** Movimiento de la cuenta que no es un gasto. `tarjetaId`: la que indico la persona, si no se pudo reconocer */
 export type MovimientoInterno = Pago & { tipo: "tarjeta" | "guarda" | "saca"; Hora?: string | null; tarjetaId?: number; /** Lo confirmo un correo del banco o lo anoto la persona: ya se sabe que tarjeta se pago */ porCorreo?: boolean };
 /** Lo que dicen los estados de cuenta de una tarjeta: cuanto habia que pagar en cada cierre y los pagos que llegaron */
-export type EstadosTarjeta = { cierres: { hasta: string; total: number }[]; pagos: Pago[] };
+export type EstadosTarjeta = { cierres: Cierre[]; pagos: Pago[] };
+type Cierre = { hasta: string; total: number; /** Linea usada ese dia y los pagos que ese estado ya resto */ utilizada?: number; descontados?: number[] };
+/** Como se guarda en la base: un estado puede traer la linea y no el total */
+export type EstadosGuardados = { cierres: (Omit<Cierre, "total"> & { total: number | null })[]; pagos: Pago[] };
+
+/** Lo del navegador, listo para la base: la linea va dentro de su cierre. */
+export function paraGuardar(estado: EstadosTarjeta | undefined, linea: LineaEstado | undefined): EstadosGuardados {
+  const cierres = new Map<string, EstadosGuardados["cierres"][number]>((estado?.cierres ?? []).map((c) => [c.hasta, c]));
+  if (linea) cierres.set(linea.hasta, { ...(cierres.get(linea.hasta) ?? { hasta: linea.hasta, total: linea.total }), utilizada: linea.utilizada, descontados: linea.pagos });
+  return { cierres: [...cierres.values()].sort((a, b) => a.hasta.localeCompare(b.hasta)), pagos: (estado?.pagos ?? []).map(({ Fecha, Monto }) => ({ Fecha, Monto })) };
+}
+
+/** Lo de la base, como lo usan las pantallas. La linea que vale es la del ultimo cierre que la trae. */
+export function deGuardado({ cierres, pagos }: EstadosGuardados): { estado: EstadosTarjeta; linea: LineaEstado | undefined } {
+  const ultimo = [...cierres].sort((a, b) => b.hasta.localeCompare(a.hasta)).find((c) => c.utilizada != null);
+  return {
+    estado: { cierres: cierres.flatMap((c) => (c.total == null ? [] : [{ ...c, total: c.total }])), pagos },
+    linea: ultimo && { hasta: ultimo.hasta, utilizada: ultimo.utilizada!, total: ultimo.total, pagos: ultimo.descontados ?? [] },
+  };
+}
+
+/** Lo que habia en este navegador antes de guardarse en la base se suma a lo de la base, sin repetir. Si difieren, vale la base. */
+export function unirEstados(base: EstadosGuardados, local: EstadosGuardados): EstadosGuardados {
+  const cierres = new Map(local.cierres.map((c) => [c.hasta, c]));
+  for (const c of base.cierres) cierres.set(c.hasta, { ...cierres.get(c.hasta), ...c, total: c.total ?? cierres.get(c.hasta)?.total ?? null });
+  const quedan = [...base.pagos];
+  const faltan = local.pagos.filter((p) => {
+    const i = quedan.findIndex((q) => q.Fecha === p.Fecha && Math.abs(q.Monto - p.Monto) < 0.005);
+    if (i >= 0) quedan.splice(i, 1);
+    return i < 0;
+  });
+  return { cierres: [...cierres.values()].sort((a, b) => a.hasta.localeCompare(b.hasta)), pagos: [...base.pagos, ...faltan].sort((a, b) => a.Fecha.localeCompare(b.Fecha)) };
+}
 export type PagoHecho = Pago & { /** Cuenta de donde salio, si se conoce */ cuentaId?: number; /** Parte que se saco del Wardadito ese dia o los tres anteriores */ wardadito: number };
 type PagoCuenta = MovimientoInterno & { cuentaId: number; indice: number; wardadito: number; destino: number | null };
 

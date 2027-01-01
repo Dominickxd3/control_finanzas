@@ -27,7 +27,7 @@ export default function RegistroPage() {
     setLoading(true);
     try {
       const { pendiente } = await register(nombre, email, password);
-      navigate("/login", { state: { aviso: pendiente ? "Solicitud enviada. Podrá ingresar cuando el administrador la acepte." : "Cuenta creada. Ya puede ingresar." } });
+      navigate("/login", { state: { aviso: pendiente ? "Solicitud recibida. Podrá ingresar cuando el administrador la acepte. Si ya tenía cuenta, ingrese como siempre." : "Cuenta creada. Ya puede ingresar." } });
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo crear la cuenta");
     } finally {
@@ -50,7 +50,7 @@ export default function RegistroPage() {
         value={nombre} onChange={(e) => setNombre(e.target.value)} />
       <Campo etiqueta="Correo" id="email" type="email" autoComplete="email" required
         value={email} onChange={(e) => setEmail(e.target.value)} />
-      <CampoClave etiqueta="Contraseña (mínimo 6 caracteres)" id="password" autoComplete="new-password" required minLength={6}
+      <CampoClave etiqueta="Contraseña (mínimo 8 caracteres)" id="password" autoComplete="new-password" required minLength={8}
         value={password} onChange={(e) => setPassword(e.target.value)} />
     </Acceso>
   );

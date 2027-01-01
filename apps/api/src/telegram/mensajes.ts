@@ -1,5 +1,5 @@
 /* Entiende lo que la persona escribe al bot. Sin red ni base: solo texto. */
-import { parseDate, plano, proximoDia, toDateInputValue } from '@cf/shared';
+import { parseDate, plano, proximoDia, toDateInputValue, type CierreLeido } from '@cf/shared';
 
 export type Medio = { Id: number; Banco: string; Alias: string; Ultimos4?: string | null };
 export type Anotacion = { Monto: number; ingreso: boolean; Descripcion: string; Fecha: string; esHoy: boolean; TarjetaId: number | null;
@@ -181,10 +181,14 @@ export function leerPeriodo(original: string, ahora: Date): Periodo | null {
 /** Periodo de una tarjeta de credito, de cierre a cierre */
 export type Ciclo = Periodo & { vence: string | null; abierto: boolean };
 /** El periodo de esa tarjeta en el que cae `dia`, con los mismos dias que usa la web (porPagar). null si no es de credito o no tiene dia de cierre */
-export function cicloDe(t: { Tipo: string; DiaCorte: number | null; DiaPago: number | null }, dia: Date, ahora: Date): Ciclo | null {
+export function cicloDe(t: { Tipo: string; DiaCorte: number | null; DiaPago: number | null; /** Los leidos de sus estados de cuenta: el banco no siempre cierra el mismo dia */ Cierres?: CierreLeido[] }, dia: Date, ahora: Date): Ciclo | null {
   const corte = t.DiaCorte;
   if (t.Tipo !== 'C' || !corte) return null;
-  const cierre = (m: number) => new Date(dia.getFullYear(), m, Math.min(corte, new Date(dia.getFullYear(), m + 1, 0).getDate()));
+  const cierre = (m: number) => {
+    const clave = toDateInputValue(new Date(dia.getFullYear(), m, 1)).slice(0, 7);
+    const leido = t.Cierres?.find((c) => c.hasta.startsWith(clave));
+    return leido ? parseDate(leido.hasta) : new Date(dia.getFullYear(), m, Math.min(corte, new Date(dia.getFullYear(), m + 1, 0).getDate()));
+  };
   const suyo = masDias(dia, 0);
   const m = dia.getMonth() + (suyo > cierre(dia.getMonth()) ? 1 : 0);
   const [desde, hasta] = [masDias(cierre(m - 1), 1), cierre(m)];

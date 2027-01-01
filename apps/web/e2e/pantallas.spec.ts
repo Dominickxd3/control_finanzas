@@ -286,7 +286,7 @@ test("registro envia los mismos datos; acceso sin desbordes", async ({ page }) =
   await page.getByRole("button", { name: "Crear cuenta" }).click();
   expect((await envio).postDataJSON()).toEqual({ Nombre: "Usuario Demo", Email: "demo@ejemplo.test", Password: "clave-de-prueba" });
   await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByRole("status").filter({ hasText: "Solicitud enviada" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Solicitud recibida" })).toBeVisible();
   await page.screenshot({ path: "test-results/acceso-enviada.png" });
   await page.evaluate(() => { localStorage.clear(); localStorage.setItem("cf_ui", JSON.stringify({ state: { tema: "oscuro" }, version: 0 })); });
   await page.goto("/login");
@@ -699,6 +699,7 @@ test("importar estado de cuenta: revisa, omite lo repetido y guarda lo marcado",
     [40, 660, dia], [120, 660, "SEGURO DESGRAVAMEN"], [402, 660, "9.90"],
     [40, 640, dia], [120, 640, "PAGO RECIBIDO GRACIAS"], [394, 640, "500.00"],
   ]));
+  await dialogo.getByRole("button", { name: /^Mostrar todo/ }).click();
   await expect(dialogo.getByRole("listitem")).toHaveCount(5);
   await expect(dialogo.getByRole("alert")).toContainText("•• 1111");
   await expect(dialogo.getByLabel("Registrar MERCADO CENTRAL")).not.toBeChecked();
@@ -850,6 +851,7 @@ test("importado en la tarjeta equivocada: se pasa a la correcta o se retira", as
   await dialogo.getByRole("button", { name: /^Pasar a/ }).click();
   await expect(page.getByText(/Gastos pasados a/)).toBeVisible();
   await expect(dialogo.getByRole("button", { name: /^Pasar a/ })).toHaveCount(0);
+  await dialogo.getByRole("button", { name: /^Mostrar todo/ }).click();
   await dialogo.getByRole("button", { name: "Retirar" }).click();
   const pregunta = page.getByRole("alertdialog").or(page.getByRole("dialog", { name: "¿Retirar lo importado?" })).first();
   await expect(pregunta).toContainText("2 gastos · S/ 53.90");
@@ -881,6 +883,7 @@ for (const solo of [false, true]) test(`importar con dos ventanas abiertas${solo
   }
   await expect(page.getByText(/ya se registró desde otra ventana/)).toBeVisible();
   expect(enviados).toEqual([]);
+  await dialogo.getByRole("button", { name: /^Mostrar todo/ }).click();
   await expect(dialogo.getByLabel("Registrar PLAZA VEA LIMA")).not.toBeChecked();
   await expect(dialogo.getByLabel("Registrar TAMBO")).toBeChecked();
   await dialogo.getByRole("button", { name: "Registrar gastos" }).click();
@@ -939,6 +942,7 @@ test("estado de cuenta: un pago de tarjeta no es un gasto, dice de donde salio y
   const filas: [string, string, string][] = [["28/11/2024", "PAGO DE TARJETA IO", "150.40-"], ["22/12/2024", "PAGO DE TARJETA IO", "90.80-"], ["01/12/2024", "UBER RIDES", "85.80"], ["19/12/2024", "UBER RIDES", "5.00"]];
   await dialogo.getByLabel("Elegir archivo PDF").setInputFiles(pdf(filas.flatMap(([f, d, m], i) => [[40, 720 - i * 20, f], [120, 720 - i * 20, d], [398, 720 - i * 20, m]] as [number, number, string][])));
   const pagos = dialogo.getByRole("listitem").filter({ hasText: "PAGO DE TARJETA IO" });
+  await dialogo.getByRole("button", { name: /^Mostrar todo/ }).click();
   await expect(pagos.nth(0)).toContainText(/Salió de BCP •• 2222 el 27 nov.*8:50.*Pago de tarjeta\s*S\/.150\.40/);
   await expect(pagos.nth(1)).toContainText("Aún no se ve su salida en ninguna cuenta");
   await expect(pagos.getByRole("checkbox")).toHaveCount(0);
@@ -1124,7 +1128,7 @@ test("importacion automatica: se activa, guarda lo nuevo y pregunta solo si hay 
 
   // En dolares: pregunta
   await subir(archivo([["10/11/2024", "NETFLIX US$", "12.99"]]));
-  await expect(dialogo).toContainText("No se registró en automático porque hay consumos en dólares");
+  await expect(dialogo).toContainText("Revise antes de guardar: hay consumos en dólares");
   expect(enviados).toHaveLength(1);
 
   // Un pago ya guardado puede cubrir estos consumos: pregunta y permite quitarlo ahi mismo
@@ -1137,6 +1141,7 @@ test("importacion automatica: se activa, guarda lo nuevo y pregunta solo si hay 
   await dialogo.getByRole("button", { name: "Eliminar ese pago" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar" }).click();
   await expect(page.getByText("Pago eliminado")).toBeVisible();
+  await dialogo.getByRole("button", { name: /^Mostrar todo/ }).click();
   await expect(dialogo.getByRole("listitem")).toHaveCount(3); // la lista sigue abierta
   await expect(dialogo.getByRole("button", { name: "Eliminar ese pago" })).toBeHidden();
   expect(borrados).toEqual(["DELETE"]);
@@ -1437,7 +1442,7 @@ test("si faltan las columnas del plan, la app sigue funcionando", async ({ page 
   await expect(page.getByText("Alquiler")).toBeVisible();
   await expect(page.getByRole("region", { name: "Plan del mes" })).toContainText("Gastado este mes");
   await page.goto("/perfil");
-  await expect(page.getByText("Ejecute database/005_ingreso_mensual.sql")).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("No disponible por ahora. Intente más tarde.")).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole("dialog")).toBeHidden();
 });
 
@@ -1455,10 +1460,9 @@ test("avisos por correo: se activan en Perfil y muestran los fallos", async ({ p
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/perfil?ver=conexiones");
   const interruptor = page.getByRole("switch", { name: "Avisos por correo" });
-  await expect(page.getByText("Falta conectar la cuenta que enviará los correos.")).toBeVisible();
+  await expect(page.getByText("No disponible por ahora.").first()).toBeVisible();
   await expect(interruptor).toHaveCount(0);
-  await page.getByText("Cómo activarlos").click();
-  await expect(page.getByText("SMTP_HOST=smtp.gmail.com")).toBeVisible();
+  await expect(page.getByText(/SMTP|\.env/)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.waitForTimeout(400);
@@ -1879,7 +1883,7 @@ test("editar una tarjeta de debito: guarda los ultimos digitos de su cuenta", as
   await page.route("**/api/tarjetas/9", (r) => r.fulfill({ json: {} }));
   let falta = true;
   await page.route("**/api/tarjetas/9/cuentas", (r) => {
-    if (falta) return r.fulfill({ status: 503, json: { message: "Falta ejecutar database/015_cuenta_ahorros.sql en la base de datos" } });
+    if (falta) return r.fulfill({ status: 503, json: { message: "Esta función no está disponible por ahora. Avise al administrador." } });
     debito.Cuentas = r.request().postDataJSON().Cuentas;
     return r.fulfill({ json: {} });
   });
@@ -1891,7 +1895,7 @@ test("editar una tarjeta de debito: guarda los ultimos digitos de su cuenta", as
   await page.getByRole("button", { name: "Editar" }).click();
   const cuenta = dialogo.getByLabel(/Últimos dígitos de la cuenta/);
   const guardar = dialogo.getByRole("button", { name: "Guardar cambios" });
-  for (const [valor, aviso] of [["12345", "Escriba solo los últimos 3 o 4 dígitos de la cuenta"], ["222", /Esa cuenta ya está en/], ["011", /Falta ejecutar database\/015/]] as const) {
+  for (const [valor, aviso] of [["12345", "Escriba solo los últimos 3 o 4 dígitos de la cuenta"], ["222", /Esa cuenta ya está en/], ["011", /Esta función no está disponible/]] as const) {
     await cuenta.fill(valor);
     await guardar.click();
     await expect(page.getByText(aviso).first()).toBeVisible();
@@ -2002,7 +2006,7 @@ test("avisos del banco: direccion propia, confirmacion, y el pago leido por corr
   });
   await page.goto("/perfil?ver=conexiones");
   const tarjeta = page.getByRole("region", { name: "Avisos de su banco" });
-  await expect(tarjeta).toContainText("Falta conectar el correo de la app.");
+  await expect(tarjeta).toContainText("No disponible por ahora.");
   await expect(tarjeta.getByRole("button", { name: "Leer ahora" })).toHaveCount(0);
 
   buzon = { ...buzon, Disponible: true, Direccion: "app+cf1-0123456789ab@ejemplo.test", Enlace: "https://mail-settings.google.com/mail/vf-demo" };
@@ -2610,9 +2614,8 @@ test("telegram: cada persona conecta su chat desde Mi perfil y lo puede quitar",
   await page.route("**/api/telegram/enlace", (r) => r.fulfill({ json: { Enlace: "https://t.me/pruebabot?start=abc" } }));
   await page.goto("/perfil?ver=conexiones");
   const tarjeta = page.getByRole("region", { name: "Telegram" });
-  await expect(tarjeta).toContainText("Por configurar");
-  await tarjeta.getByText("Cómo conectarlo").click();
-  await expect(tarjeta).toContainText("TELEGRAM_BOT_TOKEN=");
+  await expect(tarjeta).toContainText("No disponible");
+  await expect(tarjeta).not.toContainText(/TELEGRAM_BOT|\.env/);
   estado = { ...estado, Disponible: true, Bot: "pruebabot" };
   await page.reload();
   await tarjeta.getByRole("button", { name: "Conectar" }).click();

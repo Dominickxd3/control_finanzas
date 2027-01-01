@@ -7,6 +7,8 @@
      ApiError con su codigo HTTP.
 ============================================================================ */
 
+import { comprobarServicio } from "@/lib/servicio";
+
 export const API_URL =
   import.meta.env.VITE_API_URL ?? import.meta.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
 
@@ -43,8 +45,10 @@ export async function apiRequest<T>(
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new ApiError("Sin conexión con el servidor. Intente de nuevo cuando vuelva.", 0);
+    void comprobarServicio();
+    throw new ApiError("No se pudo conectar. Intente otra vez en un momento.", 0);
   }
+  if (res.status >= 502) void comprobarServicio();
 
   // Token vencido o invalido: cerrar la sesion y volver al login
   if (res.status === 401 && token && typeof window !== "undefined") {

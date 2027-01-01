@@ -13,8 +13,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BilleteraForm } from "@/components/tarjetas/billetera";
+import { BilleteraForm, type BilleteraEnCurso } from "@/components/tarjetas/billetera";
 import { CambioTarjeta } from "@/components/tarjetas/cambio";
+import { VistaTarjeta } from "@/components/tarjetas/cara";
 import { ImportarEstado } from "@/components/tarjetas/importar-estado";
 import { WalletDetalle } from "@/components/tarjetas/wallet";
 import { avisarRecuperado, leerBorrador, useBorrador } from "@/lib/borrador";
@@ -42,7 +43,7 @@ export default function TarjetasPage() {
   const refrescar = useRefrescar();
   const tarjetas = consulta.data ?? [];
   const loading = consulta.isLoading;
-  const error = consulta.isError ? "No se pudieron cargar las tarjetas. Verifique que ejecutó database/002_tarjetas.sql y database/004_marca_tarjetas.sql." : null;
+  const error = consulta.isError ? "No se pudieron cargar las tarjetas. Intente más tarde." : null;
   const cargar = () => refrescar("tarjetas");
   const [borrador] = useState(() => leerBorrador<{ form: typeof VACIO; editando: number | null }>("tarjeta"));
   const [form, setForm] = useState(borrador?.form ?? VACIO);
@@ -52,6 +53,9 @@ export default function TarjetasPage() {
   useEffect(() => { if (borrador) avisarRecuperado(); }, [borrador]);
   const [saving, setSaving] = useState(false);
   const [billetera, setBilletera] = useState<Tarjeta | "nueva" | null>(null);
+  /** La tarjeta de debito se agrega desde una billetera: al terminar se vuelve a ella */
+  const [vuelta, setVuelta] = useState<{ billetera: Tarjeta | "nueva"; enCurso: BilleteraEnCurso } | null>(null);
+  const [enCurso, setEnCurso] = useState<BilleteraEnCurso>();
   const [cambiar, setCambiar] = useState<Tarjeta | null>(null);
   const [importar, setImportar] = useState<Tarjeta | null>(null);
 
@@ -71,6 +75,7 @@ export default function TarjetasPage() {
 
   // Primero las del tipo elegido; al escoger una se completan el tipo y la marca
   const productos = (bancoDe(form.Banco)?.productos ?? [])
+    .filter((p) => !vuelta || p.tipo === "D")
     .map((p) => {
       const tipo = p.tipo ?? "C";
       return { texto: p.nombre, detalle: tipo === "C" ? "Crédito" : "Débito", muestra: muestra(form.Banco, p.nombre, tipo), tipo, marca: p.marca };
@@ -96,10 +101,31 @@ export default function TarjetasPage() {
     setAbierto(true);
   }
 
-  function agregar() {
+  function agregar(Tipo: "C" | "D" = "C") {
     setEditando(null);
-    setForm(VACIO);
+    setForm({ ...VACIO, Tipo });
     setAbierto(true);
+  }
+
+  function agregarDebito(escrito: BilleteraEnCurso) {
+    if (!billetera) return;
+    setVuelta({ billetera, enCurso: escrito });
+    setBilletera(null);
+    agregar("D");
+  }
+
+  /** Cierra la ventana de la tarjeta y, si se vino de una billetera, vuelve a ella con la nueva ya elegida */
+  function cerrarTarjeta(nueva?: number) {
+    setAbierto(false);
+    if (!vuelta) return;
+    setEnCurso({ ...vuelta.enCurso, ...(nueva ? { origen: String(nueva) } : {}) });
+    setBilletera(vuelta.billetera);
+    setVuelta(null);
+  }
+
+  function cerrarBilletera() {
+    setBilletera(null);
+    setEnCurso(undefined);
   }
 
   async function guardar(e: FormEvent) {
@@ -125,10 +151,14 @@ export default function TarjetasPage() {
     if (otra) return void toast.error(`Esa cuenta ya está en ${nombreTarjeta(otra)}`);
     setSaving(true);
     try {
-      await apiRequest(editando ? `/tarjetas/${editando}` : "/tarjetas", { method: editando ? "PUT" : "POST", token, body: datos });
+      const guardada = await apiRequest<{ Id?: number }>(editando ? `/tarjetas/${editando}` : "/tarjetas", { method: editando ? "PUT" : "POST", token, body: datos });
       if (anteriores && anteriores.Numeros.join() !== antes.join()) await apiRequest(`/tarjetas/${editando}/numeros-anteriores`, { method: "PUT", token, body: anteriores });
       if (cuentas && cuentas.Cuentas.join() !== (previa?.Cuentas ?? []).join()) await apiRequest(`/tarjetas/${editando}/cuentas`, { method: "PUT", token, body: cuentas });
       toast.success(editando ? "Tarjeta actualizada" : "Tarjeta agregada", { description: nombreTarjeta(datos) });
+      if (vuelta) {
+        await cargar(); // la billetera necesita verla en su lista
+        return cerrarTarjeta(datos.Tipo === "D" ? guardada.Id : undefined);
+      }
       setAbierto(false);
       await cargar();
       setListo(true);
@@ -158,7 +188,7 @@ export default function TarjetasPage() {
         accion={
           <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
             <Button variant="outline" className="h-11 px-3 sm:px-5" disabled={!consulta.data} onClick={() => setBilletera("nueva")}><WalletCards /> Agregar billetera</Button>
-            <Button className="h-11 px-3 sm:px-5" onClick={agregar}><Plus /> Agregar tarjeta</Button>
+            <Button className="h-11 px-3 sm:px-5" onClick={() => agregar()}><Plus /> Agregar tarjeta</Button>
           </div>
         } />
 
@@ -182,28 +212,29 @@ export default function TarjetasPage() {
         )}
       </div>
 
-      <Dialog open={abierto} onOpenChange={setAbierto}>
+      <Dialog open={abierto} onOpenChange={(a) => !a && cerrarTarjeta()}>
         <DialogContent className="max-h-seguro overflow-y-auto sm:max-w-lg"
           // Escape cierra primero la lista de bancos y despues la ventana
           onEscapeKeyDown={(e) => { if (document.querySelector('[role="combobox"][aria-expanded="true"]')) e.preventDefault(); }}>
           <DialogHeader>
             <DialogTitle>{editando ? "Editar tarjeta" : "Agregar tarjeta"}</DialogTitle>
-            <DialogDescription>Con el día de corte y de pago de su estado de cuenta le avisamos cuánto pagar.</DialogDescription>
+            <DialogDescription>{form.Tipo === "D" ? "Nunca escriba el número completo, el CVV ni la clave." : "Con el día de corte y de pago de su estado de cuenta le avisamos cuánto pagar."}</DialogDescription>
           </DialogHeader>
-          <form onSubmit={guardar} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2 space-y-1.5">
+          <form onSubmit={guardar} className="grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-x-4">
+            <div className="col-span-2 space-y-1.5">
               <Label htmlFor="Banco">Banco</Label>
               <CampoSugerencias id="Banco" value={form.Banco} opciones={BANCOS} onEscribir={(Banco) => setForm((f) => ({ ...f, Banco }))} onElegir={() => document.getElementById("Alias")?.focus()} required minLength={2} maxLength={60} placeholder="Escoja o escriba" />
             </div>
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="Alias">Alias</Label>
               <CampoSugerencias id="Alias" value={form.Alias} opciones={productos} onEscribir={(Alias) => setForm((f) => ({ ...f, Alias }))} onElegir={(p) => setForm((f) => ({ ...f, Tipo: p.tipo, Marca: p.marca ?? f.Marca }))} required minLength={2} maxLength={60} autoCapitalize="characters" placeholder={productos.length ? "Escoja o escriba" : undefined} className="uppercase placeholder:normal-case" />
             </div>
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="Ultimos4">Últimos 4 dígitos</Label>
-              <Input {...campo("Ultimos4")} required inputMode="numeric" pattern="\d{4}" maxLength={4} autoComplete="off" className="h-11" />
+              <Input {...campo("Ultimos4")} onChange={(e) => setForm((f) => ({ ...f, Ultimos4: e.target.value.replace(/\D/g, "").slice(0, 4) }))} required inputMode="numeric" pattern="\d{4}" maxLength={4} autoComplete="off" className="h-11" />
             </div>
-            <div className="space-y-1.5">
+            <div className="col-span-2 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 sm:gap-x-4">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="Tipo">Tipo</Label>
               <select {...campo("Tipo")} className={SELECT}>
                 <option value="C">Crédito</option>
@@ -217,7 +248,7 @@ export default function TarjetasPage() {
                 <option value="USD">Dólares (USD)</option>
               </select>
             </div>
-            <div className="sm:col-span-2 space-y-1.5">
+            <div className="min-w-0 space-y-1.5 max-sm:col-span-2">
               <Label htmlFor="Marca">Marca (opcional)</Label>
               <select {...campo("Marca")} className={SELECT}>
                 <option value="">Sin especificar</option>
@@ -226,9 +257,13 @@ export default function TarjetasPage() {
                 <option value="AMEX">American Express</option>
               </select>
             </div>
+            </div>
+            <div className="col-span-2 flex justify-center rounded-2xl bg-muted/50 p-4">
+              <VistaTarjeta t={{ Id: 0, Banco: form.Banco, Alias: form.Alias, Tipo: form.Tipo as Tarjeta["Tipo"], Ultimos4: form.Ultimos4, Marca: (form.Marca || null) as Tarjeta["Marca"], Moneda: form.Moneda } as Tarjeta} />
+            </div>
             {form.Tipo === "C" && (
-              <>
-                <div className="sm:col-span-2 space-y-1.5">
+              <div className="col-span-2 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 sm:gap-x-4">
+                <div className="min-w-0 space-y-1.5 max-sm:col-span-2">
                   <Label htmlFor="LineaCredito">Línea de crédito</Label>
                   <Input {...campo("LineaCredito")} type="number" min="0" step="0.01" className="h-11" />
                 </div>
@@ -240,23 +275,23 @@ export default function TarjetasPage() {
                   <Label htmlFor="DiaPago">Día de pago</Label>
                   <Input {...campo("DiaPago")} type="number" min="1" max="31" className="h-11" />
                 </div>
-              </>
+              </div>
             )}
             {editando && form.Tipo === "D" && (
-              <div className="sm:col-span-2 space-y-1.5">
+              <div className="col-span-2 space-y-1.5">
                 <Label htmlFor="Cuentas">Últimos dígitos de la cuenta (opcional)</Label>
                 <Input {...campo("Cuentas")} inputMode="text" autoComplete="off" maxLength={60} aria-describedby="cuentas-ayuda" className="h-11" />
                 <p id="cuentas-ayuda" className="text-xs text-muted-foreground">Los 3 o 4 últimos de su cuenta de ahorros, no de la tarjeta. Si cambia de cuenta, agregue la nueva separada por coma.</p>
               </div>
             )}
             {editando && (
-              <div className="sm:col-span-2 space-y-1.5">
+              <div className="col-span-2 space-y-1.5">
                 <Label htmlFor="Anteriores">Números anteriores (opcional)</Label>
                 <Input {...campo("Anteriores")} inputMode="text" autoComplete="off" maxLength={70} aria-describedby="anteriores-ayuda" className="h-11" />
                 <p id="anteriores-ayuda" className="text-xs text-muted-foreground">Si se la cambiaron por robo o renovación, los últimos 4 dígitos que tenía, separados por coma. Así se reconocen sus estados de cuenta antiguos.</p>
               </div>
             )}
-            <Button type="button" variant="outline" disabled={saving} className="h-11 max-sm:order-last" onClick={() => setAbierto(false)}>
+            <Button type="button" variant="outline" disabled={saving} className="h-11" onClick={() => cerrarTarjeta()}>
               Cancelar
             </Button>
             <Button type="submit" disabled={saving} className="h-11">
@@ -265,7 +300,7 @@ export default function TarjetasPage() {
           </form>
         </DialogContent>
       </Dialog>
-      <BilleteraForm billetera={billetera} tarjetas={tarjetas} onCerrar={() => setBilletera(null)} />
+      <BilleteraForm billetera={billetera} tarjetas={tarjetas} enCurso={enCurso} onCerrar={cerrarBilletera} onAgregarDebito={agregarDebito} />
       <CambioTarjeta tarjeta={cambiar} onCerrar={() => setCambiar(null)} />
       <ImportarEstado tarjeta={importar} onCerrar={() => setImportar(null)} />
     </div>

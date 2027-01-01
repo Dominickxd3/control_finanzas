@@ -178,6 +178,8 @@ export type Consumo = {
   sale?: boolean;
   /** "13:20", si el archivo la trae */
   Hora?: string;
+  /** El banco aun no la procesa */
+  porProcesar?: boolean;
   /** Con varios estados en el archivo, fecha de cierre del suyo */
   periodo?: string;
 };
@@ -263,7 +265,30 @@ function lineaUtilizada(textos: string[]): number | null {
 /** Lo que dice un estado de cuenta de la linea: cuanto estaba usado al cerrar (`hasta`) y los pagos que ya desconto */
 export type LineaEstado = { hasta: string; utilizada: number; total: number | null; pagos: number[] };
 
-type Estado = { consumos: Consumo[]; ultimos4: string | null; total: ReturnType<typeof comprobar>;
+/**
+ * Como marca el archivo las compras de una tarjeta de credito. Un PDF pone en negativo los pagos; el Excel de algunos bancos, las compras.
+ * "dudoso": los signos no alcanzan para saberlo y se leyo como un PDF; debe confirmarlo la persona.
+ */
+export type Signos = "normal" | "invertido" | "dudoso" | "todas";
+/** Lo que dijo la persona: las compras son las negativas (true), las positivas (false) o todas */
+export type ComprasSon = boolean | "todas";
+function decidirSignos(filas: { menos: boolean; pago: boolean; Fecha: string }[]): Signos {
+  const contar = (pago: boolean, menos: boolean) => filas.filter((f) => f.pago === pago && f.menos === menos).length;
+  const [menos, mas] = [contar(false, true), contar(false, false)];
+  const [pagosMenos, pagosMas] = [contar(true, true), contar(true, false)];
+  // El BCP deja en positivo lo ultimo, aun por procesar, y en negativo lo anterior
+  const fechas = (signo: boolean) => filas.filter((f) => !f.pago && f.menos === signo).map((f) => f.Fecha);
+  const ultima = fechas(true).sort().at(-1) ?? "";
+  const mezcladas = fechas(false).filter((f) => f < ultima).length;
+  if (menos && pagosMas && !pagosMenos && menos >= mezcladas) return "invertido";
+  if (menos >= 2 && mas && !mezcladas && !pagosMenos) return "dudoso";
+  if (!menos || menos < mas) return "normal"; // los pocos negativos son devoluciones
+  if (pagosMas && !pagosMenos) return "invertido";
+  if (menos >= 2 && menos >= mas * 3) return "invertido";
+  return pagosMenos && mas ? "normal" : "dudoso";
+}
+
+type Estado = { consumos: Consumo[]; signos: Signos; ultimos4: string | null; total: ReturnType<typeof comprobar>;
   /** Un elemento por cada estado del archivo, del mas reciente al mas antiguo */
   periodos: { hasta: string; total: ReturnType<typeof comprobar>; linea: LineaEstado | null }[];
   /** hay fechas sin anio y el archivo no dice de cuando es; se toma `hoy` como referencia */
@@ -273,43 +298,44 @@ type Estado = { consumos: Consumo[]; ultimos4: string | null; total: ReturnType<
  * No depende de un banco: busca fechas, columnas e importes. Si nada empieza con una fecha,
  * la busca en cualquier parte de la linea.
  */
-export function leerEstado(originales: Linea[], hoy = new Date(), /** Debito o billetera: ahi el signo menos es dinero que sale */ cuenta = false): Estado {
+export function leerEstado(originales: Linea[], hoy = new Date(), /** Debito o billetera: ahi el signo menos es dinero que sale */ cuenta = false, /** Solo en credito */ alReves?: ComprasSon): Estado {
   // 1.234,56 en todo el archivo: se pasa a 1,234.56
   const conComa = !originales.some((l) => importes(l.texto).length) && originales.some((l) => l.texto.match(CON_COMA));
   const punto = (s: string) => s.replace(CON_COMA, (v) => v.replaceAll(".", "").replace(",", "."));
   const lineas = conComa ? originales.map((l) => ({ texto: punto(l.texto), trozos: l.trozos.map((t) => ({ ...t, texto: punto(t.texto) })) })) : originales;
-  const directo = leerTramos(lineas, hoy, cuenta);
+  const directo = leerTramos(lineas, hoy, cuenta, alReves);
   if (directo.consumos.length) return directo;
   const suelta = /(?<![\d/.-])(?:\d{1,2}[/-]\d{1,2}[/-](?:20)?\d{2}|20\d{2}-\d{2}-\d{2})(?![\d/-])/;
   return leerTramos(lineas.map((l) => {
     const f = suelta.exec(l.texto)?.[0];
     return f && !RESUMEN.test(plano(l.texto)) ? { ...l, texto: `${f} ${l.texto.replace(f, " ")}` } : l;
-  }), hoy, cuenta);
+  }), hoy, cuenta, alReves);
 }
 
 const enTexto = (f: Date) => `${claveMes(f)}-${String(f.getDate()).padStart(2, "0")}`;
 
-function leerTramos(lineas: Linea[], hoy: Date, cuenta: boolean): Estado {
+function leerTramos(lineas: Linea[], hoy: Date, cuenta: boolean, alReves?: ComprasSon): Estado {
   const textos = lineas.map((l) => plano(l.texto));
   // El titular va en el encabezado, antes del primer movimiento
   const inicio = textos.findIndex((t) => fechaInicial(t, hoy));
   const titulares = textos.slice(0, Math.max(0, inicio)).filter((t) => /^[A-Z ]+$/.test(t)).map((t) => t.split(" ")).filter((t) => t.length >= 2);
   const tramos = separarEstados(lineas, hoy);
-  if (tramos.length < 2) return leerLineas(lineas, hoy, cuenta, titulares, fechaDelEstado(textos, hoy) ?? tramos[0]?.hasta ?? null);
+  if (tramos.length < 2) return leerLineas(lineas, hoy, cuenta, titulares, fechaDelEstado(textos, hoy) ?? tramos[0]?.hasta ?? null, alReves);
 
-  const leidos = tramos.map((t) => ({ ...leerLineas(t.lineas, hoy, cuenta, titulares, t.hasta), hasta: enTexto(t.hasta) })).sort((a, b) => b.hasta.localeCompare(a.hasta));
+  const leidos = tramos.map((t) => ({ ...leerLineas(t.lineas, hoy, cuenta, titulares, t.hasta, alReves), hasta: enTexto(t.hasta) })).sort((a, b) => b.hasta.localeCompare(a.hasta));
   const totales = leidos.flatMap((e) => e.total ?? []);
   const suma = (c: "banco" | "leido") => centimos(totales.reduce((s, t) => s + t[c], 0));
   return {
     consumos: leidos.flatMap((e) => e.consumos.map((c) => ({ ...c, periodo: e.hasta }))),
     ultimos4: leidos.find((e) => e.ultimos4)?.ultimos4 ?? null,
     anioSupuesto: false,
+    signos: (["dudoso", "invertido", "todas"] as const).find((s) => leidos.some((e) => e.signos === s)) ?? "normal",
     total: totales.length ? { banco: suma("banco"), leido: suma("leido"), coincide: totales.every((t) => t.coincide) } : null,
     periodos: leidos.flatMap((e) => e.periodos),
   };
 }
 
-function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: string[][], corte: Date | null): Estado {
+function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: string[][], corte: Date | null, alReves?: ComprasSon): Estado {
   const referencia = corte ?? hoy;
   let anioSupuesto = false;
   const consumos: Consumo[] = [];
@@ -374,10 +400,31 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
       Descripcion,
       Monto: centimos(Math.abs(monto)),
       Moneda: dolares ? "USD" : "PEN",
-      tipo: monto < 0 || aFavor || columna === "abono" || ABONO.test(Descripcion) ? "abono" : CARGO.test(Descripcion) ? "cargo" : "compra",
+      tipo: monto < 0 || aFavor || columna === "abono" || ABONO.test(Descripcion) || (!cuenta && esPagoTarjeta(Descripcion)) ? "abono" : CARGO.test(Descripcion) ? "cargo" : "compra",
       cuota: leerCuota(Descripcion),
       ...(Hora && Hora !== "00:00" ? { Hora } : {}), // a las 0:00 el banco solo puso el dia
     });
+  }
+  let orden: Signos = "normal";
+  if (!cuenta) {
+    const esAbono = (c: Consumo) => ABONO.test(c.Descripcion) || esPagoTarjeta(c.Descripcion);
+    const porSigno = consumos.flatMap((c, i) => (signos[i].columna === "cargo" || signos[i].columna === "abono" ? [] : [{ c, menos: signos[i].menos, pago: esAbono(c), Fecha: c.Fecha }]));
+    orden = alReves === undefined ? decidirSignos(porSigno) : alReves === "todas" ? "todas" : alReves ? "invertido" : "normal";
+    // Un pago sigue siendo un pago, venga con el signo que venga
+    if (orden === "invertido" || orden === "todas") {
+      const compras = porSigno.filter((f) => f.menos && !f.pago);
+      const ultima = compras.reduce((m, f) => (f.Fecha > m ? f.Fecha : m), "");
+      for (const { c, menos, pago } of porSigno) {
+        if (pago) continue;
+        // En positivo y mas reciente que todo lo procesado: aun no la procesa el banco. Si repite una compra, es su devolucion
+        const reciente = !menos && c.Fecha >= ultima && !compras.some((f) => f.c.Monto === c.Monto && comercio(f.c.Descripcion) === comercio(c.Descripcion));
+        if (!menos && orden === "invertido" && (alReves !== undefined || !reciente)) c.tipo = "abono";
+        else {
+          c.tipo = CARGO.test(c.Descripcion) ? "cargo" : "compra";
+          if (!menos && reciente) c.porProcesar = true;
+        }
+      }
+    }
   }
   let totalCuenta: ReturnType<typeof comprobar> = null;
   if (cuenta) {
@@ -410,7 +457,7 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
   const linea = utilizada == null || !corte ? null : { hasta, utilizada, total: total?.banco ?? null, pagos: consumos.filter((c) => c.tipo === "abono" && c.Moneda === "PEN" && /\bPAGO\b/.test(c.Descripcion)).map((c) => c.Monto) };
   return {
     consumos: consumos.map((c) => (c.cuota && c.tipo !== "abono" ? { ...c, Fecha: fechaDeCuota(c.Fecha, fin) } : c)),
-    ultimos4, anioSupuesto, total, periodos: [{ hasta, total, linea }],
+    ultimos4, anioSupuesto, signos: orden, total, periodos: [{ hasta, total, linea }],
   };
 }
 
@@ -523,6 +570,12 @@ function emparejar<M extends Registrado>(consumos: Consumo[], movimientos: M[], 
       pares.set(i, libres.splice(j, 1)[0]); // cada movimiento explica un solo consumo
     });
   }
+  // La compra completa que el estado de cuenta ya cobra por cuotas
+  consumos.forEach((c, i) => {
+    if (c.tipo !== "compra" || c.cuota || c.Moneda !== "PEN" || pares.has(i)) return;
+    const m = cuotaDeCompra(c, libres.filter((x) => !otroMedio(i, x)));
+    if (m) pares.set(i, libres.splice(libres.indexOf(m), 1)[0]);
+  });
   return { pares, libres };
 }
 
@@ -541,7 +594,7 @@ export function cuotaDeCompra<M extends Registrado>(compra: { Fecha: string; Mon
     if (!cuota) return false;
     const [n, de] = cuota.split("/").map(Number);
     const [suma, dias] = [m.Monto * de, enDias(m.Fecha) - enDias(compra.Fecha)];
-    return suma >= compra.Monto * 0.98 && suma <= compra.Monto * 2 && dias >= -3 && dias <= (n + 1) * 31 && palabras(m.Descripcion ?? "").some((p) => suyas.includes(p));
+    return suma >= compra.Monto * 0.98 && suma <= compra.Monto * 2 && dias >= -3 && dias <= (n + 1) * 31 && palabras(m.Descripcion ?? "").some((p) => suyas.some((s) => s === p || (Math.min(s.length, p.length) >= 8 && (s.startsWith(p) || p.startsWith(s))))); // el estado recorta los nombres largos
   });
 }
 
@@ -612,7 +665,7 @@ export function billeteraDelConsumo<B extends Billetera>(descripcion: string, ta
 /** Indices de los consumos que parecen ya registrados. */
 export const yaRegistrados = (consumos: Consumo[], movimientos: Registrado[]): Set<number> => new Set(emparejar(consumos, movimientos).pares.keys());
 
-const COMUNES = new Set(["LIMA", "PERU", "TIENDA", "TIENDAS", "MARKET", "MINIMARKET", "CONSUMO", "COMPRA", "PAGO", "CUOTA", "CARGO", "JUAN", "YAPE", "PLIN", "ABON"]);
+const COMUNES = new Set(["LIMA", "PERU", "TIENDA", "TIENDAS", "MARKET", "MINIMARKET", "CONSUMO", "COMPRA", "PAGO", "CUOTA", "CARGO", "JUAN", "YAPE", "PLIN", "ABON", "BANCA", "MOVIL", "INTERNET", "TARJETA", "CREDITO"]);
 const palabras = (s?: string | null) => comercio(s ?? "").split(" ").filter((p) => p.length >= 4 && !COMUNES.has(p));
 
 /**
@@ -631,11 +684,11 @@ export function porCorregir<M extends Registrado & { TarjetaId?: number | null; 
     return palabras(c.Descripcion).some((p) => suyas.includes(p));
   };
   const res = new Map<number, M>();
-  for (const [i, m] of pares) if (m.TarjetaId !== tarjetaId && mismo(consumos[i], m)) res.set(i, m);
+  for (const [i, m] of pares) if (!esPagoTarjeta(consumos[i].Descripcion) && m.TarjetaId !== tarjetaId && mismo(consumos[i], m)) res.set(i, m);
   const sueltos = libres.filter((m) => (m.TarjetaId ?? tarjetaId) === tarjetaId && !esPagoTarjeta(m.Descripcion));
   const ajeno = deOtroEstado(consumos);
   consumos.forEach((c, i) => {
-    if (c.tipo === "abono" || c.Moneda !== "PEN" || pares.has(i)) return;
+    if (c.tipo === "abono" || c.Moneda !== "PEN" || pares.has(i) || esPagoTarjeta(c.Descripcion)) return; // un pago nunca corrige una compra
     const lejos = (m: M) => Math.abs(enDias(m.Fecha) - enDias(c.Fecha));
     // Con otro monto y fuera de estas fechas es una compra del estado anterior o del siguiente
     const igual = (m: M) => Math.abs(m.Monto - c.Monto) < 0.005;

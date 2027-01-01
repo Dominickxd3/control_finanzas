@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -9,6 +8,7 @@ import {
 import { randomBytes } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import { demasiados, Limite } from '../common/limite';
 import { UsuariosService } from '../usuarios/usuarios.service';
 import { Usuario } from '../usuarios/entities/usuario.entity';
 import type { ClaveInput, LoginInput, RegistroInput } from '@cf/shared';
@@ -30,8 +30,16 @@ const NEGADO = {
   B: 'Su acceso está bloqueado. Consulte con el administrador.',
 } as const;
 
+/** Lo que tarda comprobar una contrasena, tambien si el correo no existe: el tiempo no debe delatarlo. */
+const SIN_CUENTA = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
+const CUARTO = 15 * 60_000;
+
 @Injectable()
 export class AuthService {
+  /** Por cuenta: pocos desde una misma direccion, y mas en total para que nadie pueda dejar fuera al dueño */
+  private readonly intentos = new Limite(6, CUARTO);
+  private readonly intentosTotales = new Limite(40, CUARTO);
+
   constructor(
     private readonly usuariosService: UsuariosService,
     private readonly jwtService: JwtService,
@@ -40,14 +48,19 @@ export class AuthService {
     private readonly events: EventsService,
   ) {}
 
-  /** Pide una cuenta: queda pendiente hasta que la acepten. Lanza 409 si el email ya existe. */
-  async registrar(dto: RegistroInput, origen: Origen): Promise<{ pendiente: boolean }> {
-    const existente = await this.usuariosService.findByEmail(dto.Email);
-    if (existente) {
-      throw new ConflictException('Ya existe una cuenta con ese correo');
-    }
+  private limitar(accion: string, email: string, { ip = '' }: Origen): string {
+    const cuenta = `${accion}|${email.trim().toLowerCase()}`;
+    const clave = `${cuenta}|${ip}`;
+    const espera = this.intentos.gastar(clave) || this.intentosTotales.gastar(cuenta);
+    if (espera) throw demasiados('Demasiados intentos', espera);
+    return clave;
+  }
 
+  /** Pide una cuenta: queda pendiente hasta que la acepten. Si el correo ya tiene una, responde lo mismo y no cambia nada. */
+  async registrar(dto: RegistroInput, origen: Origen): Promise<{ pendiente: boolean }> {
+    this.limitar('registro', dto.Email, origen);
     const passwordHash = await bcrypt.hash(dto.Password, 10);
+    if (await this.usuariosService.findByEmail(dto.Email)) return { pendiente: true };
     return this.solicitar(dto.Nombre, dto.Email, passwordHash, 'C', origen);
   }
 
@@ -61,6 +74,7 @@ export class AuthService {
   /** Google ya confirmo que el correo es suyo. Si no tiene cuenta, la pide. */
   async conGoogle(token: string, origen: Origen): Promise<AuthResponse> {
     const { email, nombre } = await this.google.identidad(token);
+    this.limitar('google', email, origen);
     const sinClave = () => bcrypt.hash(randomBytes(32).toString('base64'), 10);
     let usuario = await this.usuariosService.findByEmail(email);
     if (!usuario) {
@@ -86,8 +100,10 @@ export class AuthService {
 
   /** Login: valida credenciales y devuelve token. */
   async login(dto: LoginInput, origen: Origen): Promise<AuthResponse> {
+    const clave = this.limitar('login', dto.Email, origen); // antes de comprobar: asi tambien cuentan los simultaneos
     const usuario = await this.usuariosService.findByEmail(dto.Email);
     if (!usuario) {
+      await bcrypt.compare(dto.Password, SIN_CUENTA);
       throw new UnauthorizedException('Correo o contraseña incorrectos');
     }
 
@@ -97,6 +113,7 @@ export class AuthService {
       throw new UnauthorizedException('Correo o contraseña incorrectos');
     }
 
+    this.intentos.olvidar(clave);
     return this.entrar(usuario, 'C', origen);
   }
 
@@ -115,11 +132,13 @@ export class AuthService {
 
   /** Pide la actual aunque la sesion este abierta, y cierra las demas. */
   async cambiarClave(usuario: Usuario, { Actual, Nueva }: ClaveInput, origen: Origen): Promise<void> {
+    const clave = this.limitar('clave', usuario.Email, origen);
     const guardado = await this.usuariosService.findByEmail(usuario.Email);
     if (!guardado || !(await bcrypt.compare(Actual, guardado.PasswordHash))) {
       await this.accesos.registrar(usuario.Id, 'CLAVE', 'C', origen);
       throw new BadRequestException('La contraseña actual no es correcta'); // con 401 la web cerraria la sesion
     }
+    this.intentos.olvidar(clave);
     await this.usuariosService.cambiarClave(usuario.Id, await bcrypt.hash(Nueva, 10));
     await this.cerrarSesiones(usuario);
   }

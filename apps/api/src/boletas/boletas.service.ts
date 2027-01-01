@@ -67,7 +67,7 @@ export class BoletasService {
    * Una de cada tipo por mes: si ya existe, la reemplaza. Con FechaIngreso, el neto queda registrado como
    * ingreso en la categoria de su tipo (uno solo, que se corrige junto con la boleta); sin ella, se retira.
    */
-  async guardar(UsuarioId: number, { Tipo = 'M', Mes, Ingresos, Descuentos, FechaIngreso }: BoletaInput): Promise<{ mensaje: string; pendiente?: string }> {
+  async guardar(UsuarioId: number, { Tipo = 'M', Mes, Ingresos, Descuentos, FechaIngreso }: BoletaInput): Promise<{ mensaje: string; pendiente?: boolean }> {
     const clave = claveDe(UsuarioId, Mes, Tipo);
     const Tabla = tabla(Tipo);
     const datos = { Ingresos, Descuentos: JSON.stringify(Descuentos) };
@@ -85,7 +85,7 @@ export class BoletasService {
       })
       .catch((e) => exigirScript(e, script(Tipo)));
     // Sin el script 009 la boleta se guarda igual (el plan ya la usa) y se avisa que falta el ingreso
-    return { mensaje: 'Boleta guardada', ...(FechaIngreso && anterior === undefined ? { pendiente: SCRIPT_INGRESO } : {}) };
+    return { mensaje: 'Boleta guardada', ...(FechaIngreso && anterior === undefined ? { pendiente: true } : {}) };
   }
 
   private async registrar(m: EntityManager, UsuarioId: number, anterior: number | null | undefined, Tipo: TipoBoleta, Mes: string, Monto: number, Fecha: Date): Promise<number> {

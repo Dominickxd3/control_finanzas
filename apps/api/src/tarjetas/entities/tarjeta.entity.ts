@@ -1,3 +1,4 @@
+import type { CierreLeido } from '@cf/shared';
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
@@ -50,6 +51,9 @@ export class Tarjeta {
   /** Los que tuvo antes de renovarla. Tambien aparte: puede faltar 012_numeros_anteriores.sql */
   @Column({ type: 'varchar', length: 100, nullable: true, select: false, insert: false, transformer: listaTransformer })
   NumerosAnteriores?: string[] | null;
+
+  /** No es columna: lo agrega TarjetasService.listar desde EstadosTarjeta (022) */
+  Cierres?: CierreLeido[];
 
   /** Debito: finales de su cuenta de ahorros. Puede faltar 015_cuenta_ahorros.sql */
   @Column({ type: 'varchar', length: 100, nullable: true, select: false, insert: false, transformer: listaTransformer })

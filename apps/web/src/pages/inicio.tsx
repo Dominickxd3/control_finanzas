@@ -332,7 +332,7 @@ export default function Inicio() {
 
             <Panel className="xl:col-span-3" titulo="Wallet" accion={<Enlace to="/tarjetas">Administrar</Enlace>}>
               {tarjetas === null ? (
-                <p className="t-nota text-destructive">No disponible. Ejecute database/002_tarjetas.sql y 004_marca_tarjetas.sql.</p>
+                <p className="t-nota text-destructive">No disponible por ahora. Intente más tarde.</p>
               ) : tarjetas.length === 0 ? (
                 <Vacio texto="Aún no tiene tarjetas." />
               ) : (

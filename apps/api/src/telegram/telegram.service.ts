@@ -8,7 +8,7 @@ import { BuzonService } from '../buzon/buzon.service';
 import type { Categoria } from '../categorias/entities/categoria.entity';
 import { crearPdf } from '@cf/shared/pdf';
 import { CategoriasService } from '../categorias/categorias.service';
-import { exigirScript, faltaColumna } from '../common/columna';
+import { exigirScript, faltaColumna, faltaScript } from '../common/columna';
 import { EventsService } from '../events/events.service';
 import type { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
 import { TarjetasService } from '../tarjetas/tarjetas.service';
@@ -136,7 +136,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
 
   async estado(UsuarioId: number) {
     const chat = await this.chats.findOneBy({ UsuarioId }).catch((e) => { if (faltaColumna(e)) return undefined; throw e; });
-    return { Disponible: this.api.disponible, Bot: this.bot, Conectado: !!chat, Error: chat === undefined ? `Falta ejecutar database/${SCRIPT} en la base de datos` : this.error };
+    return { Disponible: this.api.disponible, Bot: this.bot, Conectado: !!chat, Error: chat === undefined ? faltaScript(SCRIPT).message : this.error };
   }
 
   /** Quien abra este enlace queda conectado a la cuenta: vale una vez y por pocos minutos. */
@@ -669,7 +669,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     const hayGastos = suyos.some((t) => t.categoria.Tipo === 'G');
     if (hayGastos) renglones.push(`💸 Gastó: <b>${formatMoney(r.gastos)}</b>`);
     if (ciclo) {
-      const pago = porPagar(tarjeta!, partes, hoy);
+      const pago = porPagar(tarjeta!, partes, hoy, tarjeta!.Cierres);
       const cuotas = [pago?.proximo, pago?.siguiente].find((x) => x && toDateInputValue(x.cierre) === ciclo.hasta)?.cuotas ?? [];
       if (cuotas.length) renglones.push(`🧩 Cuotas que faltan cargar: <b>${formatMoney(cuotas.reduce((s, c) => s + c.Monto, 0))}</b>`);
       if (!ciclo.abierto) renglones.push('El monto exacto está en su estado de cuenta, en la web.');

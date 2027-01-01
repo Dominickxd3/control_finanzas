@@ -3,6 +3,7 @@ import { motion, MotionConfig } from "motion/react";
 
 import AppShell from "@/components/layout/AppShell";
 import { SonidoAvisos } from "@/components/layout/campana";
+import { Mantenimiento } from "@/components/mantenimiento";
 import { PedirPlan } from "@/components/plan-mensual";
 import { PedirUbicacion } from "@/components/pedir-ubicacion";
 import { Card } from "@/components/ui/card";
@@ -13,6 +14,7 @@ import Reportes from "@/pages/reportes";
 import { RequireAuth } from "@/components/auth/require-auth";
 import { Confirmacion } from "@/components/ui/confirmacion";
 import { useCuadricula } from "@/lib/cuadricula";
+import { useSincronizarEstados } from "@/lib/estados";
 import { useEventos } from "@/lib/events";
 import { RecorridoInicial } from "@/lib/recorrido";
 import AuthLayout from "@/layouts/auth-layout";
@@ -29,6 +31,7 @@ import Transacciones from "@/pages/transacciones";
 function Privado() {
   const { pathname } = useLocation();
   useEventos();
+  useSincronizarEstados();
   useCuadricula();
   useUltimaRuta(pathname);
   const { puede } = usePermisos();
@@ -71,6 +74,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
+      <Mantenimiento />
     </MotionConfig>
   );
 }

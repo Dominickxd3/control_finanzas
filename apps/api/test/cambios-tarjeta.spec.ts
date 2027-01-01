@@ -1,6 +1,7 @@
 /* El banco cambia una tarjeta por otra: datos inventados, sin base. */
 import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
+import { NO_DISPONIBLE } from '../src/common/columna';
 import { TarjetaCambio } from '../src/tarjetas/entities/tarjeta-cambio.entity';
 import { TarjetasService } from '../src/tarjetas/tarjetas.service';
 
@@ -16,7 +17,7 @@ function armar(falta = false) {
     delete: async (e: unknown, w: { Id: number }) => { expect(e).toBe(TarjetaCambio); cambios.splice(cambios.findIndex((c) => c.Id === w.Id), 1); },
   };
   const repo = { find: async (o: { where: { UsuarioId: number } }) => tarjetas.filter((t) => t.UsuarioId === o.where.UsuarioId).map((t) => ({ ...t })), manager: { transaction: (f: (x: typeof m) => unknown) => Promise.resolve(f(m)) } };
-  const servicio = new TarjetasService(...([repo, { find: async () => (falta ? sinTabla() : [...cambios].reverse()) }] as unknown as ConstructorParameters<typeof TarjetasService>));
+  const servicio = new TarjetasService(...([repo, { find: async () => (falta ? sinTabla() : [...cambios].reverse()) }, { find: async () => (falta ? sinTabla() : []) }] as unknown as ConstructorParameters<typeof TarjetasService>));
   return { tarjetas, cambios, servicio };
 }
 const nueva = { Alias: 'PLATINUM', Ultimos4: '9999', Marca: 'VISA' as const, LineaCredito: 5000, DiaCorte: 10, DiaPago: 5, Fecha: '2026-01-15' };
@@ -54,7 +55,7 @@ describe('cambio de tarjeta', () => {
   it('sin el script todo lo demas funciona y dice cual falta', async () => {
     const { tarjetas, servicio } = armar(true);
     expect(await servicio.listar(1)).toHaveLength(2);
-    await expect(servicio.cambiar(1, 1, nueva)).rejects.toThrow('020_cambios_tarjeta.sql');
+    await expect(servicio.cambiar(1, 1, nueva)).rejects.toThrow(NO_DISPONIBLE);
     expect(tarjetas[0].Ultimos4).toBe('1111');
   });
 });

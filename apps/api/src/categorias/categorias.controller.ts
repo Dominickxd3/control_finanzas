@@ -1,5 +1,6 @@
-import { Controller, Get, Param, ParseIntPipe, Post, Query, Body } from '@nestjs/common';
-import { categoriaSchema, type CategoriaInput } from '@cf/shared';
+import { Controller, Get, Param, ParseIntPipe, Post, Query, Body, UseGuards } from '@nestjs/common';
+import { categoriaSchema, tipoSchema, type CategoriaInput } from '@cf/shared';
+import { AdministradorGuard } from '../accesos/administrador.guard';
 import { ZodPipe } from '../common/pipes/zod.pipe';
 import { CategoriasService } from './categorias.service';
 
@@ -16,7 +17,7 @@ export class CategoriasController {
   constructor(private readonly categoriasService: CategoriasService) {}
 
   @Get()
-  listar(@Query('tipo') tipo?: 'I' | 'G') {
+  listar(@Query('tipo', new ZodPipe(tipoSchema.optional())) tipo?: 'I' | 'G') {
     return this.categoriasService.listar(tipo);
   }
 
@@ -25,7 +26,9 @@ export class CategoriasController {
     return this.categoriasService.obtener(id);
   }
 
+  /** El catalogo es de todos: solo lo cambia un administrador */
   @Post()
+  @UseGuards(AdministradorGuard)
   crear(@Body(new ZodPipe(categoriaSchema)) dto: CategoriaInput) {
     return this.categoriasService.crear(dto);
   }

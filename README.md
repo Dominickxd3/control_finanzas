@@ -18,7 +18,7 @@ Node.js 22.22 o superior y el archivo `.env` en la raiz (`DB_*`, `JWT_SECRET`, `
 
 ## Base de datos
 
-Ejecutar en orden los scripts de `database` que falten: `schema.sql`, `002`, `004`, `005`, `006`, `007`, `008`, `009`, `010`, `011`, `012`, `013`, `014`, `015`, `016`, `017`, `018`, `019` y `020`. `003` es opcional.
+Ejecutar en orden los scripts de `database` que falten: `schema.sql`, `002`, `004`, `005`, `006`, `007`, `008`, `009`, `010`, `011`, `012`, `013`, `014`, `015`, `016`, `017`, `018`, `019`, `020` y `022`. `003` es opcional.
 `007_neto_y_tarjeta.sql` agrega los descuentos del sueldo, el ingreso de un solo mes y la tarjeta de cada gasto.
 `008_boletas.sql` crea el historial de boletas. Los PDF se leen en el navegador: no se envian ni se guardan.
 `009_boleta_ingreso.sql` une cada boleta con el ingreso de Sueldo que registra.
@@ -28,6 +28,7 @@ administrador: la cuenta mas antigua o la del correo que se escriba en `@Correo`
 `012_numeros_anteriores.sql` permite que una tarjeta renovada recuerde sus numeros anteriores para reconocer estados de cuenta antiguos.
 `018_hora.sql` guarda la hora de cada pago, cuando la dan los correos o el reporte de Yape.
 `020_cambios_tarjeta.sql` guarda que tarjeta era antes cuando el banco la cambia por otra.
+`022_estados_tarjeta.sql` guarda los cierres, los totales y los pagos leidos de los estados de cuenta, para verlos igual en cualquier equipo. Sin el, quedan solo en el navegador donde se importaron.
 `017_motivo.sql` guarda en que se gasto cada pago, aparte del nombre de quien lo recibio.
 `015_cuenta_ahorros.sql` guarda los ultimos digitos de la cuenta de ahorros de cada tarjeta de debito.
 `013_gratificacion_cts.sql` guarda las boletas de gratificacion y CTS, y agrega esas dos categorias de ingreso.
@@ -58,6 +59,17 @@ APP_URL=            # opcional: direccion de la app para el boton del correo
 
 Con Gmail, `SMTP_PASSWORD` es una contrasena de aplicacion, no la de la cuenta. La API revisa cada hora, de 8:00 a 21:59,
 y solo mientras esta encendida.
+
+## Seguridad
+
+- `JWT_SECRET` es obligatorio (16 caracteres o mas): sin el, la API no arranca.
+- La API debe entrar a la base con su propio usuario y no con `sa`: `database/021_usuario_app.sql`.
+- `DB_ENCRYPT=true` cifra la conexion a la base. SQL Server 2014 necesita antes el Service Pack 3; sin el, no conecta.
+- Limites en `apps/api/src/app.setup.ts` (por IP), `jwt-auth.guard.ts` (por usuario) y `auth.service.ts` (intentos por cuenta). Son en memoria: se reinician con la API.
+- Los errores tecnicos (scripts o variables que faltan) salen en el registro de la API, nunca en pantalla.
+- Publicada (`NODE_ENV=production`), la API solo atiende al propio equipo y CORS solo acepta `APP_URL`.
+- IIS: copiar `iis/web.config` junto a `apps/web/dist`. Entrega las pantallas y manda solo `/api` a la API; si esta detenida, se ve la pagina de mantenimiento.
+  Despues de cada version hay que volver a copiar `apps/web/dist`.
 
 ## Comandos
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { billeteraDelConsumo, coincidencias, conOtroMedio, cuotaDeCompra, importadosDe, leerBoleta, leerEstado, porCorregir, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
+import { billeteraDelConsumo, coincidencias, conOtroMedio, cuotaDeCompra, importadosDe, leerBoleta, leerEstado, lineasDeTabla, porCorregir, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
+import { esPagoTarjeta } from "./neto.js";
 
 const hoy = new Date(2026, 11, 29);
 /** "texto@x" separados por | ; sin @ es una sola pieza */
@@ -240,4 +241,72 @@ it("reconoce la compra que ya entro por sus cuotas", () => {
   expect(con("DEMOMARKET 01/06", 100, "2026-03-10")).toBeDefined();
   expect(con("DEMOMARKET 03/06", 108.5, "2026-05-10")).toBeDefined(); // con intereses
   for (const [d, m, f] of [["DEMOMARKET", 100, "2026-03-10"], ["OTROLUGAR 01/06", 100, "2026-03-10"], ["DEMOMARKET 01/06", 50, "2026-03-10"], ["DEMOMARKET 01/06", 100, "2026-09-10"], ["DEMOMARKET 02/06", 100, "2026-02-10"], ["TIENDAS LIMA 01/06", 100, "2026-03-10"]] as const) expect(con(d, m, f), d).toBeUndefined();
+});
+
+/** Excel del banco: [fecha, descripcion, monto] */
+const excel = (...filas: [string, string, number][]) => lineasDeTabla([["Fecha", "Descripción", "Monto"], ...filas]);
+describe("signos del Excel de una tarjeta de credito", () => {
+  const tipos = (e: ReturnType<typeof leerEstado>) => e.consumos.map((c) => `${c.Descripcion} ${c.tipo}`);
+  it("compras en negativo y pagos en positivo", () => {
+    const e = leerEstado(excel(["28/12/2026", "PAGO BANCA MOVIL", 1000], ["27/12/2026", "BODEGA LUNA", -20], ["26/12/2026", "COMISION MENSUAL", -5], ["25/12/2026", "TIENDA SOL", 30]), hoy);
+    expect(e.signos).toBe("invertido");
+    expect(tipos(e)).toEqual(["PAGO BANCA MOVIL abono", "BODEGA LUNA compra", "COMISION MENSUAL cargo", "TIENDA SOL abono"]);
+    expect(e.consumos[1].Monto).toBe(20);
+  });
+  it("compras en positivo y pagos en negativo, con una devolucion", () => {
+    const e = leerEstado(excel(["28/12/2026", "PAGO BANCA MOVIL", -1000], ["27/12/2026", "BODEGA LUNA", 20], ["26/12/2026", "TIENDA SOL", -30]), hoy);
+    expect([e.signos, ...tipos(e)]).toEqual(["normal", "PAGO BANCA MOVIL abono", "BODEGA LUNA compra", "TIENDA SOL abono"]);
+  });
+  it("si no alcanza para saberlo pregunta, y respeta lo que diga la persona", () => {
+    const filas = excel(["27/12/2026", "BODEGA LUNA", 20], ["26/12/2026", "TIENDA SOL", -30]);
+    expect(leerEstado(filas, hoy).signos).toBe("dudoso");
+    expect(tipos(leerEstado(filas, hoy, false, true))).toEqual(["BODEGA LUNA abono", "TIENDA SOL compra"]);
+    expect(leerEstado(filas, hoy, false, false)).toMatchObject({ signos: "normal", consumos: [{ tipo: "compra" }, { tipo: "abono" }] });
+  });
+  it("lo ultimo en positivo es una compra por procesar, no una devolucion", () => {
+    const filas: [string, string, number][] = [["29/12/2026", "FONDA ROSA", 10], ["28/12/2026", "PAGO BANCA MOVIL", 1000], ["23/12/2026", "TIENDA SOL", 41.5], ["23/12/2026", "BODEGA LUNA", -20], ["22/12/2026", "TIENDA MAR", -30], ["21/12/2026", "TIENDA SOL", 15]];
+    const e = leerEstado(excel(...filas), hoy);
+    expect([e.signos, ...tipos(e)]).toEqual(["invertido", "FONDA ROSA compra", "PAGO BANCA MOVIL abono", "TIENDA SOL compra", "BODEGA LUNA compra", "TIENDA MAR compra", "TIENDA SOL abono"]);
+    expect(e.consumos.map((c) => !!c.porProcesar)).toEqual([true, false, true, false, false, false]);
+    // Aunque haya mas por procesar que procesadas
+    const pocas = leerEstado(excel(...filas.slice(0, 4)), hoy);
+    expect(pocas.consumos.map((c) => c.tipo)).toEqual(["compra", "abono", "compra", "compra"]);
+  });
+  it("lo positivo que repite una compra es su devolucion", () => {
+    const e = leerEstado(excel(["28/12/2026", "PAGO BANCA MOVIL", 1000], ["27/12/2026", "BODEGA LUNA", 20], ["26/12/2026", "BODEGA LUNA", -20]), hoy);
+    expect(e.consumos.map((c) => c.tipo)).toEqual(["abono", "abono", "compra"]);
+  });
+  it("sin pagos que lo aclaren, pregunta; y acepta que todas sean compras", () => {
+    const filas = excel(["29/12/2026", "FONDA ROSA", 10], ["28/12/2026", "TIENDA SOL", 5], ["27/12/2026", "KIOSKO UNO", 7], ["23/12/2026", "BODEGA LUNA", -20], ["22/12/2026", "TIENDA MAR", -30]);
+    expect(leerEstado(filas, hoy).signos).toBe("dudoso");
+    expect(new Set(leerEstado(filas, hoy, false, "todas").consumos.map((c) => c.tipo))).toEqual(new Set(["compra"]));
+  });
+  it("la compra completa ya esta si el estado la cobra por cuotas", () => {
+    const cuota = { Id: 1, Fecha: "2026-12-20", Monto: 23.83, Descripcion: "MP*TELEFONOSU 01/06", TarjetaId: 1, categoria: { Tipo: "G" } };
+    const { consumos } = leerEstado(excel(["20/12/2026", "MP*TELEFONOSUR LIMA PE", 143]), hoy);
+    expect(coincidencias(consumos, [cuota]).get(0)).toBe(cuota);
+    expect(porCorregir(consumos, [cuota], 1).size).toBe(0);
+  });
+  it("en una cuenta de ahorros no cambia nada", () => {
+    expect(leerEstado(excel(["27/12/2026", "BODEGA LUNA", -20], ["26/12/2026", "TIENDA SOL", -30]), hoy, true)).toMatchObject({ signos: "normal", consumos: [{ tipo: "compra" }, { tipo: "compra" }] });
+  });
+});
+
+describe("un pago de tarjeta no es una compra", () => {
+  const compra = { Id: 1, Fecha: "2026-12-01", Monto: 28.75, Descripcion: "OPERADOR APP MOVIL LIMA", TarjetaId: 1, categoria: { Tipo: "G" } };
+  it("nunca corrige una compra parecida, aunque llegue mal leido", () => {
+    for (const tipo of ["abono", "compra"] as const)
+      expect(porCorregir([{ Fecha: "2026-11-30", Descripcion: "PAGO BANCA MOVIL", Monto: 1000, Moneda: "PEN", tipo, cuota: null }], [{ ...compra, Fecha: "2026-11-30" }], 1).size).toBe(0);
+  });
+  it("el pago dirigido a cuotas tambien es un pago", () => {
+    const e = leerEstado(excel(["31/12/2026", "TIENDA SOL", -14.9], ["28/12/2026", "PAGO DIRIG. BM  000001", 800]), hoy);
+    expect(e.consumos.map((c) => [c.tipo, esPagoTarjeta(c.Descripcion)])).toEqual([["compra", false], ["abono", true]]);
+  });
+  it("sin signo tambien es un pago", () => {
+    expect(leerEstado(excel(["28/12/2026", "PAGO BANCA MOVIL", 1000], ["27/12/2026", "BODEGA LUNA", 20]), hoy).consumos.map((c) => c.tipo)).toEqual(["abono", "compra"]);
+  });
+  it("dos comercios que solo comparten «MOVIL» son distintos", () => {
+    const c = [{ Fecha: "2026-12-01", Descripcion: "RECARGA MOVIL SUR", Monto: 10, Moneda: "PEN" as const, tipo: "compra" as const, cuota: null }];
+    expect(porCorregir(c, [compra], 1).size).toBe(0);
+  });
 });

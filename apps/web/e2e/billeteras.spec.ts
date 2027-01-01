@@ -62,14 +62,15 @@ test("billeteras: saldo, recarga y tarjeta vinculada", async ({ page }) => {
 });
 
 test("billeteras: se agregan y editan sin pedir numeros", async ({ page }) => {
-  const enviados = await preparar(page);
+  const enviados = await preparar(page, { tarjetas: [...TARJETAS, { ...base, Id: 6, Banco: "BCP", Alias: "CUENTA SUELDO", Tipo: "D", Ultimos4: "4321", Marca: "VISA" }] });
   await page.goto("/tarjetas?tarjeta=2");
   const ventana = page.getByRole("dialog");
   await page.getByRole("button", { name: "Agregar billetera" }).click();
   await ventana.getByLabel("Billetera", { exact: true }).click();
   await page.screenshot({ path: "test-results/billetera-lista.png" });
   await page.getByRole("option", { name: "Plin" }).click();
-  await ventana.getByLabel("¿De dónde sale el dinero?").selectOption("1");
+  await expect(ventana.getByRole("radio")).toHaveCount(2); // su saldo y la de debito: nunca una de credito
+  await ventana.getByRole("radio", { name: /4321/ }).check();
   await expect(ventana.getByLabel(/Saldo de hoy/)).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(400);
@@ -78,13 +79,14 @@ test("billeteras: se agregan y editan sin pedir numeros", async ({ page }) => {
   await expect(page.getByText("Billetera agregada")).toBeVisible();
 
   // Se escribe el saldo de hoy y se guarda lo puesto en total: 100 + 25.50 ya gastados
+  await page.setViewportSize({ width: 1280, height: 800 }); // en celular la barra de abajo tapa el boton si no se desplaza
   await page.getByRole("button", { name: /^Editar/ }).first().click();
   await expect(ventana.getByLabel(/Saldo de hoy/)).toHaveValue("174.5");
   await ventana.getByLabel(/Saldo de hoy/).fill("100");
   await ventana.getByRole("button", { name: "Guardar" }).click();
   await expect(page.getByText("Billetera actualizada")).toBeVisible();
   expect(enviados).toEqual([
-    ["POST", "tarjetas", { Banco: "Plin", Alias: "PLIN", Tipo: "B", Moneda: "PEN", VinculadaId: 1 }],
+    ["POST", "tarjetas", { Banco: "Plin", Alias: "PLIN", Tipo: "B", Moneda: "PEN", VinculadaId: 6 }],
     ["PUT", "tarjetas/2", { Banco: "Yape", Alias: "YAPE", Tipo: "B", Moneda: "PEN", Fondos: 125.5 }],
   ]);
 });
@@ -198,6 +200,7 @@ test("importar: el Excel de Yape y el estado de la cuenta no cuentan dos veces e
     [t("TE PAGÓ"), t("Ana Ruiz"), t("Usuario Demo"), { value: 30, type: Number }, null, t(`${fecha} 19:00:00`)],
   ]).toBuffer();
   await dialogo.getByLabel("Elegir archivo PDF o Excel").setInputFiles({ name: "yape.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: excel });
+  await dialogo.getByRole("button", { name: /^Mostrar todo/ }).click();
   await expect(fila("FONDA ROSA")).toContainText("Ya registrado");
   await expect(fila("ANA RUIZ")).toContainText("Dinero recibido");
   await expect(dialogo.getByText("en 1 de 3")).toBeVisible();
@@ -212,6 +215,7 @@ test("importar: el Excel de Yape y el estado de la cuenta no cuentan dos veces e
   await dialogo.getByLabel("Elegir archivo PDF o Excel").setInputFiles({ name: "bcp.csv", mimeType: "text/csv", buffer: Buffer.from([
     "Fecha,Descripción,Monto", `${fecha},YAPE FONDA ROSA,-25.50`, `${fecha},YAPE BODEGA SOL,-9.00`, `${fecha},RECARGA BIM,-50.00`, `${fecha},WONG LIMA,-31.00`, `${fecha},SUELDO,"1,500.00"`,
   ].join("\n")) });
+  await dialogo.getByRole("button", { name: /^Mostrar todo/ }).click();
   await expect(fila("FONDA ROSA")).toContainText("Ya registrado con Yape");
   await expect(fila("BODEGA SOL")).toContainText("Pagado con Yape");
   await expect(fila("RECARGA BIM")).toContainText("no es un gasto");
@@ -273,6 +277,7 @@ test("importar: un PDF del banco con varios meses se revisa por estado", async (
   await page.screenshot({ path: "test-results/importar-varios-390.png" });
   await dialogo.getByLabel(/^Categoría de PAGO YAPE A/).selectOption("2");
   await dialogo.getByLabel("Estado de cuenta que está viendo").selectOption("2025-02-28");
+  await dialogo.getByRole("button", { name: /^Mostrar todo/ }).click();
   await expect(fila("PAG.T.PROP.VISA.BM")).toContainText("Pago de tarjeta");
   await dialogo.getByRole("button", { name: "No registrar este estado" }).click();
   await expect(dialogo.getByText("en 1 de 5")).toBeVisible();
@@ -281,4 +286,64 @@ test("importar: un PDF del banco con varios meses se revisa por estado", async (
   await dialogo.getByRole("button", { name: "Registrar gastos" }).click();
   await expect(dialogo).toBeHidden();
   expect(enviados).toEqual([["POST", "transacciones/importar", { TarjetaId: 6, Movimientos: [{ CategoriaId: 2, Monto: 12, Fecha: "2025-03-05", Descripcion: "PAGO YAPE A 191001", TarjetaId: 2 }] }]]);
+});
+
+test("agregar tarjeta: se arma en vivo con el banco, el alias y los 4 digitos", async ({ page }) => {
+  await preparar(page);
+  await page.goto("/tarjetas");
+  await page.getByRole("button", { name: "Agregar tarjeta" }).click();
+  const ventana = page.getByRole("dialog");
+  await expect(ventana).toContainText("Escoja su banco y aquí verá su tarjeta");
+  await ventana.getByLabel("Banco").click();
+  await page.getByRole("option", { name: "BCP", exact: true }).click();
+  const vista = ventana.getByRole("img", { name: /^Así se verá/ });
+  await expect(vista).toBeVisible();
+  await ventana.getByLabel("Alias").click();
+  await page.getByRole("option", { name: /light/i }).first().click();
+  await expect(vista).toContainText(/light/i);
+  await ventana.getByLabel("Últimos 4 dígitos").pressSequentially("4a3");
+  await expect(vista).toContainText("•••• 43••");
+  await ventana.getByLabel("Últimos 4 dígitos").pressSequentially("21");
+  await expect(vista).toContainText("•••• 4321");
+  for (const [ancho, alto] of [[320, 640], [375, 812], [1280, 800]]) {
+    await page.setViewportSize({ width: ancho, height: alto });
+    await page.waitForTimeout(350);
+    expect(await ventana.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/tarjeta-viva-${ancho}.png` });
+  }
+});
+
+test("desde la billetera se agrega la de debito y se vuelve con ella elegida", async ({ page }) => {
+  const debito = { ...base, Id: 6, Banco: "BCP", Alias: "CLASICA", Tipo: "D", Ultimos4: "4321", Marca: "VISA" };
+  const nueva = { ...base, Id: 7, Banco: "BCP", Alias: "DIGITAL", Tipo: "D", Ultimos4: "8765" };
+  let lista: object[] = [...TARJETAS, debito, billetera(8, "Yape", { Alias: "CASA", VinculadaId: 6 })];
+  await preparar(page);
+  await page.route("**/api/tarjetas", (r) => {
+    if (r.request().method() === "GET") return r.fulfill({ json: lista });
+    expect(r.request().postDataJSON()).toMatchObject({ Tipo: "D", Ultimos4: "8765" });
+    lista = [...lista, nueva];
+    return r.fulfill({ status: 201, json: nueva });
+  });
+  await page.goto("/tarjetas?tarjeta=2");
+  const ventana = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Agregar billetera" }).click();
+  await ventana.getByLabel("Billetera", { exact: true }).fill("Plin");
+  await expect(ventana.getByText("En uso con Yape")).toBeVisible();
+  await expect(ventana.getByRole("radio", { name: /4321/ })).toBeDisabled(); // se ve, pero no se elige
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: "test-results/billetera-debito-375.png" });
+  await ventana.getByRole("button", { name: "Agregar tarjeta de débito" }).click();
+  await expect(ventana.getByLabel("Tipo")).toHaveValue("D");
+  await ventana.getByLabel("Banco").fill("BCP");
+  await ventana.getByLabel("Alias").fill("Digital");
+  await ventana.getByLabel("Últimos 4 dígitos").fill("8765");
+  await ventana.getByRole("button", { name: "Agregar tarjeta", exact: true }).click();
+  await expect(ventana.getByRole("heading", { name: "Agregar billetera" })).toBeVisible();
+  await expect(ventana.getByLabel("Billetera", { exact: true })).toHaveValue("Plin"); // no se pierde lo escrito
+  await expect(ventana.getByRole("radio", { name: /8765/ })).toBeChecked();
+  // Cancelar la tarjeta tambien vuelve
+  await ventana.getByRole("button", { name: "Agregar tarjeta de débito" }).click();
+  await ventana.getByRole("button", { name: "Cancelar" }).click();
+  await expect(ventana.getByLabel("Billetera", { exact: true })).toHaveValue("Plin");
 });

@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { motion } from "motion/react";
 import { DibujoTarjeta } from "@/components/tarjetas/dibujo";
 import { aliasSinBanco, disenoTarjeta } from "@/lib/bancos";
 import { billeteraDe } from "@/lib/billeteras";
@@ -48,6 +49,22 @@ export function MiniTarjeta({ t }: { t: Tarjeta }) {
         ? <img src={billetera.logo} alt="" className="absolute inset-0 m-auto h-[82%] w-[82%] object-contain" />
         : <span className="absolute top-0 left-0 block aspect-[1.586] w-72 origin-top-left scale-(--s)"><CaraTarjeta t={t} /></span>}
     </span>
+  );
+}
+
+/** Como se vera en el Wallet mientras se llena el formulario. Sin banco, el lugar que ocupara. */
+export function VistaTarjeta({ t }: { t: Tarjeta }) {
+  const caja = "relative aspect-[1.586] w-full max-w-72 overflow-hidden rounded-2xl";
+  if (!t.Banco.trim()) return <div className={cn(caja, "flex items-center justify-center border border-dashed border-border bg-muted/40 px-6 text-center text-sm text-muted-foreground")}>Escoja su banco y aquí verá su tarjeta</div>;
+  const fondo = fondoTarjeta(t);
+  const escritos = (t.Ultimos4 ?? "").padEnd(4, "•");
+  return (
+    <div role="img" aria-label={`Así se verá: ${t.Banco} ${t.Alias}${t.Ultimos4 ? `, •• ${t.Ultimos4}` : ""}`} className={cn(caja, "shadow-lg ring-1 ring-foreground/10")}>
+      {/* Solo cambia con suavidad al cambiar de diseño, no con cada tecla */}
+      <motion.div key={fondo} aria-hidden="true" initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.2 }} className="absolute inset-0" style={{ background: fondo }}>
+        <CaraTarjeta t={{ ...t, Ultimos4: escritos }} />
+      </motion.div>
+    </div>
   );
 }
 

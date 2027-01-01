@@ -9,6 +9,7 @@ import { EventsModule } from '../events/events.module';
 import { GoogleService } from './google.service';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
+import { secretoJwt } from './secreto';
 import { JwtStrategy } from './jwt.strategy';
 
 /* ============================================================================
@@ -29,7 +30,7 @@ import { JwtStrategy } from './jwt.strategy';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET', 'dev-secret-inseguro'),
+        secret: secretoJwt(config),
         signOptions: { expiresIn: '7d' },
       }),
     }),

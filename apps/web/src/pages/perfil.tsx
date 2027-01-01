@@ -122,7 +122,7 @@ function PlanCard() {
           <div className="min-w-0">
             <h2 className="text-base font-semibold">Plan del mes</h2>
             <p className="text-muted-foreground tabular-nums">
-              {isError ? "No disponible. Ejecute database/005_ingreso_mensual.sql."
+              {isError ? "No disponible por ahora. Intente más tarde."
                 : plan?.Ingreso ? `Recibe ${formatMoney(plan.Ingreso)} · Gasto máximo ${formatMoney(plan.Gasto ?? plan.Ingreso)}`
                 : "Fije cuánto recibe y cuánto quiere gastar al mes."}
             </p>

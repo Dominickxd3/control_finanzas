@@ -21,7 +21,7 @@ export class BoletasController {
   }
 
   @Delete(':mes')
-  eliminar(@CurrentUser() usuario: Usuario, @Param('mes') mes: string, @Query('tipo') tipo = 'M') {
+  eliminar(@CurrentUser() usuario: Usuario, @Param('mes', new ZodPipe(boletaSchema.shape.Mes)) mes: string, @Query('tipo') tipo = 'M') {
     if (tipo !== 'M' && tipo !== 'G' && tipo !== 'C') throw new BadRequestException('Tipo de boleta no válido');
     return this.service.eliminar(usuario.Id, mes, tipo);
   }

@@ -48,7 +48,7 @@ export function PersonaForm({ persona, soyYo, ocupado, onCerrar, onCrear, onCamb
             {!soyYo && (
               <>
                 <div className="sm:col-span-2">
-                  <Campo id="Password" etiqueta={u ? "Nueva contraseña (opcional)" : "Contraseña"} type="password" autoComplete="new-password" required={!u} minLength={6} maxLength={200} />
+                  <Campo id="Password" etiqueta={u ? "Nueva contraseña (opcional)" : "Contraseña"} type="password" autoComplete="new-password" required={!u} minLength={8} maxLength={200} />
                   <p className="mt-1.5 text-xs text-muted-foreground">{u ? "Si la cambia, se cierran sus sesiones abiertas." : "Mínimo 6 caracteres. Désela usted a la persona."}</p>
                 </div>
                 <fieldset className="sm:col-span-2">

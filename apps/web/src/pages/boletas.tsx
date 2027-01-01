@@ -231,10 +231,10 @@ function BoletaDialog({ borrador, guardadas, onCerrar }: { borrador: Borrador | 
     if (!datos) return;
     setGuardando(true);
     try {
-      const { pendiente } = await apiRequest<{ pendiente?: string }>("/boletas", { method: "PUT", body: datos, token });
+      const { pendiente } = await apiRequest<{ pendiente?: boolean }>("/boletas", { method: "PUT", body: datos, token });
       // Si al editar cambio el mes o el tipo, la anterior ya no corresponde
       if (cambioClave) await apiRequest(rutaDe(borrador as Boleta), { method: "DELETE", token });
-      if (pendiente) toast.warning(`Boleta guardada: "Le queda" ya usa ${formatMoney(neto)}. Para registrar también el ingreso, ejecute database/${pendiente}.`, { duration: 10000 });
+      if (pendiente) toast.warning(`Boleta guardada: "Le queda" ya usa ${formatMoney(neto)}. El ingreso no se pudo registrar: anótelo en Transacciones.`, { duration: 10000 });
       else toast.success(registrar ? `Boleta guardada y ${formatMoney(neto)} registrados como ingreso` : "Boleta guardada", { description: nombreBoleta({ Tipo: tipo, Mes: mes }) });
       onCerrar();
     } catch (err) {

@@ -6,7 +6,7 @@ import { simpleParser } from 'mailparser';
 import { Between, IsNull, Like, Not, Repository } from 'typeorm';
 import { billeteraYape, coincidencias, conOtroMedio, cuotaDeCompra, esOtroEnvio, leerAvisoBcp, leerAvisoYape, sugerirCategoria, tarjetaDeCuenta, tarjetaDeNumero, toDateInputValue, YAPE, type PagoAnotado, type PagoTarjetaInput } from '@cf/shared';
 import { CategoriasService } from '../categorias/categorias.service';
-import { faltaColumna } from '../common/columna';
+import { exigirScript, faltaColumna, faltaScript, NO_DISPONIBLE } from '../common/columna';
 import { diaLocal } from '../common/fecha';
 import { EventsService } from '../events/events.service';
 import { TarjetasService } from '../tarjetas/tarjetas.service';
@@ -37,7 +37,7 @@ const CON_HORA = { Id: true, UsuarioId: true, Tipo: true, Fecha: true, Hora: tru
 const SIN_HORA = { ...CON_HORA, MensajeId: true, Hora: false } as const;
 /** Los pagos que anota la persona van en la misma tabla que los del banco. Un correo nunca empieza asi: su clave es un SHA-256 */
 const MANUAL = 'manual-';
-const FALTA_016 = 'Falta ejecutar database/016_movimientos_correo.sql en la base de datos';
+const SCRIPT = '016_movimientos_correo.sql';
 const mensaje = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Correos antiguos que la persona reenvio adjuntos, y que salio de compararlos con lo que ya tenia */
@@ -104,7 +104,7 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
       return this.movimientos.find({ ...suyos, select: SIN_HORA }); // sin 018 va sin la hora
     }).catch((e): MovimientoCorreo[] => {
       if (!faltaColumna(e)) throw e;
-      error = FALTA_016;
+      error = faltaScript(SCRIPT).message;
       return []; // el Wallet funciona igual sin esta tabla
     });
     return {
@@ -127,7 +127,7 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
     if (CuentaId && !suyas.some((t) => t.Id === CuentaId && t.Tipo === 'D')) throw new NotFoundException('Cuenta no encontrada');
     const MensajeId = (MANUAL + randomBytes(32).toString('hex')).slice(0, 64);
     const nuevo = await this.movimientos.insert({ UsuarioId, MensajeId, Tipo: 'T', Fecha, Monto, Detalle: `${CuentaId ?? 0}>${TarjetaId}` }).catch((e) => {
-      throw faltaColumna(e) ? new ServiceUnavailableException(FALTA_016) : e;
+      return exigirScript(e, SCRIPT);
     });
     this.events.emitir(UsuarioId, 'buzon');
     return { mensaje: 'Pago anotado', Id: nuevo?.identifiers?.[0]?.Id as number | undefined };
@@ -142,7 +142,7 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   async leerAhora(usuarioId: number) {
-    if (!this.lector.buzon) throw new ServiceUnavailableException('Falta conectar el correo de la app (BUZON_* en .env)');
+    if (!this.lector.buzon) throw new ServiceUnavailableException(NO_DISPONIBLE);
     await this.leer();
     return this.estado(usuarioId);
   }
@@ -151,10 +151,10 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
   leer(): Promise<void> {
     return (this.enCurso ??= this.lector.recorrer(this.vistos, (m) => this.anotar(m), (m) => this.deSuDueno(m)).then(() => this.registrarCompras()).then(() => this.guardarHoras()).then(
       () => { this.error = null; this.ultima = new Date(); },
-      (e: { authenticationFailed?: boolean }) => {
+      (e: unknown) => {
         // El detalle queda en el servidor: puede nombrar el buzon
         this.log.error(`No se pudo leer el buzon: ${mensaje(e)}`);
-        this.error = faltaColumna(e) ? FALTA_016 : e?.authenticationFailed ? 'El correo de la app no aceptó la contraseña de aplicación' : 'No se pudo leer el correo de la app';
+        this.error = faltaColumna(e) ? faltaScript(SCRIPT).message : 'No se pudo leer el correo de la app. Se intentará otra vez.';
       },
     ).finally(() => { this.enCurso = null; }));
   }

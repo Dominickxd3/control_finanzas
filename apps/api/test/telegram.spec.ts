@@ -1,7 +1,7 @@
 /* Bot de Telegram: mensajes inventados, sin conectarse a Telegram ni a la base. */
 import 'reflect-metadata';
 import { NotFoundException } from '@nestjs/common';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, onTestFinished } from 'vitest';
 import { conBilleteras, porPagar, toDateInputValue } from '@cf/shared';
 import { cicloDe, leerAnotacion, leerFecha, leerPago, leerPeriodo, separar } from '../src/telegram/mensajes';
 import { ErrorTelegram } from '../src/telegram/telegram.api';
@@ -265,6 +265,8 @@ describe('bot de Telegram', () => {
     expect(await escribir(100, 'me equivoqué')).toContain('¿Cuál quiere corregir?');
   });
   it('reporte de cada tarjeta, escrito y en PDF, una tras otra', async () => {
+    vi.useFakeTimers({ now: ahora, toFake: ['Date'] }); // los botones usan la fecha de hoy
+    onTestFinished(() => void vi.useRealTimers());
     const { enviados, escribir, tocar } = montar();
     await escribir(100, 'gasté 15 en almuerzo con yape');
     await escribir(100, 'gasté 8 en taxi con dorada');

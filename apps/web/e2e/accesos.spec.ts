@@ -1,6 +1,6 @@
 /* Conexion, borradores, reportes, Google y control de accesos, con la API simulada. */
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 const hoy = new Date().toLocaleDateString("sv-SE");
 const categorias = [{ Id: 1, Nombre: "Sueldo", Tipo: "I", Icono: null, Color: "#16734b" }, { Id: 2, Nombre: "Alimentacion", Tipo: "G", Icono: null, Color: "#1e3a8a" }];
@@ -40,21 +40,46 @@ const sinDesborde = async (page: Page, nombre: string) => {
   }
 };
 
-test("al perder la conexion avisa; al volver, reconecta y trae lo nuevo", async ({ page }) => {
-  let caido = false;
+test("con el servicio detenido se ve la pagina en mantenimiento; al volver se abre sola con lo nuevo", async ({ page }) => {
   await preparar(page);
-  await page.route("**/api/transacciones", (r) => (caido ? r.abort() : r.fulfill({ json: [tx(1, 0, 2000, "Sueldo")] })));
-  await page.route("**/api/events", (r) => (caido ? r.abort() : r.fulfill({ status: 200, contentType: "text/event-stream", body: "" })));
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [tx(1, 0, 2000, "Sueldo")] }));
   await page.goto("/transacciones");
   await expect(page.getByText("1 movimiento ·")).toBeVisible();
-  caido = true;
-  await expect(page.getByText("Sin conexión con el servidor. Reconectando…")).toBeVisible({ timeout: 15_000 });
-  await page.screenshot({ path: "test-results/conexion-perdida.png" });
+  await page.getByRole("button", { name: "Nueva transacción" }).click();
+  await page.getByLabel("Monto").fill("37.5");
+  const detenido = (r: Route) => r.fulfill({ status: 502, contentType: "text/html", body: "" });
+  await page.route("**/api/**", detenido);
+  const pantalla = page.getByRole("dialog", { name: "Página en mantenimiento" });
+  await expect(pantalla).toBeVisible({ timeout: 20_000 });
+  await expect(pantalla).not.toContainText("revise su conexión");
+  await expect(page.getByText(/Reconectando|502|servidor/)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await sinDesborde(page, "mantenimiento");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await pantalla.getByRole("button", { name: "Intentar ahora" }).click();
+  await expect(pantalla.getByRole("button", { name: "Intentar ahora" })).toBeEnabled();
+  await expect(pantalla).toBeVisible();
   await page.route("**/api/transacciones", (r) => r.fulfill({ json: [tx(1, 0, 2000, "Sueldo"), tx(2, 1, 10, "Desde otro equipo")] }));
-  caido = false;
-  await expect(page.getByText("Conexión recuperada")).toBeVisible({ timeout: 15_000 });
+  await page.unroute("**/api/**", detenido);
+  await expect(pantalla).toBeHidden({ timeout: 15_000 });
+  await expect(page.getByLabel("Monto")).toHaveValue("37.5"); // lo que escribia sigue ahi
+  await page.getByRole("button", { name: "Cancelar" }).click();
   await expect(page.getByText("Desde otro equipo")).toBeVisible();
-  await expect(page.getByText(/Reconectando/)).toBeHidden();
+});
+
+test("mantenimiento tambien antes de ingresar; un error de la propia API no lo muestra", async ({ page }) => {
+  await page.route("**/api/**", (r) => r.abort());
+  await page.goto("/login");
+  const pantalla = page.getByRole("dialog", { name: "Página en mantenimiento" });
+  await expect(pantalla).toContainText("revise su conexión");
+  await page.route("**/api/**", (r) => r.fulfill({ status: 503, json: { statusCode: 503, message: "No disponible" } }));
+  await expect(pantalla).toBeHidden({ timeout: 15_000 });
+  await page.getByLabel("Correo").fill("demo@ejemplo.test");
+  await page.getByLabel("Contraseña", { exact: true }).fill("clave");
+  await page.getByRole("button", { name: "Ingresar" }).first().click();
+  await expect(page.getByRole("alert")).toContainText("No disponible");
+  await expect(pantalla).toBeHidden();
 });
 
 test("sin internet avisa al instante", async ({ page, context }) => {
@@ -93,11 +118,11 @@ test("lo que se escribia y la ultima pantalla se recuperan al volver", async ({ 
   await otra.getByRole("button", { name: "Agregar tarjeta" }).click();
   await otra.getByLabel("Banco").fill("Banco de ejemplo");
   await otra.reload();
-  await expect(otra.getByLabel("Banco")).toHaveValue("Banco de ejemplo");
+  await expect(otra.getByLabel("Banco", { exact: true })).toHaveValue("Banco de ejemplo");
   // Dentro de la misma ventana, Inicio sigue siendo Inicio
   await otra.goto("/");
   await expect(otra.getByRole("heading", { name: "Resumen financiero" })).toBeVisible();
-  await expect(otra).toHaveURL(/3000\/$/);
+  await expect(otra).toHaveURL(/:\d+\/$/);
 });
 
 test("reportes: totales del periodo y descarga en Excel y PDF", async ({ page }) => {
@@ -315,7 +340,7 @@ test("Google: usa su boton oficial; sin configurar, lo explica", async ({ page }
     let cb; window.google = { accounts: { id: { initialize: (c) => { cb = c.callback; }, renderButton: (n) => { const b = document.createElement("button"); b.textContent = "Google oficial"; b.onclick = () => cb({ credential: "token-de-google-de-prueba" }); n.append(b); } } } };` }));
   await page.goto("/login");
   await page.getByRole("button", { name: "Continuar con Google" }).click();
-  await expect(page.getByRole("alert")).toContainText("aún no está configurado");
+  await expect(page.getByRole("alert")).toContainText("no está disponible");
   google = "mi-app";
   await page.reload();
   const envio = page.waitForRequest("**/api/auth/google");

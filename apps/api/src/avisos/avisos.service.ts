@@ -7,6 +7,8 @@ import { Between, In, Repository } from 'typeorm';
 import { calcularAvisos, separarPropios } from '@cf/shared';
 import { MetasAhorroService } from '../metas-ahorro/metas-ahorro.service';
 import { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
+import { EstadoTarjeta } from '../tarjetas/entities/estado-tarjeta.entity';
+import { cierresDe } from '../tarjetas/estados-tarjeta.service';
 import { listarTarjetas } from '../tarjetas/tarjetas.service';
 import { Transaccion } from '../transacciones/entities/transaccion.entity';
 import type { Usuario } from '../usuarios/entities/usuario.entity';
@@ -40,6 +42,7 @@ export class AvisosService implements OnApplicationBootstrap, OnApplicationShutd
     private readonly usuarios: UsuariosService,
     private readonly correo: CorreoService,
     private readonly config: ConfigService,
+    @InjectRepository(EstadoTarjeta) private readonly estados: Repository<EstadoTarjeta>,
   ) {}
 
   onApplicationBootstrap() {
@@ -64,12 +67,12 @@ export class AvisosService implements OnApplicationBootstrap, OnApplicationShutd
   /** Al activar se envia un correo de prueba: si no sale, no queda activado. */
   async activar(usuario: Usuario, activo: boolean) {
     if (activo && !(await this.usuarios.correoActivo(usuario.Id))) {
-      if (!this.correo.disponible) throw new ServiceUnavailableException('Falta configurar el correo de envío (SMTP_* en .env)');
+      if (!this.correo.disponible) throw new ServiceUnavailableException('Los avisos por correo no están disponibles por ahora.');
       try {
         await this.correo.enviar({ para: usuario.Email, ...correoDeActivacion(usuario.Nombre, this.url) });
       } catch (e) {
         this.log.error(`No se pudo enviar el correo de prueba: ${mensaje(e)}`);
-        throw new BadGatewayException('No se pudo enviar el correo de prueba. Revise los datos SMTP_* del .env.');
+        throw new BadGatewayException('No se pudo enviar el correo de prueba. Intente más tarde.');
       }
     }
     await this.usuarios.fijarCorreo(usuario.Id, activo);
@@ -111,7 +114,10 @@ export class AvisosService implements OnApplicationBootstrap, OnApplicationShutd
       parte(this.metas.listar(UsuarioId)),
       parte(this.usuarios.planMensual(UsuarioId)),
     ]);
-    const avisos = calcularAvisos({ transacciones: transacciones && separarPropios(transacciones, usuario.Nombre, tarjetas ?? []).resto, tarjetas, metas, plan }, ahora);
+    // Con el estado de cuenta mandan el cierre y el total del banco, igual que en la pantalla
+    const cierres = await parte(cierresDe(this.estados, (tarjetas ?? []).map((t) => t.Id)));
+    const estados = Object.fromEntries(Object.entries(cierres ?? {}).map(([id, c]) => [id, { cierres: c }]));
+    const avisos = calcularAvisos({ transacciones: transacciones && separarPropios(transacciones, usuario.Nombre, tarjetas ?? []).resto, tarjetas, metas, plan, estados }, ahora);
     if (avisos.length === 0) return;
 
     const ya = new Set((await this.enviados.find({ where: { UsuarioId } })).map((e) => e.AvisoId));

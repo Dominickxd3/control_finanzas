@@ -33,7 +33,7 @@ import { TelegramModule } from './telegram/telegram.module';
 
 @Module({
   imports: [
-    // Configuracion: busca backend/.env y luego el .env raiz del monorepo
+    // Configuracion: busca apps/api/.env y luego el .env raiz del monorepo
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: [

@@ -34,6 +34,8 @@ type UI = {
   /** Por tarjeta: lo que habia que pagar en cada cierre y los pagos que recibio */
   estadosTarjeta: Record<number, EstadosTarjeta>;
   setEstadosTarjeta: (tarjetaId: number, estados: EstadosTarjeta) => void;
+  /** Por tarjeta: lo suyo ya esta en la base, que desde entonces manda (lib/estados.ts) */
+  estadosEnBase: Record<number, boolean>;
   /** Quita lo leido de los estados de esas tarjetas en un mes ("2026-12"), o todo con "" */
   olvidarEstados: (tarjetas: number[], mes: string) => void;
   /** Por usuario: la lista de bienvenida de Inicio */
@@ -71,6 +73,7 @@ export const useUI = create<UI>()(
       lineaEstado: {},
       internos: {},
       estadosTarjeta: {},
+      estadosEnBase: {},
       primerosPasos: {},
       recorridoVisto: {},
       vioRecorrido: (usuarioId) => set((s) => ({ recorridoVisto: { ...s.recorridoVisto, [usuarioId]: true } })),

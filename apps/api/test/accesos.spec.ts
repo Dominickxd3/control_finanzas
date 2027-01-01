@@ -7,7 +7,8 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { generateKeyPair, SignJWT } from 'jose';
 import type { FindOperator } from 'typeorm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NO_DISPONIBLE } from '../src/common/columna';
 import { AccesosService } from '../src/accesos/accesos.service';
 import { AdministracionController } from '../src/accesos/administracion.controller';
 import { AdministracionService } from '../src/accesos/administracion.service';
@@ -89,17 +90,20 @@ beforeAll(async () => {
   mod.get(GoogleService).llaves = async () => publicKey;
   firmar = (datos, audiencia = 'mi-app') =>
     new SignJWT({ ...datos }).setProtectedHeader({ alg: 'RS256' }).setIssuer('https://accounts.google.com').setAudience(audiencia).setExpirationTime('5m').sign(privateKey);
-  app = mod.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), { forceCloseConnections: true });
+  app = mod.createNestApplication<NestFastifyApplication>(new FastifyAdapter({ trustProxy: 'loopback' }), { forceCloseConnections: true });
   configurarApp(app);
   await app.listen(0, '127.0.0.1');
   base = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}/api`;
 });
 afterAll(async () => { await app.close(); delete process.env.GOOGLE_CLIENT_ID; });
 
+let prueba = 0; // cada prueba entra desde su propia direccion: el limite es por IP
+beforeEach(() => { prueba++; });
+
 async function pedir(ruta: string, { token, body, method = body ? 'POST' : 'GET' }: { token?: string; body?: object; method?: string } = {}) {
   const r = await fetch(base + ruta, {
     method, body: body && JSON.stringify(body),
-    headers: { 'User-Agent': 'Prueba', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'User-Agent': 'Prueba', 'X-Forwarded-For': `127.0.0.${prueba}`, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
   });
   return { status: r.status, json: (await r.json()) as Record<string, any> };
 }
@@ -243,10 +247,29 @@ describe('control de accesos', () => {
     usuarios.filas.pop();
   });
 
+  it('pedir una cuenta que ya existe responde lo mismo y no la cambia', async () => {
+    const antes = { ...usuarios.filas[0] };
+    const r = await pedir('/auth/registro', { body: { ...cuenta('Jefe'), Nombre: 'Otro', Password: 'otra-clave-larga' } });
+    expect([r.status, r.json]).toEqual([201, { pendiente: true }]);
+    expect(usuarios.filas).toHaveLength(3);
+    expect(usuarios.filas[0]).toMatchObject({ Nombre: antes.Nombre, PasswordHash: antes.PasswordHash });
+    expect((await pedir('/auth/registro', { body: { ...cuenta('Eva'), Password: '1234567' } })).status).toBe(400); // minimo 8
+  });
+
+  it('limita los intentos por cuenta, exista o no el correo', async () => {
+    for (const Email of [cuenta('Jefe').Email, 'nadie@ejemplo.test']) {
+      const estados: number[] = [];
+      for (let i = 0; i < 7; i++) estados.push((await pedir('/auth/login', { body: { Email: i % 2 ? Email : Email.toUpperCase(), Password: `no-es-${i}-esta` } })).status);
+      expect(estados, Email).toEqual([401, 401, 401, 401, 401, 401, 429]);
+    }
+    const r = await entrar('Jefe'); // ni con la correcta hasta que pase el tiempo
+    expect([r.status, r.json.message]).toEqual([429, 'Demasiados intentos. Espere 15 minutos e intente otra vez.']);
+  });
+
   it('sin el script 010 no crea cuentas', async () => {
     vi.spyOn(usuarios, 'find').mockRejectedValueOnce(Object.assign(new Error('Invalid column'), { number: 207 }));
     const r = await pedir('/auth/registro', { body: cuenta('Eva') });
-    expect([r.status, r.json.message]).toEqual([503, expect.stringContaining('010_control_accesos.sql')]);
+    expect([r.status, r.json.message]).toEqual([503, NO_DISPONIBLE]);
     expect(usuarios.filas).toHaveLength(3);
   });
 });

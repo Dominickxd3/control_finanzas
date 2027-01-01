@@ -5,7 +5,7 @@ import { parseDate, toDateInputValue } from "./formato.js";
 import { esPagoTarjeta } from "./neto.js";
 
 type Tarjeta = { Id: number; Tipo: string; DiaCorte: number | null; DiaPago: number | null };
-type Movimiento = { Descripcion?: string | null; Monto: number; Fecha: string | Date; Hora?: string | null; TarjetaId?: number | null; categoria?: { Tipo: string } | null };
+type Movimiento = { Id?: number; Descripcion?: string | null; Monto: number; Fecha: string | Date; Hora?: string | null; TarjetaId?: number | null; categoria?: { Tipo: string } | null };
 
 export type PeriodoPago = {
   desde: Date;
@@ -131,7 +131,7 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
     const desde = new Date(fin.getFullYear(), fin.getMonth(), fin.getDate() - DIAS_TARDE);
     const orden = (m: (typeof compras)[number]) => `${toDateInputValue(m.fecha)} ${m.Hora ?? ""}`;
     const lista = compras.filter((m) => m.periodo === p && m.fecha >= desde && !CARGO_BANCO.test(m.Descripcion ?? "") && !(Number(leerCuota(m.Descripcion ?? "")?.split("/")[0]) > 1))
-      .sort((x, y) => orden(y).localeCompare(orden(x)));
+      .sort((x, y) => orden(y).localeCompare(orden(x)) || (y.Id ?? 0) - (x.Id ?? 0)); // el mismo dia, lo ultimo en registrarse es lo que no traia el estado
     return lista.reduce((sumas, m) => [...sumas, centimos(sumas.at(-1)! + m.Monto)], [0]);
   };
   /**

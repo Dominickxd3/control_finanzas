@@ -2,7 +2,9 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository } from 'typeorm';
 import { toDateInputValue, type CambioTarjetaInput, type TarjetaInput } from '@cf/shared';
-import { exigirScript, faltaColumna, tieneDependientes } from '../common/columna';
+import { exigirScript, faltaColumna, faltaScript, tieneDependientes } from '../common/columna';
+import { EstadoTarjeta } from './entities/estado-tarjeta.entity';
+import { cierresDe } from './estados-tarjeta.service';
 import { TarjetaCambio } from './entities/tarjeta-cambio.entity';
 import { Tarjeta } from './entities/tarjeta.entity';
 
@@ -17,7 +19,7 @@ export async function listarTarjetas(repository: Repository<Tarjeta>, UsuarioId:
 
 /** Sin 011 la base rechaza el tipo B (regla) o no encuentra las columnas. */
 function exigir011(e: unknown): never {
-  if (faltaColumna(e) || tieneDependientes(e)) throw new ServiceUnavailableException('Falta ejecutar database/011_billeteras.sql en la base de datos');
+  if (faltaColumna(e) || tieneDependientes(e)) throw faltaScript('011_billeteras.sql');
   throw e;
 }
 
@@ -29,6 +31,8 @@ export class TarjetasService {
     private readonly repository: Repository<Tarjeta>,
     @InjectRepository(TarjetaCambio)
     private readonly cambios: Repository<TarjetaCambio>,
+    @InjectRepository(EstadoTarjeta)
+    private readonly estados: Repository<EstadoTarjeta>,
   ) {}
 
   async listar(usuarioId: number): Promise<Tarjeta[]> {
@@ -36,7 +40,8 @@ export class TarjetasService {
     if (!tarjetas.length) return tarjetas;
     const [numeros, cuentas] = [await this.lista(usuarioId, 'NumerosAnteriores'), await this.lista(usuarioId, 'Cuentas')];
     const cambios = await this.historial(tarjetas.map((t) => t.Id));
-    return tarjetas.map((t) => Object.assign(t, { NumerosAnteriores: numeros.get(t.Id) ?? [], Cuentas: cuentas.get(t.Id) ?? [], Cambios: cambios.filter((c) => c.TarjetaId === t.Id) }));
+    const cierres = await cierresDe(this.estados, tarjetas.filter((t) => t.Tipo === 'C').map((t) => t.Id));
+    return tarjetas.map((t) => Object.assign(t, { Cierres: cierres[t.Id] ?? [], NumerosAnteriores: numeros.get(t.Id) ?? [], Cuentas: cuentas.get(t.Id) ?? [], Cambios: cambios.filter((c) => c.TarjetaId === t.Id) }));
   }
 
   /** Lo que fueron antes, lo mas reciente primero. Sin 020 no hay historial. */
@@ -121,10 +126,11 @@ export class TarjetasService {
     };
   }
 
-  /** De donde sale el dinero de la billetera. La tarjeta vinculada debe ser suya y no otra billetera. */
-  private async origen(usuarioId: number, { VinculadaId, Fondos }: TarjetaInput) {
-    if (VinculadaId && !(await this.repository.existsBy({ Id: VinculadaId, UsuarioId: usuarioId, Tipo: In(['C', 'D']) }))) {
-      throw new NotFoundException('La tarjeta vinculada no existe');
+  /** De donde sale el dinero de la billetera: una cuenta de debito suya que no use otra billetera. La que ya tenia vinculada se respeta. */
+  private async origen(usuarioId: number, { VinculadaId, Fondos }: TarjetaInput, billetera?: number) {
+    if (VinculadaId && !(billetera && (await this.repository.existsBy({ Id: billetera, UsuarioId: usuarioId, VinculadaId })))) {
+      if (!(await this.repository.existsBy({ Id: VinculadaId, UsuarioId: usuarioId, Tipo: 'D' }))) throw new NotFoundException('Elija una tarjeta de débito suya');
+      if (await this.repository.existsBy({ UsuarioId: usuarioId, Tipo: 'B', VinculadaId })) throw new ConflictException('Esa tarjeta ya está en uso con otra billetera');
     }
     return { VinculadaId: VinculadaId ?? null, Fondos: Fondos ?? null };
   }
@@ -145,7 +151,7 @@ export class TarjetasService {
   /** Reemplaza todos los datos de la tarjeta. */
   async actualizar(usuarioId: number, id: number, dto: TarjetaInput): Promise<{ mensaje: string }> {
     const result = dto.Tipo === 'B'
-      ? await this.repository.update({ Id: id, UsuarioId: usuarioId, Tipo: 'B' }, { ...this.datos(dto), ...(await this.origen(usuarioId, dto)) }).catch(exigir011)
+      ? await this.repository.update({ Id: id, UsuarioId: usuarioId, Tipo: 'B' }, { ...this.datos(dto), ...(await this.origen(usuarioId, dto, id)) }).catch(exigir011)
       : await this.repository.update({ Id: id, UsuarioId: usuarioId }, this.datos(dto));
     if (!result.affected) throw new NotFoundException('Tarjeta no encontrada');
     return { mensaje: 'Tarjeta actualizada' };

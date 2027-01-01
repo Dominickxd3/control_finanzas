@@ -15,7 +15,8 @@ async function bootstrap() {
   if (process.env.NODE_ENV === 'production') await servirWeb(app, resolve(process.cwd(), '..', 'web', 'dist'));
 
   const port = app.get(ConfigService).get<number>('API_PORT', 3001);
-  await app.listen(port, '0.0.0.0');
+  // Publicada solo atiende a IIS, que esta en el mismo equipo: nadie llega a la API sin pasar por el
+  await app.listen(port, process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0');
   new Logger('Bootstrap').log(`API ControlFinanzas escuchando en http://localhost:${port}/api`);
 }
 

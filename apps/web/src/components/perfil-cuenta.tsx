@@ -133,7 +133,7 @@ function CambiarClave({ email }: { email: string }) {
             {([["Actual", "Contraseña actual", "current-password"], ["Nueva", "Contraseña nueva", "new-password"], ["Repetida", "Repita la contraseña nueva", "new-password"]] as const).map(([campo, etiqueta, completar]) => (
               <div key={campo} className="flex flex-col gap-1.5">
                 <Label htmlFor={`clave-${campo}`}>{etiqueta}</Label>
-                <Input id={`clave-${campo}`} type="password" autoComplete={completar} required minLength={campo === "Actual" ? undefined : 6} maxLength={200} className="h-12"
+                <Input id={`clave-${campo}`} type="password" autoComplete={completar} required minLength={campo === "Actual" ? undefined : 8} maxLength={200} className="h-12"
                   value={clave[campo]} onChange={(e) => setClave((c) => ({ ...c, [campo]: e.target.value }))} />
               </div>
             ))}

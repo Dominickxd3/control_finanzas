@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableE
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository, type EntityManager } from 'typeorm';
 import type { FiltrosTransaccion, ClasificarInput, ImportarInput, MoverInput, TransaccionInput } from '@cf/shared';
-import { exigirScript, faltaColumna, tieneDependientes } from '../common/columna';
+import { exigirScript, faltaColumna, faltaScript, tieneDependientes } from '../common/columna';
 import { Categoria } from '../categorias/entities/categoria.entity';
 import { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
 import { diaLocal } from '../common/fecha';
@@ -22,7 +22,7 @@ const SCRIPT_DEVOLUCION = '014_devoluciones.sql';
 
 /** Una regla de la base (547) no deja guardar la devolucion: falta el 014. */
 function exigirDevoluciones(e: unknown, devolucion: boolean): never {
-  if (devolucion && tieneDependientes(e)) throw new ServiceUnavailableException(`Falta ejecutar database/${SCRIPT_DEVOLUCION} en la base de datos`);
+  if (devolucion && tieneDependientes(e)) throw faltaScript(SCRIPT_DEVOLUCION);
   return exigirScript(e, SCRIPT);
 }
 

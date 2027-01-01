@@ -60,7 +60,7 @@ export function BuzonCard() {
             <h2 id="buzon" className="text-base font-semibold">Avisos de su banco</h2>
             <p className="break-words text-muted-foreground">
               {isError ? "No se pudo consultar."
-                : data && !data.Disponible ? "Falta conectar el correo de la app."
+                : data && !data.Disponible ? "No disponible por ahora."
                 : data?.Error ? data.Error
                 : leidos.length ? `Se registran solos${data?.UltimaLectura ? ` · revisado ${hora(data.UltimaLectura)}` : ""}`
                 : "Vincule su Gmail y los avisos del BCP y de Yape se registran solos."}
@@ -76,7 +76,7 @@ export function BuzonCard() {
             )}
             <Button variant={leidos.length ? "outline" : "default"} className="h-11 px-5" onClick={() => setGuia(true)}>{leidos.length ? "Ver guía" : "Vincular mi correo"}</Button>
           </div>
-        ) : data && <Estado tono="neutro">Por configurar</Estado>}
+        ) : data && <Estado tono="neutro">No disponible</Estado>}
       </div>
 
       {leidos.length > 0 && <Fuentes movimientos={leidos} />}
@@ -97,16 +97,6 @@ export function BuzonCard() {
       )}
       {data?.Disponible && <GuiaBuzon open={guia} onOpenChange={setGuia} buzon={data} correo={correo} leyendo={leyendo} onLeer={() => void leer()} />}
 
-      {data && !data.Disponible && (
-        <Pasos titulo="Cómo conectarlo">
-          <li>Cree un Gmail solo para la app, active la verificación en dos pasos y cree una contraseña de aplicación.</li>
-          <li>
-            Agregue estas líneas al archivo <code className="text-foreground">.env</code> del proyecto:
-            <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-card p-3 text-xs text-foreground">{"BUZON_USER=\nBUZON_PASSWORD="}</pre>
-          </li>
-          <li>Reinicie la app. Aquí aparecerá la dirección de reenvío de cada usuario.</li>
-        </Pasos>
-      )}
     </Card>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/api";
+import { useServicio } from "@/lib/servicio";
 import { useUI } from "@/lib/ui-store";
 
 type ApiGoogle = {
@@ -18,18 +19,19 @@ const cargar = () =>
     document.head.append(s);
   }));
 
-/** Boton oficial de Google. Mientras no se configure GOOGLE_CLIENT_ID, uno que lo explica. */
+/** Boton oficial de Google. Si no esta disponible, uno que lo explica. */
 export function BotonGoogle({ onToken, onError }: { onToken: (token: string) => void; onError: (mensaje: string) => void }) {
   const tema = useUI((s) => s.tema);
   const nodo = useRef<HTMLDivElement>(null);
   const [clientId, setClientId] = useState<string | null>(null);
+  const estado = useServicio((s) => s.estado); // al volver de un mantenimiento se pide otra vez
   const [fallo, setFallo] = useState(false);
   const recibir = useRef(onToken);
   recibir.current = onToken;
 
   useEffect(() => {
     apiRequest<{ google?: string | null }>("/auth/config").then((c) => setClientId(c.google ?? null)).catch(() => undefined);
-  }, []);
+  }, [estado]);
   useEffect(() => {
     if (!clientId) return;
     let activo = true;
@@ -48,7 +50,7 @@ export function BotonGoogle({ onToken, onError }: { onToken: (token: string) => 
   if (clientId && !fallo) return <div ref={nodo} className="flex min-h-11 w-full justify-center" />;
   return (
     <Button type="button" variant="outline" className="h-12 w-full text-base"
-      onClick={() => onError(fallo ? "Google no respondió. Ingrese con su correo y contraseña." : "El ingreso con Google aún no está configurado. Ingrese con su correo y contraseña.")}>
+      onClick={() => onError(fallo ? "Google no respondió. Ingrese con su correo y contraseña." : "El ingreso con Google no está disponible. Ingrese con su correo y contraseña.")}>
       <svg viewBox="0 0 48 48" className="size-5" aria-hidden="true">
         <path fill="#4285f4" d="M45 24.5c0-1.6-.1-2.7-.4-4H24v7.5h12c-.2 2-1.5 5-4.5 7l6.9 5.3C42.6 36.500 45 31 45 24.5Z" />
         <path fill="#34a853" d="M24 46c5.900 0 10.900-2 14.500-5.300L31.600 35.400c-1.900 1.300-4.300 2.200-7.600 2.200-5.800 0-10.700-3.800-12.500-9.100l-7.100 5.500C8 41.100 15.400 46 24 46Z" />

@@ -1,7 +1,7 @@
 /* Sincronizacion con la API (TanStack Query). La clave es el nombre del recurso,
    el mismo que envia el servidor por SSE. */
 import { useMemo } from "react";
-import { conBilleteras, separarPropios } from "@cf/shared";
+import { conBilleteras, separarPropios, type EstadosGuardados } from "@cf/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -24,6 +24,8 @@ export const useSesiones = () => useRecurso<Sesion[]>("sesiones", "/auth/sesione
 export const usePlanMensual = () => useRecurso<PlanMensual>("plan-mensual");
 export const useBoletas = () => useRecurso<Boleta[]>("boletas");
 export const useBuzon = () => useRecurso<Buzon>("buzon");
+/** Cierres, linea y pagos leidos de los estados de cuenta. Falta el script 022 si no esta disponible */
+export const useEstadosGuardados = () => useRecurso<{ Disponible: boolean; Tarjetas: Record<number, EstadosGuardados> }>("estados-tarjeta");
 export const useTelegram = () => useRecurso<Telegram>("telegram");
 export const useCorreoAvisos = () => useRecurso<CorreoAvisos>("correo-avisos");
 /** Todo lo guardado, tambien lo que se envio a si mismo: para saldos y para no importar dos veces */
