@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, conOtroMedio, entra, esDevolucion, esPagoTarjeta, importadosDe, importarSchema, internosDe, leerEstado, llegaACuentaSuya, porCorregir, recibidosRegistrados, reemplazarFechas, salidaDelPago, sugerirCategoria, type Consumo, type Linea, type LineaEstado } from "@cf/shared";
+import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, conOtroMedio, entra, esDevolucion, esPagoTarjeta, importadosDe, importarSchema, internosDe, leerEstado, reconocerEstadoBancario, llegaACuentaSuya, porCorregir, recibidosRegistrados, reemplazarFechas, salidaDelPago, sugerirCategoria, type Consumo, type Linea, type LineaEstado } from "@cf/shared";
 import { CircleCheck, CreditCard, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
@@ -97,6 +97,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   /** Por que el modo automatico se detuvo a preguntar */
   const [duda, setDuda] = useState("");
   const [cuadre, setCuadre] = useState<ReturnType<typeof leerEstado>["total"]>(null);
+  const [diagnostico, setDiagnostico] = useState<ReturnType<typeof reconocerEstadoBancario> | null>(null);
   /** Estados que trae el archivo y el que se esta viendo; la lista muestra uno por vez */
   const [periodos, setPeriodos] = useState<ReturnType<typeof leerEstado>["periodos"]>([]);
   const [viendo, setViendo] = useState("");
@@ -111,6 +112,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     setAsignada(null);
     setLeidas([]);
     setSoloRecibido(false);
+    setDiagnostico(null);
   }, [elegida]);
 
   /** base: los movimientos, si se acaban de cambiar y la pantalla aun no los trae */
@@ -120,6 +122,8 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     const tarjeta = manual ?? hallada?.tarjeta ?? elegida;
     setAsignada(manual || tarjeta.Id !== elegida.Id ? { tarjeta, manual: !!manual } : null);
     setLeidas(lineas);
+    const reconocimiento = reconocerEstadoBancario(lineas);
+    setDiagnostico(reconocimiento);
     const movimientos = conBilleteras(tarjeta.Id, tarjetas ?? [], base);
     const [a, m] = (mes ?? claveMes(new Date())).split("-").map(Number);
     const { consumos: leido, ultimos4: leidos, anioSupuesto, total: comprobado, periodos: estados } = leerEstado(lineas, new Date(Math.min(new Date(a, m, 0).getTime(), Date.now())), tarjeta.Tipo !== "C");
@@ -174,7 +178,9 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     if (!importarSolo || manual) return setFilas(nuevas);
 
     const marcadas = nuevas.filter((f) => f.elegido);
-    const motivo = anioSupuesto ? "el archivo no indica el año"
+    const motivo = reconocimiento.plantilla && reconocimiento.requiereRevision
+      ? "la plantilla bancaria identificó datos que requieren revisión"
+      : anioSupuesto ? "el archivo no indica el año"
       : leidos && tarjeta.Ultimos4 && !esSuNumero(tarjeta, leidos) ? "el archivo parece de otra tarjeta"
       : hallada && !hallada.segura && tarjeta.Id !== elegida.Id ? "el archivo es de una cuenta de ahorros y eligió otra tarjeta"
       : varios && nuevas.some((f) => f.elegido) ? `el archivo trae ${estados.length} estados de cuenta`
@@ -443,6 +449,16 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
                 </div>
               </div>
             )}
+            {diagnostico?.plantilla && (
+              <div className="rounded-xl border border-border p-3 text-sm" role="status">
+                <p className="font-semibold">Formato identificado: {diagnostico.plantilla.banco} · {diagnostico.plantilla.producto === "credito" ? "tarjeta de crédito" : diagnostico.plantilla.producto}</p>
+                <p className="text-muted-foreground">Plantilla {diagnostico.plantilla.id} · Coincidencia de reglas: {diagnostico.puntuacion}%</p>
+                {diagnostico.campos.pagoTotal && <p>Pago total identificado: {formatMoney(Number(diagnostico.campos.pagoTotal.valor))}</p>}
+                {diagnostico.campos.fechaVencimiento && <p>Vencimiento: {formatDate(String(diagnostico.campos.fechaVencimiento.valor))}</p>}
+                {diagnostico.observaciones.map((o) => <p key={o} className="text-destructive">{o}</p>)}
+              </div>
+            )}
+            {diagnostico && !diagnostico.plantilla && <p className="text-xs text-muted-foreground">Formato sin plantilla específica: se utilizará el lector general y la revisión de totales del banco.</p>}
             {duda && <p role="status" className="rounded-xl bg-muted p-3 text-sm">No se registró en automático porque {duda}. Revise y confirme.</p>}
             {cuadre && (cuadre.coincide ? (
               <p className="flex items-center gap-2 text-sm text-positivo"><CircleCheck className="size-4 shrink-0" aria-hidden="true" /> {periodos.length > 1 ? `La lectura coincide con los totales del banco en los ${periodos.length} estados` : `La lectura coincide con el total del banco: ${formatMoney(cuadre.banco)}`}</p>

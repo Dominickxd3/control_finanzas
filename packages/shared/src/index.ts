@@ -245,3 +245,5 @@ export * from "./conciliacion.js";
 export * from "./correos.js";
 export * from "./propios.js";
 export * from "./reporte.js";
+
+export * from "./bancos/plantillas.js";
