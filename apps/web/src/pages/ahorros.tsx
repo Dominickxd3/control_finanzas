@@ -140,7 +140,7 @@ export default function AhorrosPage() {
               const cumplida = m.Progreso >= 100;
               const mensual = cumplida ? null : alMes(m);
               return (
-                <li key={m.Id} style={{ "--i": i + 1 } as CSSProperties} className="entra flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-5">
+                <li key={m.Id} data-guia="meta" style={{ "--i": i + 1 } as CSSProperties} className="entra flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-5">
                   <div className="flex items-center gap-4">
                     <Anillo porcentaje={m.Progreso} className="size-16" />
                     <div className="min-w-0 flex-1">

@@ -224,7 +224,7 @@ export function PreferenciasCard() {
         )}
         <div className="flex min-h-14 items-center justify-between gap-4 py-2">
           <span>Recorrido por la app</span>
-          <Button variant="outline" className="h-11 shrink-0 px-5" aria-label="Ver recorrido por la app" onClick={() => void verRecorrido()}>Ver</Button>
+          <Button variant="outline" className="h-11 shrink-0 px-5" aria-label="Ver recorrido por la app" onClick={verRecorrido}>Ver</Button>
         </div>
       </div>
     </Card>

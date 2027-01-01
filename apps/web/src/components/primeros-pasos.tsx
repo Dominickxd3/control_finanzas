@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/lib/auth";
 import { useBuzon, usePlanMensual, useTarjetas, useTransacciones } from "@/lib/data";
+import { useEjemplo } from "@/lib/ejemplo-activo";
 import { usePermisos } from "@/lib/permisos";
 import { verRecorrido } from "@/lib/recorrido";
 import { useUI } from "@/lib/ui-store";
@@ -21,6 +22,7 @@ export function PrimerosPasos({ onRegistrar }: { onRegistrar: () => void }) {
   const { data: plan } = usePlanMensual();
   const { data: buzon } = useBuzon();
   const { puede } = usePermisos();
+  const ejemplo = useEjemplo((s) => s.activo); // en el recorrido no es su lista
   const navigate = useNavigate();
   const [fijarPlan, setFijarPlan] = useState(false);
 
@@ -29,7 +31,7 @@ export function PrimerosPasos({ onRegistrar }: { onRegistrar: () => void }) {
     if (nuevo && !estado) marcar(id, "ver");
   }, [nuevo, estado, id, marcar]);
 
-  if (estado !== "ver" || !transacciones || !tarjetas || !plan) return null;
+  if (ejemplo || estado !== "ver" || !transacciones || !tarjetas || !plan) return null;
   const pasos = [
     { titulo: "Fije su plan del mes", hecho: !!plan.Ingreso, abrir: () => setFijarPlan(true) },
     ...(puede("/tarjetas") ? [{ titulo: "Agregue su tarjeta", hecho: tarjetas.length > 0, abrir: () => void navigate("/tarjetas") }] : []),
@@ -47,7 +49,7 @@ export function PrimerosPasos({ onRegistrar }: { onRegistrar: () => void }) {
           <p className="text-sm text-muted-foreground">{hechos} de {pasos.length} listos</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" className="h-11 px-4" onClick={() => void verRecorrido()}><Play /> Ver recorrido</Button>
+          <Button variant="outline" className="h-11 px-4" onClick={verRecorrido}><Play /> Ver recorrido</Button>
           <Button variant="outline" className="h-11 px-4" onClick={() => marcar(id, "oculto")}>Ocultar</Button>
         </div>
       </div>

@@ -113,7 +113,7 @@ function adelantarCuotas(quedan: number, Monto: number, adelanto: number): { que
  * `hecho`: lo pagado en ese vencimiento, para adelantar las cuotas con lo que sobre. Cuando el banco cobra la cuota siguiente, manda lo suyo.
  * null si no es de credito o le faltan los dias de corte y de pago.
  */
-export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Date, cierres: CierreLeido[] = [], hecho?: (vence: Date) => number | undefined): { proximo: PeriodoPago; siguiente: PeriodoPago | null; cuotas: CuotaTarjeta[]; /** Lo que se debe despues del proximo pago: en el mes que sigue y, en cuotas, mas adelante */ luego: { siguiente: number; despues: number }; /** Comprado antes del ultimo cierre y no cobrado en su estado */ tarde: number; /** Lo que sobro al pagar este periodo */ adelanto: Adelanto; /** Las compras cuyo contador avanzo por lo adelantado */ adelantadas: Plan[] } | null {
+export function porPagar<M extends Movimiento>(tarjeta: Tarjeta, movimientos: M[], ahora: Date, cierres: CierreLeido[] = [], hecho?: (vence: Date) => number | undefined): { proximo: PeriodoPago; siguiente: PeriodoPago | null; cuotas: CuotaTarjeta[]; /** Lo que se debe despues del proximo pago: en el mes que sigue y, en cuotas, mas adelante */ luego: { siguiente: number; despues: number }; /** Comprado antes del ultimo cierre y no cobrado en su estado */ tarde: number; /** Las compras de `siguiente`: las que el banco no llego a cobrar (vacio si no se sabe cuales) y las hechas despues del cierre */ detalle: { tarde: M[]; nuevas: M[] }; /** Lo que sobro al pagar este periodo */ adelanto: Adelanto; /** Las compras cuyo contador avanzo por lo adelantado */ adelantadas: Plan[] } | null {
   const { DiaCorte: corte, DiaPago: pago } = tarjeta;
   if (tarjeta.Tipo !== "C" || !corte || !pago) return null;
   const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
@@ -148,15 +148,19 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
 
   const sumar = (lista: typeof compras) => centimos(lista.reduce((s, m) => s + m.Monto, 0));
   const registrado = (p: number) => sumar(compras.filter((m) => m.periodo === p));
-  /** Cuanto suman las ultimas 0, 1, 2... compras de ese periodo: lo que pudo quedar para el estado siguiente */
-  const ultimas = (p: number): number[] => {
+  const reciente = (x: (typeof compras)[number], y: (typeof compras)[number]) => {
+    const orden = (m: typeof x) => `${toDateInputValue(m.fecha)} ${m.Hora ?? ""}`;
+    return orden(y).localeCompare(orden(x)) || (y.Id ?? 0) - (x.Id ?? 0); // el mismo dia, lo ultimo en registrarse es lo que no traia el estado
+  };
+  /** Las compras del final de ese periodo, de la ultima a la primera: pudieron quedar para el estado siguiente */
+  const finales = (p: number) => {
     const fin = cierre(p);
     const desde = new Date(fin.getFullYear(), fin.getMonth(), fin.getDate() - DIAS_TARDE);
-    const orden = (m: (typeof compras)[number]) => `${toDateInputValue(m.fecha)} ${m.Hora ?? ""}`;
-    const lista = compras.filter((m) => m.periodo === p && m.fecha >= desde && !CARGO_BANCO.test(m.Descripcion ?? "") && !(Number(leerCuota(m.Descripcion ?? "")?.split("/")[0]) > 1))
-      .sort((x, y) => orden(y).localeCompare(orden(x)) || (y.Id ?? 0) - (x.Id ?? 0)); // el mismo dia, lo ultimo en registrarse es lo que no traia el estado
-    return lista.reduce((sumas, m) => [...sumas, centimos(sumas.at(-1)! + m.Monto)], [0]);
+    return compras.filter((m) => m.periodo === p && m.fecha >= desde && !CARGO_BANCO.test(m.Descripcion ?? "") && !(Number(leerCuota(m.Descripcion ?? "")?.split("/")[0]) > 1))
+      .sort(reciente);
   };
+  /** Cuanto suman las ultimas 0, 1, 2... de ellas */
+  const ultimas = (p: number): number[] => finales(p).reduce((sumas, m) => [...sumas, centimos(sumas.at(-1)! + m.Monto)], [0]);
   /**
    * Lo registrado en ese periodo que el banco no llego a cobrar en su estado: pasa al siguiente.
    * Se busca que cuadre al centimo, contando lo que ese estado cobro del anterior. Cada mes se calcula por su cuenta: un descuadre antiguo no se arrastra.
@@ -224,7 +228,12 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
     return { nombre: c.nombre, n, de: c.de, Monto: c.Monto, quedan, resta: centimos(c.Monto * quedan), termina: vence(c.periodo + c.de - c.n) };
   }).filter((c) => c.quedan >= 0).sort((a, b) => a.termina.getTime() - b.termina.getTime());
   const enCuotas = [...planes.values()].reduce((s, c) => s + c.Monto * Math.max(0, c.de - c.n - Math.max(0, actual + 1 - c.periodo)), 0);
-  return { proximo, adelanto, adelantadas, siguiente: cerrado ? armar(abierto) : null, cuotas, luego: { siguiente: armar(actual + 1).total, despues: centimos(enCuotas) }, tarde: tarde(abierto - 1) };
+  const pendiente = tarde(abierto - 1);
+  const detalle = {
+    tarde: finales(abierto - 1).slice(0, Math.max(0, ultimas(abierto - 1).findIndex((v) => Math.abs(v - pendiente) < 0.005))),
+    nuevas: compras.filter((m) => m.periodo === abierto).sort(reciente),
+  };
+  return { proximo, adelanto, adelantadas, detalle, siguiente: cerrado ? armar(abierto) : null, cuotas, luego: { siguiente: armar(actual + 1).total, despues: centimos(enCuotas) }, tarde: pendiente };
 }
 
 /**

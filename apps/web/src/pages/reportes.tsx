@@ -98,7 +98,7 @@ export default function ReportesPage() {
         titulo="Reportes"
         detalle={isLoading ? "Cargando…" : `${reporte.filas.length} movimiento${reporte.filas.length === 1 ? "" : "s"} en el periodo`}
         accion={
-          <div className="flex gap-2 max-sm:[&>button]:flex-1">
+          <div data-guia="exportar" className="flex gap-2 max-sm:[&>button]:flex-1">
             <Button variant="outline" className="h-11 px-5" disabled={vacio || !!exportando} onClick={() => void exportar("excel")}>
               {exportando === "excel" ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />} Excel
             </Button>
@@ -197,7 +197,7 @@ export default function ReportesPage() {
 
             {!sinGastos && (
               <>
-                <Panel className="xl:col-span-2" titulo="Gastos por categoría" nota="Toque una para filtrar">
+                <Panel guia="categorias" className="xl:col-span-2" titulo="Gastos por categoría" nota="Toque una para filtrar">
                   <div className="flex flex-col gap-5 md:flex-row md:items-center">
                     <Dona grupos={vista.categorias} colores={colores} total={totalCategorias} elegido={categoria} foco={foco} onElegir={(v) => alternar("categoria", v)} onFoco={setFoco} />
                     <ul className="flex min-w-0 flex-1 flex-col gap-1">
@@ -264,9 +264,9 @@ function Total({ titulo, valor, children }: { titulo: string; valor: number; chi
   );
 }
 
-function Panel({ titulo, nota, className = "", children }: { titulo: string; nota?: string; className?: string; children: ReactNode }) {
+function Panel({ titulo, nota, guia, className = "", children }: { titulo: string; /** Nombre para el recorrido */ guia?: string; nota?: string; className?: string; children: ReactNode }) {
   return (
-    <Card className={`min-w-0 gap-4 overflow-visible p-5 xl:p-6 ${className}`}>
+    <Card data-guia={guia} className={`min-w-0 gap-4 overflow-visible p-5 xl:p-6 ${className}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <h2 className="text-base font-semibold">{titulo}</h2>
         {nota && <p className="text-xs text-muted-foreground">{nota}</p>}

@@ -2,6 +2,7 @@
 import type { EstadosTarjeta, LineaEstado, MovimientoInterno } from "@cf/shared";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { useEjemplo } from "@/lib/ejemplo-activo";
 
 export type Periodo = "year" | "month" | "week";
 export type Tema = "claro" | "oscuro";
@@ -108,6 +109,6 @@ export const useUI = create<UI>()(
           return { tema };
         }),
     }),
-    { name: "cf_ui", onRehydrateStorage: () => (s) => s && aplicar(s.tema) },
+    { name: "cf_ui", partialize: (s) => ({ ...s, ...(useEjemplo.getState().activo ? useEjemplo.getState().antes : {}) }), onRehydrateStorage: () => (s) => s && aplicar(s.tema) },
   ),
 );

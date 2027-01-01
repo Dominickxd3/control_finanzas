@@ -4,6 +4,7 @@ import { motion, MotionConfig } from "motion/react";
 import AppShell from "@/components/layout/AppShell";
 import { SonidoAvisos } from "@/components/layout/campana";
 import { Mantenimiento } from "@/components/mantenimiento";
+import { ConEjemplo } from "@/components/recorrido";
 import { PedirPlan } from "@/components/plan-mensual";
 import { PedirUbicacion } from "@/components/pedir-ubicacion";
 import { Card } from "@/components/ui/card";
@@ -37,11 +38,13 @@ function Privado() {
   const { puede } = usePermisos();
   return (
     <RequireAuth>
+      <ConEjemplo>
       <AppShell>
         <motion.div key={pathname} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
           {puede(pathname) ? <Outlet /> : <Card className="items-center p-10 text-center text-muted-foreground">No tiene acceso a esta sección. Pídalo al administrador.</Card>}
         </motion.div>
       </AppShell>
+      </ConEjemplo>
       <SonidoAvisos />
       <RecorridoInicial />
       <PedirPlan />

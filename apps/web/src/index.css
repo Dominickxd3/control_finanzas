@@ -246,16 +246,7 @@
   --tarjeta: oklch(from var(--tarjeta-base) clamp(0.68, l, 0.82) c h);
 }
 
-/* Recorrido (Driver.js) con el aspecto de la app */
-.driver-popover.recorrido { max-width: min(320px, calc(100vw - 24px)); padding: 20px; border-radius: 14px; background: var(--card); color: var(--foreground); font-family: inherit; }
-.driver-popover.recorrido .driver-popover-title { padding-right: 32px; font-size: 16px; font-weight: 600; font-family: inherit; }
-.driver-popover.recorrido .driver-popover-description { font-family: inherit; font-size: 14px; line-height: 1.5; color: var(--muted-foreground); }
-.driver-popover.recorrido .driver-popover-progress-text { font-size: 13px; color: var(--muted-foreground); }
-.driver-popover.recorrido .driver-popover-close-btn { width: 44px; height: 44px; color: var(--muted-foreground); }
-.driver-popover.recorrido .driver-popover-navigation-btns button { min-height: 44px; margin-left: 8px; padding: 0 16px; border: 1px solid var(--border); border-radius: 9999px; background: var(--card); color: var(--foreground); font-size: 14px; font-weight: 500; font-family: inherit; text-shadow: none; }
-.driver-popover.recorrido .driver-popover-navigation-btns button:hover { background: var(--muted); }
-.driver-popover.recorrido button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.driver-popover.recorrido .driver-popover-arrow-side-left { border-left-color: var(--card); }
-.driver-popover.recorrido .driver-popover-arrow-side-right { border-right-color: var(--card); }
-.driver-popover.recorrido .driver-popover-arrow-side-top { border-top-color: var(--card); }
-.driver-popover.recorrido .driver-popover-arrow-side-bottom { border-bottom-color: var(--card); }
+/* Recorrido: late lo que la persona puede tocar */
+@keyframes guia-pulso { 50% { box-shadow: 0 0 0 2px #fff, 0 0 0 10px rgb(255 255 255 / 0.35); } }
+.guia-pulso { animation: guia-pulso 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .guia-pulso { animation: none; } }

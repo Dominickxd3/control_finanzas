@@ -416,7 +416,7 @@ export function WalletDetalle({ tarjetas, inicial = null, onGasto, onImportar, o
 
   return (
     <div className="grid grid-cols-1 gap-4 2xl:min-h-[calc(100dvh-8rem)] 2xl:gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:grid-rows-[auto_1fr] 2xl:grid-cols-[minmax(0,28rem)_minmax(0,1fr)]">
-      <Card className="relative isolate overflow-hidden bg-secondary p-5">
+      <Card data-guia="pila" className="relative isolate overflow-hidden bg-secondary p-5">
         <Fondo t={actual} />
         <div className="mx-auto w-full max-w-sm">
           <Pila tarjetas={tarjetas} actual={actual} onElegir={setElegida} />
@@ -441,7 +441,7 @@ export function WalletDetalle({ tarjetas, inicial = null, onGasto, onImportar, o
           <h2 className="min-w-0 truncate text-lg font-semibold max-2xl:hidden">{nombreTarjeta(actual)}{!esBilletera && ` · ${aliasSinBanco(actual.Banco, actual.Alias)}`}</h2>
           <div className="grid grid-cols-1 gap-2 xl:grid-cols-2 2xl:flex">
             <Button className="h-11 px-4 max-[359px]:text-[13px]" onClick={() => onGasto(actual)}><Plus /> Registrar gasto con esta {esBilletera ? "billetera" : "tarjeta"}</Button>
-            <Button variant="outline" className="h-11 px-4" onClick={() => onImportar(actual)}><FileUp /> Importar estado de cuenta</Button>
+            <Button data-guia="importar" variant="outline" className="h-11 px-4" onClick={() => onImportar(actual)}><FileUp /> Importar estado de cuenta</Button>
           </div>
         </div>
         {esBilletera ? <SaldoBilletera key={actual.Id} t={actual} tarjetas={tarjetas} onEdit={onEdit} /> : <PagoTarjeta t={actual} tarjetas={tarjetas} />}

@@ -150,7 +150,7 @@ export default function BoletasPage() {
           <div className="entra grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_26rem]">
             <div className="flex min-w-0 flex-col gap-4">
               <ResumenAnual anio={anio} boletas={delAnio} abierta={abierta} onVer={ver} />
-              <ul aria-label={`Boletas de ${anio}`} className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+              <ul data-guia="boletas" aria-label={`Boletas de ${anio}`} className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
                 {delAnio.map((b) => {
                   const clave = claveBoleta(b);
                   return <FilaBoleta key={clave} b={b} abierta={abierta === clave} alCostado={!angosta} onAbrir={() => setTocada(angosta && abierta === clave ? null : clave)}>{detalle(b)}</FilaBoleta>;

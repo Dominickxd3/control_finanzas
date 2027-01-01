@@ -188,7 +188,7 @@ export default function Inicio() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Segmentos etiqueta="Periodo" opciones={PERIODOS} valor={periodo} onChange={setPeriodo} />
-          <Button className="t-nota h-11 gap-2 px-4 max-sm:flex-1 max-sm:px-2.5" onClick={() => setModal(true)}>
+          <Button data-guia="registrar" className="t-nota h-11 gap-2 px-4 max-sm:flex-1 max-sm:px-2.5" onClick={() => setModal(true)}>
             <Plus className="size-4" />
             Nuevo registro
           </Button>

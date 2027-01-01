@@ -120,6 +120,11 @@ describe("compras que el banco cobra en el estado siguiente", () => {
     const lista = [c("2026-11-10", 60), c("2026-12-10", 96.1), c("2026-12-24", 11.2), c("2026-12-24", 25.4, "GASEOSA", "21:30"), c("2026-12-27", 18.7)];
     const estado = (utilizada: number) => [{ hasta: "2026-12-25", total: null, utilizada, descontados: [60, 79.8] }];
     expect(porPagar(visa, lista, hoy, estado(27.5))).toMatchObject({ proximo: { total: 107.3, delBanco: false }, siguiente: { total: 44.1 }, tarde: 25.4 });
+    // El detalle del pago que sigue suma lo mismo que su total
+    const r = porPagar(visa, lista, hoy, estado(27.5))!;
+    const suma = (l: { Monto: number }[]) => l.reduce((s, m) => s + m.Monto, 0);
+    expect(suma(r.detalle.tarde)).toBeCloseTo(25.4);
+    expect(suma(r.detalle.tarde) + suma(r.detalle.nuevas) + suma(r.siguiente!.cuotas)).toBeCloseTo(44.1);
     expect(porPagar(visa, lista, hoy, estado(52.9))).toMatchObject({ proximo: { total: 132.7 }, siguiente: { total: 18.7 }, tarde: 0 }); // ya la cobro
     expect(porPagar(visa, lista, hoy, estado(40))).toMatchObject({ proximo: { total: 132.7 }, tarde: 0 }); // no cuadra: no se adivina
   });

@@ -7,6 +7,7 @@
      ApiError con su codigo HTTP.
 ============================================================================ */
 
+import { useEjemplo } from "@/lib/ejemplo-activo";
 import { comprobarServicio } from "@/lib/servicio";
 
 export const API_URL =
@@ -32,6 +33,8 @@ export async function apiRequest<T>(
   path: string,
   { method = "GET", body, token }: RequestOptions = {},
 ): Promise<T> {
+  // En el recorrido todo es ficticio: nada de lo que se toque llega a la base
+  if (method !== "GET" && useEjemplo.getState().activo && !/^\/(auth|errores|estados-tarjeta)\b/.test(path)) throw new ApiError("Son datos de ejemplo: aquí no se guarda nada.", 0);
   const headers: Record<string, string> = {};
 
   if (body !== undefined) headers["Content-Type"] = "application/json";

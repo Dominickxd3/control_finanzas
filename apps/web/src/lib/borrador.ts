@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
+import { useEjemplo } from "@/lib/ejemplo-activo";
 import { useAuth } from "@/lib/auth";
 
 const VENCE_MS = 7 * 86_400_000;
@@ -46,7 +47,7 @@ export function useReabrir<T>(clave: string, listo: boolean, abrir: (borrador: T
   const actual = useRef(abrir);
   actual.current = abrir;
   useEffect(() => {
-    const b = listo ? leerBorrador<T>(clave) : null;
+    const b = listo && !useEjemplo.getState().activo ? leerBorrador<T>(clave) : null;
     if (b) actual.current(b);
   }, [clave, listo]);
 }

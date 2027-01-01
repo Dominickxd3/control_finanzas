@@ -196,13 +196,13 @@ export default function TransaccionesPage() {
           No hay transacciones en {nombreMes.toLowerCase() || anio}.
         </Card>
       ) : movil ? (
-        <ul key={filtro + clave} className="flex flex-col gap-2">
+        <ul data-guia="lista" key={filtro + clave} className="flex flex-col gap-2">
           <AnimatePresence>
             {visibles.map((t, i) => <FilaMovil key={t.Id} {...acciones(t, i)} />)}
           </AnimatePresence>
         </ul>
       ) : (
-        <div className="rounded-xl border border-border bg-card">
+        <div data-guia="lista" className="rounded-xl border border-border bg-card">
           <table className="w-full table-fixed text-sm">
             <thead className="sticky top-0 z-10">
               <tr className="text-left text-xs [&>th]:h-10 [&>th]:border-b [&>th]:border-border [&>th]:bg-muted [&>th]:px-4 [&>th]:font-semibold">

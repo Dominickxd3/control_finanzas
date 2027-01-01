@@ -677,6 +677,44 @@ test("tarjeta: con el estado de cuenta subido, lo que debe es el total del banco
   await expect(pago).toContainText("Pagada");
 });
 
+for (const ancho of [320, 390, 1440])
+  test(`pago que sigue a ${ancho}: se toca y muestra que lo forma`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(2026, 11, 29, 10));
+    await page.setViewportSize({ width: ancho, height: 900 });
+    await conSesion(page);
+    const compra = (Id: number, Fecha: string, Monto: number, Nombre: string) => ({ ...tx(Id, comida, Monto, Nombre), Fecha: `${Fecha}T00:00:00.000Z`, TarjetaId: 2 });
+    await page.route("**/api/estados-tarjeta", (r) => r.fulfill({ json: { Disponible: true, Tarjetas: { 2: { cierres: [{ hasta: "2026-12-27", total: 150 }], pagos: [] } } } }));
+    await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [{ ...(DATOS.tarjetas as object[])[3], Id: 2, Ultimos4: "1357", DiaCorte: 25, DiaPago: 20 }] }));
+    await page.route("**/api/transacciones", (r) => r.fulfill({ json: [
+      compra(1, "2026-12-05", 100, "Mercado"), compra(2, "2026-12-08", 50, "LAPTOP 02/06"), compra(3, "2026-12-26", 31.5, "Cena de fin de semana"), compra(4, "2026-12-27", 20, "Taxi"),
+      ...[1, 2, 3, 4, 5].map((n) => compra(10 + n, "2026-12-28", n, `Compra ${n}`)),
+    ] }));
+    await page.goto("/tarjetas?tarjeta=2");
+    const s = page.getByRole("region", { name: "Pago del 20 feb" });
+    const boton = s.getByRole("button", { name: /Va para el pago/ });
+    await expect(boton).toContainText("S/ 116.50"); // 51.50 + 15 + 50
+    await expect(s.getByRole("list")).toHaveCount(0);
+    await boton.click();
+    await expect(boton).toHaveAttribute("aria-expanded", "true");
+    const lista = s.getByRole("listitem");
+    await expect(lista).toHaveCount(5);
+    await s.getByRole("button", { name: "Ver las 8" }).click();
+    await expect(lista).toHaveCount(8);
+    await s.getByRole("button", { name: /Aún no cobradas/ }).click();
+    await expect(lista).toHaveCount(2);
+    await expect(s).toContainText("Cena de fin de semana");
+    await s.getByRole("button", { name: /Cuotas que le tocan/ }).click();
+    await expect(lista).toHaveCount(1);
+    await expect(lista).toContainText("Cuota 3 de 6");
+    await s.getByRole("button", { name: /Cuotas que le tocan/ }).click();
+    await expect(lista).toHaveCount(5);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await page.waitForTimeout(400);
+    await page.getByRole("region", { name: "Por pagar" }).screenshot({ path: `test-results/siguiente-${ancho}.png` });
+    await boton.click();
+    await expect(s.getByRole("list")).toHaveCount(0);
+  });
+
 test("tarjeta: tras el corte muestra lo consumido en el periodo anterior", async ({ page }) => {
   await page.clock.setFixedTime(new Date(2026, 11, 29, 10));
   await conSesion(page);
@@ -2540,63 +2578,141 @@ test("menu lateral: al contraerlo los iconos no se mueven de su sitio", async ({
   expect(campana!.y + campana!.height).toBeLessThanOrEqual(usuario!.y);
 });
 
-for (const [equipo, ancho, pasos] of [["computadora", 1280, 7], ["celular", 320, 5]] as const)
-  test(`primera vez en ${equipo}: primeros pasos y recorrido`, async ({ page }) => {
-    await page.setViewportSize({ width: ancho, height: 800 });
-    await conSesion(page);
-    let transacciones: unknown[] = [];
-    let plan: Record<string, unknown> = { Ingreso: null, Gasto: null };
-    const vacios: Record<string, () => unknown> = {
-      transacciones: () => transacciones, tarjetas: () => [], "metas-ahorro": () => [], "plan-mensual": () => plan,
-      buzon: () => ({ Disponible: true, Direccion: null, Enlace: null, UltimaLectura: null, Error: null, SinLeer: [], Movimientos: [] }),
-    };
-    for (const [ruta, datos] of Object.entries(vacios)) await page.route(`**/api/${ruta}`, (r) => r.fulfill({ json: datos() }));
+/** La API de alguien que recien crea su cuenta; `escritos` junta lo que se intente guardar */
+async function cuentaNueva(page: Page) {
+  await conSesion(page);
+  const base: Record<string, unknown> = {
+    transacciones: [], tarjetas: [], "metas-ahorro": [], boletas: [], "plan-mensual": { Ingreso: null, Gasto: null },
+    buzon: { Disponible: true, Direccion: null, Enlace: null, UltimaLectura: null, Error: null, SinLeer: [], Movimientos: [] },
+    telegram: { Disponible: true, Bot: "demo", Conectado: false, Error: null },
+  };
+  const escritos: string[] = [];
+  for (const ruta of Object.keys(base)) await page.route(`**/api/${ruta}`, (r) => r.fulfill({ json: base[ruta] }));
+  page.on("request", (r) => { if (r.url().includes("/api/") && r.method() !== "GET" && !r.url().includes("/auth/")) escritos.push(`${r.method()} ${r.url()}`); });
+  return { base, escritos };
+}
+
+for (const [equipo, ancho, alto] of [["computadora", 1440, 900], ["tablet", 768, 1024], ["celular", 390, 844], ["celular chico", 320, 568], ["celular echado", 740, 360]] as const)
+  test(`primera vez en ${equipo}: el recorrido entra a cada seccion y no deja nada`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: ancho, height: alto });
+    const { escritos } = await cuentaNueva(page);
+    const fallos: string[] = [];
+    page.on("pageerror", (e) => fallos.push(e.message));
     await page.goto("/");
-    const lista = page.getByRole("region", { name: "Primeros pasos" });
-    const globo = page.locator(".driver-popover");
-    // Sale solo y antes que las demas ventanas; ni un toque fuera ni recargar lo dan por visto
-    await expect(globo).toContainText(`1 de ${pasos}`);
-    await page.waitForTimeout(600);
-    await expect(page.getByRole("dialog").filter({ hasText: "plan" })).toHaveCount(0);
-    await page.mouse.click(ancho - 8, 400);
-    await page.waitForTimeout(400);
-    await expect(globo).toBeVisible();
-    await page.reload();
-    for (let i = 1; i <= pasos; i++) {
-      await expect(globo).toContainText(`${i} de ${pasos}`);
-      await page.waitForTimeout(500);
-      const caja = (await globo.boundingBox())!;
-      expect(caja.x >= 0 && caja.x + caja.width <= ancho && caja.y >= 0 && caja.y + caja.height <= 800, `paso ${i}`).toBe(true);
-      if (i === 1 || i === pasos) await page.screenshot({ path: `test-results/recorrido-${ancho}-${i}.png` });
-      await globo.getByRole("button", { name: i < pasos ? "Siguiente" : "Listo" }).click();
+    const guia = page.locator('[role="dialog"][aria-labelledby="guia-titulo"]');
+    await expect(guia).toContainText("¡Hola, Usuario!");
+    await expect(page.getByRole("dialog").filter({ hasText: "plan del mes" })).toHaveCount(0);
+    await page.screenshot({ path: `test-results/guia-${ancho}-00.png` });
+    await guia.getByRole("button", { name: "Empezar" }).click();
+
+    const rutas = new Set<string>();
+    const titulos: string[] = [];
+    for (let i = 1; i < 60; i++) {
+      await expect(guia).toBeVisible();
+      await page.waitForTimeout(450);
+      const titulo = (await guia.getByRole("heading").textContent())!;
+      const caja = (await guia.boundingBox())!;
+      expect(caja.x >= 0 && caja.x + caja.width <= ancho && caja.y >= 0 && caja.y + caja.height <= alto, `${titulo}: se sale`).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), titulo).toBeLessThanOrEqual(0);
+      expect(await guia.evaluate((e) => e.scrollWidth - e.clientWidth), `${titulo}: botones cortados`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `test-results/guia-${ancho}-${String(i).padStart(2, "0")}.png` });
+      if (titulo.startsWith("¡Listo!")) break;
+      titulos.push(titulo);
+      rutas.add(new URL(page.url()).pathname);
+      // Lo que se explica queda a la vista, no debajo de la explicacion
+      const hueco = (await page.locator(".ring-white").boundingBox())!;
+      const tapado = Math.max(0, Math.min(hueco.x + hueco.width, caja.x + caja.width) - Math.max(hueco.x, caja.x)) * Math.max(0, Math.min(hueco.y + hueco.height, caja.y + caja.height, alto) - Math.max(hueco.y, caja.y, 0));
+      const visto = Math.max(1, hueco.width * (Math.min(alto, hueco.y + hueco.height) - Math.max(0, hueco.y)));
+      expect(tapado / visto, `${titulo}: tapado`).toBeLessThan(0.75);
+      const antes = titulo;
+      await guia.getByRole("button", { name: /^(Siguiente|Ir a )/ }).click();
+      await expect(guia.getByRole("heading")).not.toHaveText(antes, { timeout: 6000 });
     }
-    await expect(globo).toBeHidden();
-    await expect(page.getByRole("dialog")).toBeVisible(); // recien ahora pide el plan
+    expect([...rutas]).toEqual(["/", "/tarjetas", "/transacciones", "/ahorros", "/boletas", "/reportes", "/perfil"]);
+    expect(titulos).toHaveLength(26);
 
-    plan = { Ingreso: 2000, Gasto: 1000 };
-    await page.reload();
-    await expect(lista).toContainText("1 de 4 listos");
-    await page.waitForTimeout(800);
-    await expect(globo).toBeHidden(); // una sola vez
-    await page.screenshot({ path: `test-results/primeros-pasos-${ancho}.png` });
-
-    await lista.getByRole("button", { name: "Registre su primer gasto" }).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+    // Al terminar no queda nada ficticio: su cuenta vacia y el pedido de su plan
+    await guia.getByRole("button", { name: "Empezar con mis datos" }).click();
+    await expect(guia).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toContainText(/plan/i);
     await page.keyboard.press("Escape");
-    transacciones = [tx(1, comida, 10, "Mercado")];
-    await page.reload();
-    await expect(lista).toContainText("2 de 4 listos");
-    await lista.getByRole("button", { name: "Ocultar" }).click();
-    await page.reload();
-    await expect(page.getByRole("heading", { name: "Resumen financiero" })).toBeVisible();
-    await expect(page.getByText("Movimientos recientes")).toBeVisible();
-    await expect(lista).toHaveCount(0);
-
-    await page.goto("/perfil?ver=preferencias");
-    await page.getByRole("button", { name: "Ver recorrido por la app" }).click();
-    await page.getByRole("button", { name: "Saltar recorrido" }).click();
-    await expect(globo).toBeHidden();
+    await expect(page.getByRole("region", { name: "Primeros pasos" })).toContainText("0 de 4 listos");
+    await expect(page.getByRole("main")).not.toContainText(/Supermercado|Viaje a Cusco|3,800/);
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toMatch(/90000[123]|Supermercado|Viaje a Cusco/);
+    await page.goto("/tarjetas");
+    await expect(page.getByText("Aún no hay tarjetas ni billeteras")).toBeVisible();
+    await page.waitForTimeout(600);
+    await expect(guia).toHaveCount(0); // una sola vez
+    expect([escritos, fallos]).toEqual([[], []]);
   });
+
+test("recorrido: se toca de verdad, se puede saltar y no guarda nada", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { base, escritos } = await cuentaNueva(page);
+  await page.goto("/");
+  const guia = page.locator('[role="dialog"][aria-labelledby="guia-titulo"]');
+  await guia.getByRole("button", { name: "Empezar" }).click();
+  await expect(guia).toContainText("Su dinero de un vistazo");
+  await page.mouse.click(200, 200); // la pantalla de atras no responde
+  await expect(guia).toContainText("Su dinero de un vistazo");
+  await page.keyboard.press("ArrowRight");
+  await expect(guia).toContainText("Elija qué tiempo ver");
+  await page.waitForTimeout(500);
+  const gastos = page.getByRole("region", { name: "Resumen del periodo" });
+  const antes = await gastos.textContent();
+  await page.getByRole("button", { name: "Año", exact: true }).click();
+  await expect(guia).toContainText("¡Muy bien!");
+  expect(await gastos.textContent()).not.toBe(antes);
+  await guia.getByRole("button", { name: "Saltar sección" }).click();
+  await expect(guia).toContainText("Aquí están sus tarjetas");
+  await page.waitForTimeout(500);
+  const wallet = (await page.getByRole("link", { name: "Wallet" }).boundingBox())!;
+  await page.mouse.click(wallet.x + wallet.width / 2, wallet.y + 20); // tambien entra tocando el menu iluminado
+  await expect(page).toHaveURL(/tarjetas/);
+  await expect(guia).toContainText("Sus tarjetas y billeteras");
+  await page.reload(); // a la mitad: vuelve a empezar
+  await expect(guia).toContainText("¡Hola");
+  await guia.getByRole("button", { name: "Saltar recorrido" }).click();
+  await expect(guia).toHaveCount(0);
+  // Lo que toco al probar no cambia sus preferencias
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cf_ui")!).state.periodo)).toBe("month");
+
+  // Quien ya tiene datos lo ve desde su perfil y vuelve a los suyos
+  base.transacciones = [tx(1, comida, 77.7, "Mi compra real")];
+  base["plan-mensual"] = { Ingreso: 2000, Gasto: 1000 };
+  await page.goto("/perfil?ver=preferencias");
+  await page.getByRole("button", { name: "Ver recorrido por la app" }).click();
+  await guia.getByRole("button", { name: "Empezar" }).click();
+  await expect(page.getByRole("main")).toContainText("Supermercado");
+  await expect(page.getByRole("main")).not.toContainText("Mi compra real");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/perfil\?ver=preferencias/);
+  await page.goto("/");
+  await expect(page.getByRole("main")).toContainText("Mi compra real");
+  await expect(page.getByRole("main")).not.toContainText("Supermercado");
+  expect(escritos).toEqual([]);
+});
+
+test("primeros pasos: avanza con lo que registra y se oculta", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { base } = await cuentaNueva(page);
+  await page.addInitScript(() => { if (!localStorage.getItem("cf_ui")) localStorage.setItem("cf_ui", JSON.stringify({ state: { recorridoVisto: { 1: true } }, version: 0 })); });
+  base["plan-mensual"] = { Ingreso: 2000, Gasto: 1000 };
+  await page.goto("/");
+  const lista = page.getByRole("region", { name: "Primeros pasos" });
+  await expect(lista).toContainText("1 de 4 listos");
+  await lista.getByRole("button", { name: "Registre su primer gasto" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  base.transacciones = [tx(1, comida, 10, "Mercado")];
+  await page.reload();
+  await expect(lista).toContainText("2 de 4 listos");
+  await lista.getByRole("button", { name: "Ocultar" }).click();
+  await page.reload();
+  await expect(page.getByText("Movimientos recientes")).toBeVisible();
+  await expect(lista).toHaveCount(0);
+});
 
 test("otros gastos: el motivo pone la categoria y se clasifican juntos", async ({ page }) => {
   await conSesion(page);

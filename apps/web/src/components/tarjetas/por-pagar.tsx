@@ -1,13 +1,14 @@
 /* Lo que se debe de una tarjeta: el proximo pago y sus compras en cuotas. */
 import { useState, type FormEvent } from "react";
 import { type Adelanto, clavePago, conBilleteras, inicioPagos, parseDate, porPagar, toDateInputValue, type CierreLeido, type CuotaTarjeta, type PeriodoPago } from "@cf/shared";
-import { BellRing, CircleCheck, Loader2, Trash2 } from "lucide-react";
+import { BellRing, CalendarClock, ChevronDown, CircleCheck, Loader2, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { CampoMonto } from "@/components/campo-monto";
 import { Estado } from "@/components/comun";
+import { IconoCategoria } from "@/components/icono-categoria";
 import { MiniTarjeta } from "@/components/tarjetas/cara";
 import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
 import { Button } from "@/components/ui/button";
@@ -131,14 +132,70 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
         <PagosAnotados t={t} p={p} tarjetas={tarjetas} />
         {!listo && aviso !== undefined && <p className="flex gap-1.5 text-xs text-muted-foreground"><BellRing className="mt-0.5 size-3 shrink-0" aria-hidden="true" /> Próximo aviso: {dia(new Date(p.vence.getFullYear(), p.vence.getMonth(), p.vence.getDate() - aviso))}</p>}
       </div>
-      <dl className="flex min-w-0 flex-col divide-y divide-border border-t border-border text-sm tabular-nums 2xl:border-t-0 2xl:border-l 2xl:pl-10 *:flex *:items-baseline *:justify-between *:gap-4 *:py-2.5 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dt]:text-muted-foreground">
+      <div className="flex min-w-0 flex-col border-t border-border 2xl:border-t-0 2xl:border-l 2xl:pl-10">
+      <dl className="flex flex-col divide-y divide-border text-sm tabular-nums *:flex *:items-baseline *:justify-between *:gap-4 *:py-2.5 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dt]:text-muted-foreground">
         <div><dt>{p.delBanco ? `Total de su estado al ${dia(p.cierre)}` : `Consumos del ${dia(p.desde)} al ${dia(p.cierre)}${p.abierto ? ", aún abierto" : ""}`}</dt><dd>{formatMoney(p.consumos)}</dd></div>
         {porCargar > 0 && <div><dt>Cuotas que faltan cargar</dt><dd>{formatMoney(porCargar)}</dd></div>}
         {pagado > 0 && <div><dt>Ya pagó</dt><dd className="text-positivo">-{formatMoney(pagado)}</dd></div>}
-        {siguiente && siguiente.total > 0 && <div><dt>Va para el pago del {dia(siguiente.vence)}{tarde > 0 && <span className="block text-xs">Incluye {formatMoney(tarde)} que su banco aún no cobraba al {dia(p.cierre)}</span>}</dt><dd>{formatMoney(siguiente.total)}</dd></div>}
         {debe.length > 1 && <div><dt>Debe entre todas sus tarjetas</dt><dd>{formatMoney(debe.reduce((s, v) => s + v, 0))}</dd></div>}
       </dl>
+      {siguiente && siguiente.total > 0 && <PagoSiguiente key={t.Id} e={e} s={siguiente} />}
+      </div>
     </Card>
+  );
+}
+
+const A_LA_VISTA = 5;
+/** Lo que ya se junta para el pago que sigue. Al tocarlo muestra que compras y cuotas lo forman. */
+function PagoSiguiente({ e, s }: { e: EstadoDePago; s: PeriodoPago }) {
+  const [abierto, setAbierto] = useState(false);
+  const [elegido, setElegido] = useState<string | null>(null);
+  const [todas, setTodas] = useState(false);
+  const { tarde, detalle, proximo: p } = e;
+  const fila = (m: Transaccion) => ({ id: String(m.Id), nombre: m.Descripcion || m.categoria?.Nombre || "Gasto", nota: dia(parseDate(m.Fecha)), monto: m.Monto, categoria: m.categoria });
+  const grupos = [
+    { clave: "tarde", nombre: `Aún no cobradas al ${dia(p.cierre)}`, monto: tarde, tono: "bg-(--tarjeta)", filas: detalle.tarde.map(fila) },
+    { clave: "nuevas", nombre: `Compras desde el ${dia(s.desde)}`, monto: detalle.nuevas.reduce((x, m) => x + m.Monto, 0), tono: "bg-(--tarjeta)/60", filas: detalle.nuevas.map(fila) },
+    { clave: "cuotas", nombre: "Cuotas que le tocan", monto: s.cuotas.reduce((x, c) => x + c.Monto, 0), tono: "bg-(--tarjeta)/30", filas: s.cuotas.map((c, i) => ({ id: `c${i}`, nombre: c.nombre, nota: `Cuota ${c.cuota.replace("/", " de ")}`, monto: c.Monto, categoria: undefined })) },
+  ].filter((g) => g.monto > 0);
+  const vistos = grupos.filter((g) => !elegido || g.clave === elegido);
+  const filas = vistos.flatMap((g) => g.filas);
+  return (
+    <section aria-label={`Pago del ${dia(s.vence)}`} className="border-t border-border pt-1 text-sm tabular-nums">
+      <button type="button" aria-expanded={abierto} onClick={() => setAbierto(!abierto)} className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring">
+        <span className="min-w-0 flex-1 text-muted-foreground">Va para el pago del {dia(s.vence)}{tarde > 0 && <span className="block text-xs">Incluye {formatMoney(tarde)} que su banco aún no cobraba al {dia(p.cierre)}</span>}</span>
+        <span className="shrink-0 font-semibold">{formatMoney(s.total)}</span>
+        <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform ${abierto ? "rotate-180" : ""}`} aria-hidden="true" />
+      </button>
+      {abierto && (
+        <div className="entra flex flex-col gap-3 pt-2">
+          <div aria-hidden="true" className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
+            {grupos.map((g) => <span key={g.clave} className={`${g.tono} transition-opacity ${elegido && elegido !== g.clave ? "opacity-25" : ""}`} style={{ flexGrow: g.monto, minWidth: 4 }} />)}
+          </div>
+          <div role="group" aria-label="De qué se compone" className="flex flex-col gap-1">
+            {grupos.map((g) => (
+              <button key={g.clave} type="button" aria-pressed={elegido === g.clave} onClick={() => { setElegido(elegido === g.clave ? null : g.clave); setTodas(false); }}
+                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted">
+                <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${g.tono}`} />
+                <span className="min-w-0 flex-1">{g.nombre}</span>
+                <span className="shrink-0 font-semibold">{formatMoney(g.monto)}</span>
+              </button>
+            ))}
+          </div>
+          {vistos.some((g) => !g.filas.length) && <p className="px-2 text-xs text-muted-foreground">Es la diferencia con el estado de su banco: no se puede saber qué compras son.</p>}
+          <ul aria-label={`Lo que suma el pago del ${dia(s.vence)}`} className="divide-y divide-border border-t border-border">
+            {(todas ? filas : filas.slice(0, A_LA_VISTA)).map((f) => (
+              <li key={f.id} className="flex items-center gap-3 px-2 py-2.5">
+                {f.categoria ? <IconoCategoria categoria={f.categoria} /> : <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><CalendarClock className="size-[18px]" /></span>}
+                <span className="min-w-0 flex-1"><span className="block truncate font-medium" title={f.nombre}>{f.nombre}</span><span className="block text-xs text-muted-foreground">{f.nota}</span></span>
+                <span className="shrink-0 font-semibold">{formatMoney(f.monto)}</span>
+              </li>
+            ))}
+          </ul>
+          {filas.length > A_LA_VISTA && <Button type="button" variant="ghost" className="h-11" onClick={() => setTodas(!todas)}>{todas ? "Ver menos" : `Ver las ${filas.length}`}</Button>}
+        </div>
+      )}
+    </section>
   );
 }
 
