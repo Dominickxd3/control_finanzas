@@ -111,3 +111,59 @@ Para corregir: `era 18.50`, `editar` o `eliminar`; antes de eliminar pide confir
 Se le escribe como a una persona: anota gastos, ingresos y pagos de tarjeta (el mismo registro que «Ya pagué»), corrige, y da reportes escritos o en PDF, de todo o de una sola tarjeta. Las de credito van de cierre a cierre, con los mismos dias que la web, y tambien por mes. Avisa 7 y 3 dias antes y el mismo dia del pago de cada tarjeta, y si se pasa el limite del mes; los avisos usan la tabla de `006_avisos_correo.sql`. El monto exacto por pagar solo esta en la web.
 
 La API consulta a Telegram, asi que el bot responde mientras la app este encendida; no necesita una direccion publica.
+
+### Bot de WhatsApp (Meta Cloud API)
+
+Opcional, independiente de Telegram. Un solo número para todos los usuarios; cada
+persona conserva su propia cuenta y conversación. Requiere SQL Server con los
+scripts anteriores, incluyendo control de accesos (010), y ejecutar
+`database/021_whatsapp.sql`. No modifica movimientos ni tablas de Telegram.
+
+Configure el **.env de la raíz** (nunca suba valores reales a Git):
+
+```dotenv
+WHATSAPP_ENABLED=false
+WHATSAPP_FREE_SERVICE_CONFIRMED=false
+WHATSAPP_API_VERSION=v25.0
+WHATSAPP_BOT_NUMBER=
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_BUSINESS_ACCOUNT_ID=
+WHATSAPP_ACCESS_TOKEN=
+WHATSAPP_VERIFY_TOKEN=
+WHATSAPP_APP_SECRET=
+```
+
+- Use los datos de Configuración de API en Meta. El número del bot lleva código
+  de país y dígitos, sin `+`. El token de verificación es un secreto aleatorio
+  elegido por usted, distinto del access token y App Secret.
+- Exponga únicamente el webhook (HTTPS público, por ejemplo un túnel inverso)
+  y configure en Meta `https://SU_HOST/api/whatsapp/webhook`, con `WHATSAPP_VERIFY_TOKEN`.
+  Suscriba el campo `messages` de la cuenta WhatsApp Business y habilite
+  `WHATSAPP_ENABLED=true`. No se expone SQL Server a Internet.
+- Antes de activar `WHATSAPP_FREE_SERVICE_CONFIRMED=true`, compruebe en
+  https://business.whatsapp.com/products/platform-pricing las condiciones
+  aplicables a su cuenta y país. Sin confirmación manual no se envía nada.
+  No se usan plantillas, ni recordatorios automáticos, ni envíos fuera de la
+  ventana de atención de 24 h (margen de un minuto). No se garantiza una tarifa
+  cero si Meta modifica su política. El entorno de prueba tiene restricciones
+  propias de Meta. Puede cambiar al número definitivo actualizando los cuatro
+  identificadores/credenciales asociados y reiniciando la API; revise la suscripción.
+- Mi perfil → Conexiones → WhatsApp: introduzca el número personal y abra el
+  mensaje prellenado. Envíelo desde ese mismo número antes de cinco minutos.
+  El código se guarda como hash, es de un solo uso y no permite tomar una
+  vinculación existente. La desconexión revoca el acceso; no elimina transacciones.
+- El mismo motor de Telegram registra gastos, ingresos, pagos, correcciones y
+  reportes. Las opciones se presentan como códigos de un solo uso durante 10
+  minutos; PDF se transmite a través de Meta. Solo texto de entrada por ahora.
+  No envíe por chat números completos de tarjetas/cuentas, claves ni PIN.
+- El webhook valida la firma sobre el cuerpo original, el WABA y el Phone Number
+  ID. Persiste solo el ID del mensaje para prevenir duplicados (sin contenido).
+  Reclama el ID antes de procesar: si la API se cae después de reclamarlo, el
+  mensaje no se repite automáticamente; revise los movimientos antes de reenviar.
+- Despliegue inicial: **una instancia de la API**. La cola por número y los
+  estados de conversación son en memoria, igual que Telegram. Reiniciar olvida
+  preguntas pendientes, no vínculos ni los IDs de mensajes ya reclamados.
+  Para varias instancias se requiere cola/estado compartidos y control distribuido.
+- Configure una política de retención de IDs que considere el plazo de reintento
+  de Meta; no borre IDs recientes. No se registra texto ni contenido de reportes
+  en las tablas nuevas. Los mensajes y documentos se procesan por Meta.

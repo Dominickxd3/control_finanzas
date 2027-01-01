@@ -105,6 +105,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   private readonly dudas = new Map<number, Duda>();
   private readonly relojes: NodeJS.Timeout[] = [];
   private readonly corte = new AbortController();
+  private externo = false;
   private bot: string | null = null;
   private error: string | null = null;
 
@@ -119,6 +120,34 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     private readonly buzon: BuzonService,
     @InjectRepository(AvisoEnviado) private readonly enviados: Repository<AvisoEnviado>,
   ) {}
+
+  /** Motor independiente: no se registra en Nest ni inicia polling/avisos de Telegram. */
+  crearMotorExterno(api: TelegramApi): TelegramService {
+    const motor = new TelegramService(this.chats, api, this.usuarios, this.transacciones,
+      this.categorias, this.tarjetas, this.events, this.buzon, this.enviados);
+    motor.externo = true;
+    return motor;
+  }
+
+  /** El canal externo verifica identidad y permisos antes de invocar el motor. */
+  async atenderExterno(usuario: Usuario, sesion: number, texto: string, fecha: Date, opcion?: string) {
+    if (!this.externo || usuario.Estado !== 'A') return;
+    try {
+      if (opcion) await this.alTocar(usuario, sesion, { id: 'externo', data: opcion,
+        message: { message_id: 1, chat: { id: sesion, type: 'private' } } });
+      else await this.alEscribir(usuario, sesion, texto, fecha);
+    } catch (e) {
+      await this.enviar(sesion, e instanceof HttpException && e.getStatus() < 500
+        ? e.message : 'No se pudo completar. Revise sus últimos movimientos antes de repetirlo.');
+    }
+  }
+
+  limpiarSesionExterna(sesion: number) {
+    if (!this.externo) return;
+    this.esperas.delete(sesion);
+    this.ultimo.delete(sesion);
+    for (const [id, duda] of this.dudas) if (duda.chat === sesion) this.dudas.delete(id);
+  }
 
   onApplicationBootstrap() {
     if (!this.api.disponible) return this.log.log('Bot sin configurar (TELEGRAM_BOT_TOKEN en .env)');
@@ -250,7 +279,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     const anotar = /^(?:ANOTAR |REGISTRAR |NUEVO )?(GASTO|INGRESO)$/.exec(orden);
     if (anotar) return this.preguntarMonto(usuario, chat, anotar[1] === 'INGRESO', cuando);
     if (/^(?:VER )?(?:MIS )?(?:GASTOS|REPORTES?)$/.test(orden)) return this.enviar(chat, '📊 ¿De cuándo quiere ver sus gastos?', VER);
-    if (orden === 'DESCONECTAR') { await this.desconectar(usuario.Id); return this.events.emitir(usuario.Id, 'telegram'); }
+    if (orden === 'DESCONECTAR') { if (this.externo) return this.enviar(chat, 'Desconecte WhatsApp desde Mi perfil → Conexiones.'); await this.desconectar(usuario.Id); return this.events.emitir(usuario.Id, 'telegram'); }
     if (/^(?:VER |MIS |LOS )?ULTIMOS(?: GASTOS| MOVIMIENTOS)?$/.test(orden)) return this.enviar(chat, await this.ultimos(usuario));
     if (/^(?:VER |MUESTRAME |QUE )?(?:MIS |LAS )?TARJETAS(?: TENGO)?$/.test(orden)) return this.enviar(chat, await this.misTarjetas(usuario, cuando));
     const pago = leerPago(texto, await this.tarjetas.listar(usuario.Id), cuando);

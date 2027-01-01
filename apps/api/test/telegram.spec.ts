@@ -532,3 +532,22 @@ describe('bot de Telegram', () => {
     expect(chats).toEqual([{ UsuarioId: 2, ChatId: 200 }]);
   });
 });
+
+describe('motor externo reutilizado', () => {
+  it('mantiene estado separado de Telegram y no desconecta Telegram desde otro canal', async () => {
+    const { servicio, filas, chats, escribir } = montar();
+    const api = { disponible: true, llamar: vi.fn(async () => undefined) };
+    const motor = servicio.crearMotorExterno(api as never);
+    const usuario = { Id: 1, Nombre: 'Ana Demo', Estado: 'A' } as never;
+    const cantidad = filas.length;
+    await motor.atenderExterno(usuario, 100, 'gasto', new Date());
+    // Telegram tiene el mismo identificador numérico, pero no hereda la pregunta del otro canal.
+    await escribir(100, 'hola');
+    expect(filas).toHaveLength(cantidad);
+    await motor.atenderExterno(usuario, 100, '15 en almuerzo con yape', new Date());
+    expect(filas.at(-1)).toMatchObject({ UsuarioId: 1, Monto: 15 });
+    const anterior = chats.length;
+    await motor.atenderExterno(usuario, 100, '/desconectar', new Date());
+    expect(chats).toHaveLength(anterior);
+  });
+});

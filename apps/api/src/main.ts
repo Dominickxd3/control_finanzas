@@ -9,6 +9,7 @@ import { servirWeb } from './web';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter({ trustProxy: 'loopback' }), { // detras de IIS, la IP es la de la persona y no la del servidor
+    rawBody: true, // Firma HMAC de los webhooks: conservar los bytes originales
     forceCloseConnections: true, // cierra los flujos SSE al reiniciar
   });
   configurarApp(app);
