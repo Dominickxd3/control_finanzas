@@ -1,6 +1,6 @@
 /* Lo que se debe de una tarjeta: el proximo pago y sus compras en cuotas. */
 import { useState, type FormEvent } from "react";
-import { clavePago, conBilleteras, parseDate, porPagar, toDateInputValue, type CierreLeido, type CuotaTarjeta, type PeriodoPago } from "@cf/shared";
+import { type Adelanto, clavePago, conBilleteras, inicioPagos, parseDate, porPagar, toDateInputValue, type CierreLeido, type CuotaTarjeta, type PeriodoPago } from "@cf/shared";
 import { BellRing, CircleCheck, Loader2, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { Link } from "react-router";
@@ -18,29 +18,28 @@ import { nombreTarjeta } from "@/lib/bancos";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { confirmar } from "@/lib/confirmar";
-import { mensajeError, useBuzon, useRefrescar, useTransacciones } from "@/lib/data";
+import { mensajeError, useBuzon, useRefrescar, useTarjetas, useTransacciones } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
-import { inicioPagos, useCierres, usePagosHechos } from "@/lib/conciliacion";
+import { useCierres, usePagosHechos } from "@/lib/conciliacion";
 import { useUI } from "@/lib/ui-store";
 
+/** Cuantos dias antes avisa: los mismos de calcularAvisos */
+const DIAS_AVISO = [7, 3, 1, 0];
 const dia = (f: Date) => f.toLocaleDateString("es-PE", { day: "numeric", month: "short" }).replace(".", "");
 
 /** Lo que falta del proximo pago; `pagos` es lo anotado o detectado. */
 function estadoPago(t: Tarjeta, movimientos: Transaccion[], pagos: Record<string, number>, cierres?: CierreLeido[]) {
   const hoy = new Date();
-  const r = porPagar(t, movimientos, hoy, cierres);
+  const r = porPagar(t, movimientos, hoy, cierres, (vence) => pagos[clavePago(t.Id, vence)]);
   if (!r) return null;
   const { proximo: p } = r;
   const indicado = pagos[clavePago(t.Id, p.vence)];
   const pagado = indicado ?? p.pagado;
   const falta = Math.max(0, Math.round((p.total - pagado) * 100) / 100);
   const listo = !falta && (indicado != null || p.total > 0 || p.delBanco);
-  // Lo pagado por encima de este pago baja lo que queda en cuotas. Si solo una compra debe tanto, fue a esa
-  const adelanto = Math.min(r.luego.despues, Math.max(0, Math.round((pagado - p.total) * 100) / 100));
-  const posibles = adelanto >= 1 ? r.cuotas.filter((c) => c.resta >= adelanto) : [];
   const faltan = Math.round((p.vence.getTime() - new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()).getTime()) / 86_400_000);
-  return { ...r, t, pagado, falta, listo, faltan, adelanto, adelantada: posibles.length === 1 ? posibles[0] : undefined, /** El periodo cerro sin consumos registrados */ sinDatos: !p.abierto && p.consumos === 0 && !p.delBanco && !listo };
+  return { ...r, t, pagado, falta, listo, faltan, /** El periodo cerro sin consumos registrados */ sinDatos: !p.abierto && p.consumos === 0 && !p.delBanco && !listo };
 }
 type EstadoDePago = NonNullable<ReturnType<typeof estadoPago>>;
 
@@ -51,6 +50,12 @@ export function usePagos(tarjetas: Tarjeta[]) {
   const estados = useCierres();
   if (!movimientos) return null;
   return tarjetas.map((t) => estadoPago(t, conBilleteras(t.Id, tarjetas, movimientos), pagos, estados[t.Id]?.cierres)).filter((e) => e !== null).sort((a, b) => a.faltan - b.faltan);
+}
+
+/** Las compras en cuotas de esa tarjeta que avanzaron por un pago adelantado. */
+export function useAdelantadas(id: number) {
+  const { data: tarjetas } = useTarjetas();
+  return usePagos(tarjetas ?? [])?.find((e) => e.t.Id === id)?.adelantadas;
 }
 
 function Plazo({ e: { listo, faltan } }: { e: EstadoDePago }) {
@@ -107,6 +112,7 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
     </Card>
   );
   const { proximo: p, siguiente, pagado, falta, listo, sinDatos, tarde } = e;
+  const aviso = DIAS_AVISO.find((d) => d < e.faltan);
   const porCargar = p.cuotas.reduce((s, c) => s + c.Monto, 0);
   const debe = lista.map((x) => x.falta).filter((v) => v > 0);
 
@@ -123,7 +129,7 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
           <Button variant="outline" className="mt-1 h-11 w-full" onClick={() => setAbierto(true)}><CircleCheck /> {pagado || listo ? "Anotar otro pago" : "Ya pagué"}</Button>
         )}
         <PagosAnotados t={t} p={p} tarjetas={tarjetas} />
-        {!listo && <p className="flex gap-1.5 text-xs text-muted-foreground"><BellRing className="mt-0.5 size-3 shrink-0" aria-hidden="true" /> Le avisaremos 7, 3 y 1 día antes, y el mismo día. Si ya pagó, no.</p>}
+        {!listo && aviso !== undefined && <p className="flex gap-1.5 text-xs text-muted-foreground"><BellRing className="mt-0.5 size-3 shrink-0" aria-hidden="true" /> Próximo aviso: {dia(new Date(p.vence.getFullYear(), p.vence.getMonth(), p.vence.getDate() - aviso))}</p>}
       </div>
       <dl className="flex min-w-0 flex-col divide-y divide-border border-t border-border text-sm tabular-nums 2xl:border-t-0 2xl:border-l 2xl:pl-10 *:flex *:items-baseline *:justify-between *:gap-4 *:py-2.5 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dt]:text-muted-foreground">
         <div><dt>{p.delBanco ? `Total de su estado al ${dia(p.cierre)}` : `Consumos del ${dia(p.desde)} al ${dia(p.cierre)}${p.abierto ? ", aún abierto" : ""}`}</dt><dd>{formatMoney(p.consumos)}</dd></div>
@@ -151,7 +157,13 @@ function FormularioPago({ t, p, falta, cuentas, onCerrar }: { t: Tarjeta; p: Per
     const Monto = Math.round(Number(monto) * 100) / 100;
     setGuardando(true);
     try {
-      await apiRequest("/buzon/pagos", { method: "POST", token, body: { TarjetaId: t.Id, CuentaId: cuenta ? Number(cuenta) : null, Fecha: fecha, Monto } });
+      const anotar = (Otro?: true) => apiRequest<{ Repetido?: { Fecha: string; DelBanco: boolean } }>("/buzon/pagos", { method: "POST", token, body: { TarjetaId: t.Id, CuentaId: cuenta ? Number(cuenta) : null, Fecha: fecha, Monto, Otro } });
+      const { Repetido: r } = await anotar();
+      if (r) {
+        const otro = await confirmar("Ese pago ya está anotado", `${formatMoney(Monto)} del ${dia(parseDate(r.Fecha))}${r.DelBanco ? ", lo avisó su banco" : ""}. Si es el mismo, no hace falta repetirlo.`, "Es otro pago");
+        if (!otro) { await refrescar("buzon"); onCerrar(); return; }
+        await anotar(true);
+      }
       await refrescar("buzon");
       toast.success("Pago anotado", { description: `${nombreTarjeta(t)} · ${formatMoney(Monto)}. No cuenta como un gasto más.` });
       onCerrar();
@@ -269,7 +281,7 @@ function Anillo({ n, de }: { n: number; de: number }) {
  * Compras en cuotas del proximo pago, o las que tocaron en el mes elegido en el grafico.
  * `pagadas`: este pago ya esta cubierto y el que sigue vence ese dia. Se muestran las cuotas que vienen y las compras que termino de pagar.
  */
-export function Cuotas({ lista: todas, mes, pagadas, adelanto }: { lista: (Omit<CuotaTarjeta, "termina"> & { termina?: Date })[]; /** "noviembre" */ mes?: string; pagadas?: Date; /** La compra a la que se adelanto un pago, y cuanto */ adelanto?: { a: CuotaTarjeta; Monto: number } }) {
+export function Cuotas({ lista: todas, mes, pagadas, adelanto }: { lista: (Omit<CuotaTarjeta, "termina"> & { termina?: Date })[]; /** "noviembre" */ mes?: string; pagadas?: Date; adelanto?: Adelanto }) {
   const terminadas = pagadas ? todas.filter((c) => c.quedan === 0) : [];
   const lista = pagadas ? todas.filter((c) => c.quedan > 0).map((c) => ({ ...c, n: c.n + 1, quedan: c.quedan - 1, resta: Math.round((c.resta - c.Monto) * 100) / 100 })) : todas;
   return (
@@ -289,9 +301,8 @@ export function Cuotas({ lista: todas, mes, pagadas, adelanto }: { lista: (Omit<
                 <span className="shrink-0 font-semibold">{formatMoney(c.Monto)}</span>
               </p>
               <p className="mt-0.5">Cuota {c.n} de {c.de}{c.quedan === 0 && <span className="font-medium text-foreground"> · Es la última</span>}</p>
-              {adelanto && c.nombre === adelanto.a.nombre && c.de === adelanto.a.de && c.Monto === adelanto.a.Monto ? (
-                <p><span className="font-medium text-positivo">Adelantó {formatMoney(adelanto.Monto)}</span> · Le quedan cerca de {formatMoney(adelanto.a.resta - adelanto.Monto)}</p>
-              ) : c.quedan > 0 && <p>{c.quedan === 1 ? "Queda 1 más" : `Quedan ${c.quedan} más`}: {formatMoney(c.resta)}{c.termina && `, hasta ${c.termina.toLocaleDateString("es-PE", { month: "short", year: "numeric" })}`}</p>}
+              {c.nombre === adelanto?.a?.nombre && c.de === adelanto.a.de && c.Monto === adelanto.a.Monto && <p><span className="font-medium text-positivo">Adelantó {formatMoney(adelanto.Monto)}</span> · Monto aproximado hasta su próximo estado</p>}
+              {c.quedan > 0 && <p>{c.quedan === 1 ? "Queda 1 más" : `Quedan ${c.quedan} más`}: {formatMoney(c.resta)}{c.termina && `, hasta ${c.termina.toLocaleDateString("es-PE", { month: "short", year: "numeric" })}`}</p>}
             </div>
           </li>
         ))}

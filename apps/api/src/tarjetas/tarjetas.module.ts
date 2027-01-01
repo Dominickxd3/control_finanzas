@@ -12,6 +12,6 @@ import { TarjetasController } from './tarjetas.controller';
   imports: [TypeOrmModule.forFeature([Tarjeta, TarjetaCambio, EstadoTarjeta, PagoTarjeta])],
   controllers: [TarjetasController, EstadosTarjetaController],
   providers: [TarjetasService, EstadosTarjetaService],
-  exports: [TarjetasService],
+  exports: [TarjetasService, EstadosTarjetaService],
 })
 export class TarjetasModule {}

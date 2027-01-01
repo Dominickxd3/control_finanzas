@@ -1,5 +1,5 @@
 /* Avisos que el banco manda por correo: compras (gastos), Wardadito y pagos de tarjeta (no son gastos). */
-import type { MovimientoInterno } from "./conciliacion.js";
+import { unirAnotados, type MovimientoInterno, type PagoAnotado } from "./conciliacion.js";
 import { leerHora } from "./formato.js";
 
 /** `Cuenta` y `Tarjeta`: ultimos digitos, tal como los muestra el correo (3 o 4). En un consumo, `Detalle` es el comercio */
@@ -91,6 +91,13 @@ export const tarjetaDeCuenta = <T extends Tarjeta>(cuenta: string, tarjetas: T[]
 
 /** La tarjeta de ese numero, aunque sea el de una que ya cambio */
 export const tarjetaDeNumero = <T extends Tarjeta>(numero: string, tarjetas: T[]) => tarjetas.find((t) => t.Tipo !== "B" && (t.Ultimos4 === numero || t.NumerosAnteriores?.includes(numero)));
+
+const INTERNOS = { S: "saca", G: "guarda", T: "tarjeta" } as const;
+/** Lo que ya se sabia (`guardados`) con los avisos del correo y lo que anoto la persona, sin repetir. */
+export function internosDelBuzon(guardados: Record<number, MovimientoInterno[]>, avisos: (Datos & { Tipo: keyof typeof INTERNOS | "C"; Cuenta: string | null; Tarjeta: string | null })[], anotados: PagoAnotado[], tarjetas: Tarjeta[]): Record<number, MovimientoInterno[]> {
+  const suyos = avisos.flatMap(({ Tipo, Cuenta, ...a }) => (Tipo !== "C" && Cuenta ? [{ ...a, Cuenta, tipo: INTERNOS[Tipo] }] : []));
+  return unirAnotados(suyos.length ? unirCorreos(guardados, suyos, tarjetas) : guardados, anotados);
+}
 
 const DIAS = 2;
 /**

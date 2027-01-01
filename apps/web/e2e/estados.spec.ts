@@ -129,8 +129,8 @@ test("lo que se pago de mas baja lo que debe en cuotas", async ({ page }) => {
   await page.route("**/api/buzon", (r) => r.fulfill({ json: { Disponible: true, SinLeer: [], Movimientos: [], Pagos: [{ Id: 9, Fecha: "2026-12-28", Monto: 500, CuentaId: null, TarjetaId: 3 }, { Id: 10, Fecha: "2026-12-29", Monto: 600, CuentaId: null, TarjetaId: 3 }] } }));
   await page.reload();
   await expect(linea).toContainText(/Debe en total\s*S\/.400\.00/);
-  await expect(linea).toContainText(/Adelantó a LAVADORA SUR.*-S\/.600\.00/);
-  await expect(page.getByRole("region", { name: "Compras en cuotas" })).toContainText(/Adelantó S\/.600\.00 · Le quedan cerca de S\/.400\.00/);
+  // De las 5 que quedaban cubrio 3: la que viene es la 5
+  await expect(page.getByRole("region", { name: "Compras en cuotas" })).toContainText(/Cuota 5 de 6.*Adelantó S\/.600\.00.*Queda 1 más: S\/.200\.00/);
 });
 
 test("lo que estaba solo en este navegador sube una vez a la base", async ({ page }) => {

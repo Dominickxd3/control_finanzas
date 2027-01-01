@@ -177,6 +177,8 @@ export const pagoTarjetaSchema = z.object({
   CuentaId: z.number().int().positive().nullable(),
   Fecha: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "Elija el día del pago"),
   Monto: dinero(0.01, "Escriba cuánto pagó"),
+  /** Hay uno igual y la persona dijo que es otro */
+  Otro: z.boolean().optional(),
 });
 export type PagoTarjetaInput = z.infer<typeof pagoTarjetaSchema>;
 

@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { simpleParser } from 'mailparser';
 import { Between, IsNull, Like, Not, Repository } from 'typeorm';
-import { billeteraYape, coincidencias, conOtroMedio, cuotaDeCompra, esOtroEnvio, leerAvisoBcp, leerAvisoYape, sugerirCategoria, tarjetaDeCuenta, tarjetaDeNumero, toDateInputValue, YAPE, type PagoAnotado, type PagoTarjetaInput } from '@cf/shared';
+import { billeteraYape, coincidencias, conOtroMedio, cuotaDeCompra, esOtroEnvio, mismoPago, leerAvisoBcp, leerAvisoYape, sugerirCategoria, tarjetaDeCuenta, tarjetaDeNumero, toDateInputValue, YAPE, type PagoAnotado, type PagoTarjetaInput } from '@cf/shared';
 import { CategoriasService } from '../categorias/categorias.service';
 import { exigirScript, faltaColumna, faltaScript, NO_DISPONIBLE } from '../common/columna';
 import { diaLocal } from '../common/fecha';
@@ -115,18 +115,25 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
       Anteriores: propio?.anteriores ?? null,
       Movimientos: todos.filter((m) => !m.MensajeId.startsWith(MANUAL)).map(({ MensajeId: _, ...m }) => m),
       Pagos: todos.filter((m) => m.MensajeId.startsWith(MANUAL)).map(({ Id, Fecha, Monto, Detalle }): PagoAnotado => {
-        const [cuenta, tarjeta] = (Detalle ?? '').split('>').map(Number);
-        return { Id, Fecha, Monto, CuentaId: cuenta || null, TarjetaId: tarjeta };
+        const [cuenta, tarjeta, otro] = (Detalle ?? '').split('>').map(Number);
+        return { Id, Fecha, Monto, CuentaId: cuenta || null, TarjetaId: tarjeta, ...(otro ? { Otro: true } : {}) };
       }),
     };
   }
 
-  async anotarPago(UsuarioId: number, { TarjetaId, CuentaId, Fecha, Monto }: PagoTarjetaInput): Promise<{ mensaje: string; Id?: number }> {
+  /** Si ya hay uno igual, anotado o avisado por el banco, no lo repite: lo dice, y solo con `Otro` se anota. Vale para la web y el bot. */
+  async anotarPago(UsuarioId: number, { TarjetaId, CuentaId, Fecha, Monto, Otro }: PagoTarjetaInput): Promise<{ mensaje: string; Id?: number; Repetido?: { Fecha: string; DelBanco: boolean } }> {
     const suyas = await this.tarjetas.listar(UsuarioId);
     if (!suyas.some((t) => t.Id === TarjetaId && t.Tipo === 'C')) throw new NotFoundException('Tarjeta no encontrada');
     if (CuentaId && !suyas.some((t) => t.Id === CuentaId && t.Tipo === 'D')) throw new NotFoundException('Cuenta no encontrada');
+    if (!Otro) {
+      const { Pagos, Movimientos } = await this.estado(UsuarioId);
+      const delBanco = Movimientos.find((m) => m.Tipo === 'T' && m.Cuenta && m.Tarjeta && tarjetaDeNumero(m.Tarjeta, suyas)?.Id === TarjetaId && mismoPago(m, { Fecha, Monto }));
+      const previo = delBanco ?? Pagos.find((p) => p.TarjetaId === TarjetaId && mismoPago(p, { Fecha, Monto }));
+      if (previo) return { mensaje: 'Ese pago ya estaba anotado', Repetido: { Fecha: previo.Fecha, DelBanco: !!delBanco } };
+    }
     const MensajeId = (MANUAL + randomBytes(32).toString('hex')).slice(0, 64);
-    const nuevo = await this.movimientos.insert({ UsuarioId, MensajeId, Tipo: 'T', Fecha, Monto, Detalle: `${CuentaId ?? 0}>${TarjetaId}` }).catch((e) => {
+    const nuevo = await this.movimientos.insert({ UsuarioId, MensajeId, Tipo: 'T', Fecha, Monto, Detalle: `${CuentaId ?? 0}>${TarjetaId}${Otro ? '>1' : ''}` }).catch((e) => {
       return exigirScript(e, SCRIPT);
     });
     this.events.emitir(UsuarioId, 'buzon');

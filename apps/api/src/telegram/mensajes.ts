@@ -70,7 +70,7 @@ function sacarFecha(original: string, hoy: Date): { texto: string; fecha: Date }
   return { texto, fecha: hoy };
 }
 
-export type PagoDicho = { TarjetaId?: number; CuentaId?: number; Monto?: number; Fecha: string };
+export type PagoDicho = { TarjetaId?: number; CuentaId?: number; Monto?: number; Fecha: string; /** Hay uno igual: se pregunto si es otro */ Otro?: boolean };
 /**
  * "pagué la tarjeta", "pagué 200 de la gold con bcp ayer": lo que se pago es una tarjeta de credito.
  * "pagué 30 de luz con la gold" no: ahi la tarjeta es con que se pago. null si no es un pago de tarjeta.

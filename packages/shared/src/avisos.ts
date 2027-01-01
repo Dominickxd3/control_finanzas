@@ -76,7 +76,7 @@ export function calcularAvisos({ transacciones, metas = [], tarjetas = [], plan,
   // Cuatro avisos por pago, para no insistir: resumen 7 dias antes, 3 dias antes, 1 dia antes y el mismo dia. Lo ya pagado no avisa.
   const vencen = tarjetas.flatMap((t) => {
     if (t.Tipo !== "C" || !t.DiaPago) return [];
-    const p = transacciones && porPagar({ ...t, DiaCorte: t.DiaCorte ?? null }, conBilleteras(t.Id, tarjetas, transacciones), hoy, estados[t.Id]?.cierres)?.proximo;
+    const p = transacciones && porPagar({ ...t, DiaCorte: t.DiaCorte ?? null }, conBilleteras(t.Id, tarjetas, transacciones), hoy, estados[t.Id]?.cierres, (v) => pagos[clavePago(t.Id, v)])?.proximo;
     const fecha = p ? p.vence : proximoDia(t.DiaPago, hoy);
     const indicado = pagos[clavePago(t.Id, fecha)];
     const falta = p ? Math.max(0, Math.round((p.total - (indicado ?? p.pagado)) * 100) / 100) : 0;

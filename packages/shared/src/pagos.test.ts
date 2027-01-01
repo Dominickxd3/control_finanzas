@@ -55,6 +55,29 @@ describe("por pagar", () => {
     // Periodo aun abierto: al mes que sigue solo pasan las cuotas
     expect(porPagar(tarjeta, lista.slice(0, 2), new Date(2026, 11, 20))).toMatchObject({ proximo: { total: 2000, abierto: true }, luego: { siguiente: 300, despues: 1200 } });
   });
+  it("al adelantar una compra en cuotas, el contador avanza y el resto queda en las que faltan", () => {
+    const lista = [g("2026-12-10", 100), g("2026-12-06", 200, "LAVADORA SUR 01/06")]; // toca 300; despues quedan 5 de 200
+    const con = (pagado: number, mas: typeof lista = [], ahora = hoy) => porPagar(tarjeta, [...lista, ...mas], ahora, [], (v) => (v.getMonth() === 0 ? pagado : undefined))!;
+    expect(con(300)).toMatchObject({ adelanto: { Monto: 0 }, cuotas: [{ n: 1, quedan: 5, resta: 1000 }] });
+    // 795 son casi 4 cuotas: lo que falta es una sola
+    expect(con(1095)).toMatchObject({ adelanto: { Monto: 795, a: { nombre: "LAVADORA SUR", de: 6 } }, cuotas: [{ n: 5, quedan: 1, resta: 205 }], siguiente: { total: 205 }, luego: { siguiente: 205, despues: 0 } });
+    expect(con(1100).cuotas).toMatchObject([{ n: 5, Monto: 200 }]);
+    expect(con(350).cuotas).toMatchObject([{ n: 1, quedan: 5, Monto: 190 }]); // no llega a una cuota
+    expect(con(1300)).toMatchObject({ cuotas: [{ n: 6, quedan: 0 }], siguiente: { total: 0 } });
+    // En el grafico del mes, la misma cuota
+    const mes = (ahora: Date) => gastoDelMes(1, lista, "2027-01", ahora, con(1095, [], ahora).adelantadas);
+    expect(mes(new Date(2027, 0, 2))).toMatchObject({ porCargar: 205, cuotas: [{ n: 6, de: 6, quedan: 0 }] });
+    expect(mes(new Date(2027, 0, 20))).toMatchObject({ porCargar: 205, cuotas: [{ n: 6, de: 6, quedan: 0 }] });
+    // Pasado el vencimiento sigue adelantada, hasta que el banco cobra la siguiente
+    const enero = new Date(2027, 0, 20);
+    expect(con(1095, [], enero)).toMatchObject({ proximo: { total: 205, cuotas: [{ cuota: "6/6" }] }, adelanto: { Monto: 0 }, cuotas: [{ n: 6, quedan: 0 }] });
+    expect(con(1095, [g("2027-01-06", 200, "LAVADORA SUR 02/06")], enero).cuotas).toMatchObject([{ n: 2, quedan: 4 }]);
+    expect(con(1095, [], new Date(2027, 1, 20)).cuotas.every((c) => c.n <= c.de)).toBe(true);
+    // Si otra compra tambien debe tanto, no se adivina a cual fue
+    const otra = [g("2026-12-07", 300, "COCINA NORTE 01/06")];
+    expect(con(1395, otra)).toMatchObject({ adelanto: { Monto: 795 }, cuotas: [{ n: 1 }, { n: 1 }] });
+    expect(con(1395, otra).adelanto.a).toBeUndefined();
+  });
   it("gasto de un mes: compras, cuotas de entonces y, en el mes en curso, las que faltan cargar", () => {
     const nov = [g("2026-11-13", 80.50, "MP*PRODUCTOS 05/12"), g("2026-11-20", 200.10, "MERCADO P 05/06"), g("2026-11-20", 30, "TIENDA 03/03"), g("2026-11-02", 70, "OTRA 01/06", 2), g("2026-11-08", 50), g("2026-11-09", 900, "PAGO DE TARJETA")];
     expect(gastoDelMes(1, nov, "2026-11", hoy)).toMatchObject({ total: 360.60, compras: 50, porCargar: 0, cuotas: [{ n: 5, de: 12, quedan: 7, resta: 563.50 }, { n: 5, de: 6 }, { n: 3, de: 3, quedan: 0 }] });

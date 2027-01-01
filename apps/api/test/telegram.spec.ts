@@ -2,10 +2,10 @@
 import 'reflect-metadata';
 import { NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi, onTestFinished } from 'vitest';
-import { conBilleteras, porPagar, toDateInputValue } from '@cf/shared';
+import { conBilleteras, mismoPago, porPagar, toDateInputValue } from '@cf/shared';
 import { cicloDe, leerAnotacion, leerFecha, leerPago, leerPeriodo, separar } from '../src/telegram/mensajes';
 import { ErrorTelegram } from '../src/telegram/telegram.api';
-import { TelegramService } from '../src/telegram/telegram.service';
+import { iconoDe, TelegramService } from '../src/telegram/telegram.service';
 
 const ahora = new Date(2026, 11, 31, 13, 20);
 const medios = [{ Id: 1, Banco: 'BCP', Alias: 'Clasica', Ultimos4: '1111' }, { Id: 2, Banco: 'BCP', Alias: 'Dorada', Ultimos4: '2222' }, { Id: 3, Banco: 'Yape', Alias: 'Personal', Ultimos4: null }];
@@ -113,12 +113,12 @@ function montar() {
   const correos: object[] = [];
   const buzon = {
     estado: async (u: number) => ({ Pagos: pagos.filter((p) => p.UsuarioId === u), Movimientos: correos }),
-    anotarPago: async (UsuarioId: number, d: object) => { const p = { Id: 900 + pagos.length, UsuarioId, ...d } as (typeof pagos)[0]; pagos.push(p); return { mensaje: '', Id: p.Id }; },
+    anotarPago: async (UsuarioId: number, d: { TarjetaId: number; Fecha: string; Monto: number; Otro?: boolean }) => { const previo = !d.Otro && pagos.find((x) => x.UsuarioId === UsuarioId && x.TarjetaId === d.TarjetaId && mismoPago(x, d)); if (previo) return { mensaje: '', Repetido: { Fecha: previo.Fecha, DelBanco: false } }; const p = { Id: 900 + pagos.length, UsuarioId, ...d } as (typeof pagos)[0]; pagos.push(p); return { mensaje: '', Id: p.Id }; },
     quitarPago: async (u: number, id: number) => { const i = pagos.findIndex((p) => p.Id === id && p.UsuarioId === u); if (i < 0) throw new NotFoundException('Pago no encontrado'); pagos.splice(i, 1); },
   };
   const ids = new Set<string>();
   const avisados = { existsBy: async (w: { UsuarioId: number; AvisoId: string }) => ids.has(`${w.UsuarioId}${w.AvisoId}`), insert: async (w: { UsuarioId: number; AvisoId: string }) => void ids.add(`${w.UsuarioId}${w.AvisoId}`), delete: async (w: { UsuarioId: number; AvisoId: string }) => void ids.delete(`${w.UsuarioId}${w.AvisoId}`) };
-  const servicio = new TelegramService(...([repo, api, { findById: async (id: number) => personas[id] ?? null, planMensual: async () => plan }, transacciones, { listar: async (t?: string) => cats.filter((c) => !t || c.Tipo === t), obtener: async (id: number) => { const c = cat(id); if (!c) throw new NotFoundException('Categoria no encontrada'); return c; } }, { listar: async (u: number) => (u === 1 ? medios.map((x) => ({ ...x, Tipo: x.Id === 2 ? 'C' : 'D', DiaCorte: 25, DiaPago: 20 })) : []) }, { emitir: vi.fn() }, buzon, avisados] as unknown as ConstructorParameters<typeof TelegramService>));
+  const servicio = new TelegramService(...([repo, api, { findById: async (id: number) => personas[id] ?? null, planMensual: async () => plan }, transacciones, { listar: async (t?: string) => cats.filter((c) => !t || c.Tipo === t), obtener: async (id: number) => { const c = cat(id); if (!c) throw new NotFoundException('Categoria no encontrada'); return c; } }, { listar: async (u: number) => (u === 1 ? medios.map((x) => ({ ...x, Tipo: x.Id === 2 ? 'C' : 'D', DiaCorte: 25, DiaPago: 20 })) : []) }, { emitir: vi.fn() }, buzon, avisados, { listar: async () => ({ Disponible: true, Tarjetas: {} }) }] as unknown as ConstructorParameters<typeof TelegramService>));
   const escribir = async (id: number, text: string, type = 'private') => { await servicio.atender({ update_id: 1, message: { date: ahora.getTime() / 1000, text, chat: { id, type } } }); return enviados.at(-1)?.text; };
   const tocar = async (id: number, data: string) => { await servicio.atender({ update_id: 1, callback_query: { id: 'q', data, message: { message_id: 7, chat: { id, type: 'private' } } } }); return enviados.filter((e) => e.text).at(-1)?.text; };
   return { api, plan, pagos, correos, servicio, chats, filas, enviados, transacciones, escribir, tocar };
@@ -127,7 +127,7 @@ function montar() {
 describe('bot de Telegram', () => {
   it('registra, corrige y deshace, siempre en la cuenta de ese chat', async () => {
     const { filas, transacciones, escribir, tocar } = montar();
-    expect(await escribir(100, '15.50 almuerzo con yape')).toMatch(/Gasto anotado\nS\/ 15\.50 · almuerzo\nAlimentacion · 31.*1:20 p\. m\. · Yape Personal/);
+    expect(await escribir(100, '15.50 almuerzo con yape')).toMatch(/Gasto anotado\nS\/ 15\.50 · almuerzo\nAlimentacion · 31.*1:20 p\. m\. · 💳🟣 Yape Personal/);
     const { Id } = filas[1];
     expect(filas[1]).toMatchObject({ UsuarioId: 1, Monto: 15.5, CategoriaId: 5, TarjetaId: 3, Hora: '13:20' });
     expect(await tocar(100, `C:${Id}:12`)).toContain('Otros gastos');
@@ -151,7 +151,7 @@ describe('bot de Telegram', () => {
     expect(r).toContain('BCP Dorada •• 2222');
     expect(r).not.toContain('¿Con qué pagó?');
     expect(filas[1].TarjetaId).toBe(2);
-    expect(await escribir(100, 'Mis tarjetas')).toMatch(/BCP Clasica •• 1111 · Débito\nGastado este mes: S\/ 0\.00\n\nBCP Dorada •• 2222 · Crédito\nGastado en su periodo actual: S\/ 15\.50\nPróximo cierre: 25.*2027\nPróximo día de pago: 20.*2027/);
+    expect(await escribir(100, 'Mis tarjetas')).toMatch(/💳🟠 BCP Clasica •• 1111 · Débito\nGastado este mes: S\/ 0\.00\n\n💳🟡 BCP Dorada •• 2222 · Crédito\nGastado en su periodo actual: S\/ 15\.50\nPróximo cierre: 25.*2027\nPróximo día de pago: 20.*2027/);
     expect(await escribir(100, '¿Qué tarjetas tengo?')).toContain('Sus tarjetas');
     await tocar(100, `T:${Id}:0`);
     expect(filas[1].TarjetaId).toBeNull();
@@ -286,16 +286,27 @@ describe('bot de Telegram', () => {
     if (process.env.PDF_MUESTRA) (await import('node:fs')).writeFileSync(process.env.PDF_MUESTRA, Buffer.from((enviados.at(-1) as unknown as { pdf: ArrayBuffer }).pdf));
     expect(await escribir(100, 'reporte de noviembre en pdf')).toContain('No hay movimientos para poner');
     expect(await escribir(100, 'reporte por tarjeta')).toContain('¿De cuál');
-    expect(botones().map((b) => b.text)).toEqual(['BCP Clasica •• 1111 · S/ 0.00', 'BCP Dorada •• 2222 · S/ 8.00', 'Yape Personal · S/ 15.00', '💵 Efectivo · S/ 0.00']);
+    expect(botones().map((b) => b.text)).toEqual(['💳🟠 BCP Clasica •• 1111 · S/ 0.00', '💳🟡 BCP Dorada •• 2222 · S/ 8.00', '💳🟣 Yape Personal · S/ 15.00', '💵 Efectivo · S/ 0.00']);
   });
   it('pago de tarjeta: pregunta lo que falta y lo guarda como pago, no como gasto', async () => {
     const { pagos, filas, escribir, tocar } = montar();
     expect(await escribir(100, '✅ Pagué mi tarjeta')).toContain('¿Cuánto pagó?'); // solo tiene una de credito
     expect(await escribir(100, '200')).toContain('¿De qué cuenta salió?');
-    expect(await tocar(100, 'g:c:1')).toMatch(/Pago de tarjeta anotado\nS\/ 200\.00 · BCP Dorada[^]*desde BCP Clasica/);
+    expect(await tocar(100, 'g:c:1')).toMatch(/Pago de tarjeta anotado\nS\/ 200\.00 · 💳🟡 BCP Dorada[^]*desde 💳🟠 BCP Clasica/);
     expect(pagos).toEqual([expect.objectContaining({ UsuarioId: 1, TarjetaId: 2, CuentaId: 1, Monto: 200, Fecha: '2026-12-31' })]);
     expect(await tocar(100, 'g:c:1')).toContain('quedó atrás'); // tocar otra vez no lo repite
-    expect(await escribir(100, 'pagué 200 de la dorada con clasica')).toContain('ya había un pago igual');
+    // Dicho otra vez no se repite: pregunta, por boton o escrito
+    for (const mismo of ['sí', 'es el mismo']) {
+      expect(await escribir(100, 'pagué 200 de la dorada con clasica')).toMatch(/ya está anotado[^]*Todavía no anoté nada/);
+      expect(await escribir(100, mismo)).toContain('no lo repetí');
+    }
+    await escribir(100, 'pagué 200 de la dorada con clasica');
+    expect(await tocar(100, 'g:i:0')).toContain('no lo repetí');
+    expect(pagos).toHaveLength(1);
+    await escribir(100, 'pagué 200 de la dorada con clasica');
+    expect(await tocar(100, 'g:o:0')).toContain('Pago de tarjeta anotado');
+    expect(await tocar(100, 'g:o:0')).toContain('quedó atrás');
+    expect(pagos).toHaveLength(2);
     expect(await escribir(100, 'pagué 30 de luz con la dorada')).toContain('Gasto anotado');
     expect(filas).toHaveLength(2);
     expect(await tocar(100, 'g:x:901')).toContain('¿Eliminar este pago?');
@@ -320,8 +331,44 @@ describe('bot de Telegram', () => {
     const feb = async (d: number) => { const n = enviados.length; await servicio.revisar(new Date(2027, 1, d, 9)); return enviados.slice(n).filter((e) => e.chat_id === 100).length; };
     expect([await feb(17), await feb(20)]).toEqual([0, 0]);
     pagos.length = 0;
-    correos.push({ Tipo: 'T', Fecha: '2027-02-14', Monto: 10, Detalle: '1111>2222' }); // lo dijo el correo del banco
+    correos.push({ Tipo: 'T', Fecha: '2027-02-14', Monto: 10, Cuenta: '5011', Tarjeta: '2222', Detalle: 'VISA ORO' }); // lo dijo el correo del banco
     expect(await feb(20)).toBe(0);
+  });
+  it('pago a medias: avisa lo que falta, sin sumar dos veces el que anoto y el que aviso el banco', async () => {
+    const { servicio, enviados, pagos, correos, transacciones } = montar();
+    await transacciones.crear(1, { CategoriaId: 5, Monto: 900, Fecha: '2027-01-10', TarjetaId: 2 } as never);
+    pagos.push({ Id: 1, UsuarioId: 1, TarjetaId: 2, CuentaId: null, Fecha: '2027-02-10', Monto: 450 });
+    correos.push({ Tipo: 'T', Fecha: '2027-02-10', Monto: 450, Cuenta: '5011', Tarjeta: '2222', Detalle: 'VISA ORO' });
+    await servicio.revisar(new Date(2027, 1, 17, 9));
+    expect(enviados.at(-1)!.text).toMatch(/vence en 3 días[^]*450\.00/);
+    correos.push({ Tipo: 'T', Fecha: '2027-02-15', Monto: 450, Cuenta: '5011', Tarjeta: '2222', Detalle: 'VISA ORO' }); // el resto
+    const n = enviados.length;
+    await servicio.revisar(new Date(2027, 1, 19, 9));
+    expect(enviados.slice(n).filter((e) => e.chat_id === 100)).toEqual([]);
+  });
+  it('«era 18» despues de un pago no cambia el gasto anterior', async () => {
+    const { filas, escribir } = montar();
+    await escribir(100, 'gasté 15 en almuerzo con yape');
+    await escribir(100, 'pagué 200 de la dorada con clasica');
+    expect(await escribir(100, 'era 300')).toContain('Lo último que anotó fue un pago de tarjeta');
+    expect(filas.at(-1)).toMatchObject({ Monto: 15 });
+    await escribir(100, 'gasté 8 en taxi con yape');
+    await escribir(100, 'era 9');
+    expect(filas.at(-1)).toMatchObject({ Monto: 9 });
+  });
+  it('pasada la medianoche reconoce el gasto de hace un rato', async () => {
+    const { filas, enviados, servicio, transacciones } = montar();
+    const a = async (...hora: [number, number]) => { const f = new Date(2026, 11, 31, ...hora); vi.setSystemTime(f); await servicio.atender({ update_id: 1, message: { date: +f / 1000, text: 'gasté 20 en taxi con yape', chat: { id: 100, type: 'private' } } }); return enviados.at(-1)?.text; };
+    await transacciones.crear(1, { CategoriaId: 5, Monto: 20, Fecha: '2026-12-30', Hora: '23:50', Descripcion: 'TAXI SUR', TarjetaId: 3 } as never);
+    vi.useFakeTimers({ now: new Date(2026, 11, 31, 0, 30), toFake: ['Date'] });
+    onTestFinished(() => void vi.useRealTimers());
+    expect(await a(0, 30)).toContain('¿Es el mismo?');
+    expect(await a(13, 0)).toContain('Gasto anotado'); // ya es otro dia
+    expect(filas).toHaveLength(3);
+  });
+  it('cada tarjeta lleva su icono', () => {
+    const de = (Banco: string, Alias: string, Tipo: 'C' | 'D' | 'B' = 'C') => iconoDe({ Banco, Alias, Tipo });
+    expect([de('BCP', 'BCP LATAM PASS GOLD'), de('BCP', 'QORE'), de('BCP', 'iO'), de('BCP', 'CLASICA', 'D'), de('Yape', 'Personal', 'B'), de('Interbank', 'Compras'), de('Otro banco', 'Mia')]).toEqual(['💳🟡', '💳🔵', '💳⚫', '💳🟠', '📱🟣', '💳🟢', '💳']);
   });
   it('avisa si se pasa de su limite del mes', async () => {
     const { plan, servicio, enviados, escribir } = montar();

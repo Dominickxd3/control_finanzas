@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { HttpException, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { armarReporte, calcularAvisos, categoriaDeMotivo, clavePago, conBilleteras, conOtroMedio, esPagoTarjeta, formatDate, formatHora, formatMoney, limiteGasto, MAX_MOTIVO, nombreTarjeta, pagoTarjetaSchema, parseDate, periodoAnterior, plano, porPagar, proximoDia, separarPropios, sugerirCategoria, tarjetaDeNumero, toDateInputValue, transaccionParcialSchema, transaccionSchema, variacion } from '@cf/shared';
+import { armarReporte, calcularAvisos, categoriaDeMotivo, clavePago, conBilleteras, conOtroMedio, esPagoTarjeta, formatDate, formatHora, formatMoney, limiteGasto, MAX_MOTIVO, nombreTarjeta, pagoTarjetaSchema, parseDate, periodoAnterior, plano, porPagar, proximoDia, internosDelBuzon, pagosPorVencimiento, separarPropios, sugerirCategoria, toDateInputValue, transaccionParcialSchema, transaccionSchema, variacion } from '@cf/shared';
 import { AvisoEnviado } from '../avisos/entities/aviso-enviado.entity';
 import { BuzonService } from '../buzon/buzon.service';
 import type { Categoria } from '../categorias/entities/categoria.entity';
@@ -11,6 +11,7 @@ import { CategoriasService } from '../categorias/categorias.service';
 import { exigirScript, faltaColumna, faltaScript } from '../common/columna';
 import { EventsService } from '../events/events.service';
 import type { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
+import { EstadosTarjetaService } from '../tarjetas/estados-tarjeta.service';
 import { TarjetasService } from '../tarjetas/tarjetas.service';
 import type { Transaccion } from '../transacciones/entities/transaccion.entity';
 import { TransaccionesService } from '../transacciones/transacciones.service';
@@ -80,6 +81,7 @@ const AYUDA = [
   '✏️ <b>Si se equivocó</b>', 'era 18', 'era ayer', '',
   'También puede usar los botones de abajo. Para desconectar este chat: /desconectar',
 ].join('\n');
+const MISMO_PAGO = '👍 Es el mismo: no lo repetí. Ya se descuenta de su tarjeta.';
 const PERIODOS = [['Hoy', 'hoy'], ['Esta semana', 'esta semana'], ['Este mes', 'este mes'], ['Mes pasado', 'mes pasado']];
 const VER = { reply_markup: { inline_keyboard: enFilas(PERIODOS.map(([text], n) => ({ text, callback_data: `r:${n}` }))) } };
 /** Los mensajes llevan negritas en HTML: lo que escribio la persona va siempre escapado */
@@ -87,10 +89,25 @@ const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const nombrePila = (u: Usuario | null) => esc(u?.Nombre.trim().split(' ')[0] ?? '');
 /** "BCP Dorada •• 2222": por chat se reconoce mejor con su alias */
 const nombreDe = (t: Pick<Tarjeta, 'Banco' | 'Alias' | 'Ultimos4'>) => `${plano(t.Alias).includes(plano(t.Banco)) ? t.Alias : `${t.Banco} ${t.Alias}`}${t.Ultimos4 ? ` •• ${t.Ultimos4}` : ''}`;
+/** El color con que se ve cada tarjeta en el Wallet: los botones de Telegram no aceptan imagenes propias */
+const COLORES: [RegExp, string][] = [
+  [/\b(?:GOLD|ORO|DORADA)\b/, '🟡'], [/\b(?:PLATINUM|PLATINO|SILVER|PLATA)\b/, '⚪'], [/\b(?:BLACK|NEGRA|SIGNATURE|INFINITE|IO)\b/, '⚫'], [/\bCLASICA\b/, '🟠'],
+  [/YAPE|RIPLEY/, '🟣'], [/INTERBANK|FALABELLA|MIBANCO|\bBIM\b/, '🟢'], [/SCOTIA|NACION/, '🔴'], [/PICHINCHA/, '🟡'], [/BCP|BBVA|CONTINENTAL|BANBIF|CREDITO|\bSIP\b|PLIN/, '🔵'],
+];
+export const iconoDe = (t: Pick<Tarjeta, 'Banco' | 'Alias' | 'Tipo'>) => {
+  const buscar = (texto: string) => COLORES.find(([patron]) => patron.test(plano(texto)))?.[1];
+  return `${t.Tipo === 'B' ? '📱' : '💳'}${(t.Tipo === 'B' ? buscar(t.Banco) : buscar(t.Alias) ?? buscar(t.Banco)) ?? ''}`;
+};
+const conIcono = (t: Tarjeta) => `${iconoDe(t)} ${nombreDe(t)}`;
 /** El reporte nombra las tarjetas como la web; en el chat llevan su alias */
 const diaAntes = (f: string) => { const d = parseDate(f); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1); };
 const diaDespues = (f: string) => { const d = parseDate(f); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1); };
-const conAlias = (nombre: string, tarjetas: Tarjeta[]) => { const t = tarjetas.find((x) => nombreTarjeta(x) === nombre); return t ? nombreDe(t) : nombre; };
+const conAlias = (nombre: string, tarjetas: Tarjeta[]) => { const t = tarjetas.find((x) => nombreTarjeta(x) === nombre); return t ? conIcono(t) : nombre; };
+/** De anoche, hace pocas horas: pasada la medianoche, «gasté 20 en taxi» puede ser el que el banco aviso con fecha de ayer */
+const haceRato = (t: { Fecha: string; Hora?: string | null }, cuando: Date) => {
+  const horas = t.Hora ? (+cuando - +new Date(`${t.Fecha}T${t.Hora}:00`)) / HORA : -1;
+  return horas >= 0 && horas <= 6;
+};
 const TIPOS = { C: 'Crédito', D: 'Débito', B: 'Billetera' };
 const pausa = (ms: number) => new Promise<void>((r) => void setTimeout(r, ms).unref());
 
@@ -102,6 +119,8 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   /** Por chat. Si la app se reinicia se olvidan, y solo hay que volver a pedirlo */
   private readonly esperas = new Map<number, Espera>();
   private readonly ultimo = new Map<number, number>();
+  /** El ultimo pago de tarjeta, si fue lo ultimo que anoto: «era 18» no debe cambiar un gasto anterior */
+  private readonly ultimoPago = new Map<number, number>();
   private readonly dudas = new Map<number, Duda>();
   private readonly relojes: NodeJS.Timeout[] = [];
   private readonly corte = new AbortController();
@@ -118,6 +137,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     private readonly events: EventsService,
     private readonly buzon: BuzonService,
     @InjectRepository(AvisoEnviado) private readonly enviados: Repository<AvisoEnviado>,
+    private readonly estados: EstadosTarjetaService,
   ) {}
 
   onApplicationBootstrap() {
@@ -240,6 +260,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     this.esperas.delete(chat);
     const vigente = espera && +cuando - espera.desde < PACIENCIA ? espera : undefined;
     if (vigente?.que === 'igual' && /^(?:SI|(?:SI )?(?:ES )?EL MISMO|MISMO|(?:NO )?(?:ES )?OTRO|NO)$/.test(orden)) return this.resolver(usuario, chat, vigente.duda, /OTRO|^NO$/.test(orden) ? 0 : vigente.Id);
+    if (vigente?.que === 'pago' && vigente.pago.Otro && /^(?:SI|(?:SI )?(?:ES )?EL MISMO|MISMO|(?:NO )?(?:ES )?OTRO(?: PAGO)?|NO)$/.test(orden)) return /OTRO|^NO$/.test(orden) ? this.pagar(usuario, chat, vigente.pago, vigente.desde) : this.enviar(chat, MISMO_PAGO);
     if (/^(?:CANCELAR|NO|NADA)$/.test(orden)) return this.enviar(chat, 'De acuerdo, lo dejo como está 👍');
     // "hoy" responde a que fecha fue; en otro momento pide el reporte del dia
     if (vigente?.que === 'F') { await this.responder(usuario, chat, vigente, texto, cuando); return; }
@@ -311,7 +332,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     if (!dto.success) return decir(dto.error.issues[0].message);
     // Puede ser el mismo dos veces, o el que ya entro por el correo del banco
     // Si dijo con que pago y el otro salio de otra tarjeta, es otro
-    const iguales = nuevo ? [] : previos.filter((t) => t.Monto === a.Monto && t.Fecha === a.Fecha && (t.categoria.Tipo === 'I') === a.ingreso
+    const iguales = nuevo ? [] : previos.filter((t) => t.Monto === a.Monto && (t.Fecha === a.Fecha || (a.esHoy && haceRato(t, cuando))) && (t.categoria.Tipo === 'I') === a.ingreso
       && !(a.efectivo ? t.TarjetaId : a.TarjetaId && conOtroMedio(a.Descripcion, a.TarjetaId, t, tarjetas)));
     if (iguales.length && varios) return decir(`Ya hay uno de ${formatMoney(a.Monto)} ese día (${esc(iguales[0].Descripcion || iguales[0].categoria.Nombre)}). Si es otro, mándemelo solo.`);
     if (iguales.length) return this.preguntarIgual(chat, { chat, texto, desde: +cuando, elegida }, a.Monto, iguales, tarjetas);
@@ -331,7 +352,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     const lista = [...iguales].sort((x, y) => Number(!!x.Motivo) - Number(!!y.Motivo) || (y.Hora ?? '').localeCompare(x.Hora ?? '')).slice(0, 3); // primero los que aun no dicen en que fueron
     this.esperas.set(chat, { que: 'igual', duda: id, Id: lista[0].Id, desde: duda.desde });
     const quien = (t: (typeof lista)[0]) => t.Descripcion || t.categoria.Nombre;
-    const medio = (t: (typeof lista)[0]) => { const x = tarjetas.find((y) => y.Id === t.TarjetaId); return x && nombreDe(x); };
+    const medio = (t: (typeof lista)[0]) => { const x = tarjetas.find((y) => y.Id === t.TarjetaId); return x && conIcono(x); };
     return this.enviar(chat, [
       `⚠️ <b>Ese día ya hay ${lista.length > 1 ? 'otros' : 'uno'} de ${formatMoney(monto)}</b>`, ...lista.map((t) => `• ${esc([quien(t), t.Motivo, t.Hora && formatHora(t.Hora), medio(t)].filter(Boolean).join(' · '))}`), '', '¿Es el mismo? Todavía no anoté nada.',
     ].join('\n'), { reply_markup: { inline_keyboard: [
@@ -395,6 +416,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     const suelto = leerAnotacion(texto, tarjetas, cuando);
     if (e.que === 'pago') {
       const { pago } = e;
+      if (pago.Otro) { this.esperas.set(chat, e); return false; } // solo falta decir si es otro
       if (!pago.TarjetaId) { const t = medioEscrito(texto, tarjetas.filter((x) => x.Tipo === 'C')); return t ? this.pagar(usuario, chat, { ...pago, TarjetaId: t }, e.desde) : false; }
       if (!pago.Monto) return suelto && suelto !== 'dudoso' && !suelto.Descripcion ? this.pagar(usuario, chat, { ...pago, Monto: suelto.Monto }, e.desde) : false;
       const cuenta = medioEscrito(texto, tarjetas.filter((x) => x.Tipo === 'D'));
@@ -430,34 +452,43 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       this.esperas.set(chat, { que: 'pago', pago: sabido, desde });
       return this.enviar(chat, texto, botones.length ? { reply_markup: { inline_keyboard: enFilas(botones, 1) } } : {});
     };
-    if (!TarjetaId) return preguntar('💳 ¿Qué tarjeta pagó?', creditos.map((t) => ({ text: nombreDe(t), callback_data: `g:t:${t.Id}` })));
+    if (!TarjetaId) return preguntar('¿Qué tarjeta pagó?', creditos.map((t) => ({ text: conIcono(t), callback_data: `g:t:${t.Id}` })));
     const tarjeta = creditos.find((t) => t.Id === TarjetaId);
     if (!tarjeta) return this.enviar(chat, 'Esa tarjeta ya no está en su Wallet.');
-    if (!pago.Monto) return preguntar(`💳 <b>${esc(nombreDe(tarjeta))}</b>\n\n¿Cuánto pagó? Escriba solo el número.`);
-    if (CuentaId === undefined) return preguntar(`<b>${formatMoney(pago.Monto)}</b> de ${esc(nombreDe(tarjeta))}.\n\n¿De qué cuenta salió?`, [...cuentas.map((t) => ({ text: nombreDe(t), callback_data: `g:c:${t.Id}` })), { text: 'Otra cuenta o efectivo', callback_data: 'g:c:0' }]);
-    const dto = pagoTarjetaSchema.safeParse({ TarjetaId, CuentaId, Fecha: pago.Fecha, Monto: pago.Monto });
+    if (!pago.Monto) return preguntar(`<b>${esc(conIcono(tarjeta))}</b>\n\n¿Cuánto pagó? Escriba solo el número.`);
+    if (CuentaId === undefined) return preguntar(`<b>${formatMoney(pago.Monto)}</b> de ${esc(conIcono(tarjeta))}.\n\n¿De qué cuenta salió?`, [...cuentas.map((t) => ({ text: conIcono(t), callback_data: `g:c:${t.Id}` })), { text: 'Otra cuenta o efectivo', callback_data: 'g:c:0' }]);
+    const dto = pagoTarjetaSchema.safeParse({ TarjetaId, CuentaId, Fecha: pago.Fecha, Monto: pago.Monto, Otro: pago.Otro });
     if (!dto.success) return this.enviar(chat, dto.error.issues[0].message);
-    const repetido = (await this.buzon.estado(usuario.Id)).Pagos.some((x) => x.TarjetaId === TarjetaId && x.Monto === pago.Monto && Math.abs(Date.parse(toDateInputValue(x.Fecha)) - Date.parse(pago.Fecha)) <= 3 * 24 * HORA);
-    const { Id } = await this.buzon.anotarPago(usuario.Id, dto.data);
+    const { Id, Repetido } = await this.buzon.anotarPago(usuario.Id, dto.data);
+    if (Repetido) {
+      this.esperas.set(chat, { que: 'pago', pago: { ...sabido, Otro: true }, desde });
+      return this.enviar(chat, `⚠️ <b>Ese pago ya está anotado</b>\n${formatMoney(pago.Monto)} · ${esc(conIcono(tarjeta))} · ${formatDate(Repetido.Fecha)}${Repetido.DelBanco ? '\nLo leí del correo de su banco.' : ''}\n\n¿Es el mismo? Todavía no anoté nada.`,
+        { reply_markup: { inline_keyboard: [[{ text: '✅ Sí, es el mismo', callback_data: 'g:i:0' }], [{ text: '➕ No, es otro', callback_data: 'g:o:0' }]] } });
+    }
+    this.ultimo.delete(chat);
+    if (Id) this.ultimoPago.set(chat, Id);
     const cuenta = cuentas.find((t) => t.Id === CuentaId);
     return this.enviar(chat, [
-      '✅ Pago de tarjeta anotado', `<b>${formatMoney(pago.Monto)}</b> · ${esc(nombreDe(tarjeta))}`, `${formatDate(pago.Fecha)}${cuenta ? ` · desde ${esc(nombreDe(cuenta))}` : ''}`,
-      '\nYa se descuenta de su tarjeta. No cuenta como gasto.', repetido && '\n⚠️ Ojo: ya había un pago igual en esos días. Si es el mismo, elimine este.',
+      '✅ Pago de tarjeta anotado', `<b>${formatMoney(pago.Monto)}</b> · ${esc(conIcono(tarjeta))}`, `${formatDate(pago.Fecha)}${cuenta ? ` · desde ${esc(conIcono(cuenta))}` : ''}`,
+      '\nYa se descuenta de su tarjeta. No cuenta como gasto.',
     ].filter(Boolean).join('\n'), Id ? { reply_markup: { inline_keyboard: [[{ text: '🗑 Eliminar', callback_data: `g:x:${Id}` }]] } } : {});
   }
 
-  /** Botones de un pago: t tarjeta, c cuenta, n pago nuevo, x y X eliminar */
+  /** Botones de un pago: t tarjeta, c cuenta, n pago nuevo, i es el mismo, o es otro, x y X eliminar */
   private async tocarPago(usuario: Usuario, chat: number, que: string, valor: number, mensaje: number): Promise<void> {
     this.exigirPermiso(usuario, 'buzon');
     const e = this.esperas.get(chat);
     this.esperas.delete(chat);
     const hoy = { Fecha: toDateInputValue(new Date()) };
     if (que === 'n') return this.pagar(usuario, chat, hoy, Date.now());
-    if (que === 't') return this.pagar(usuario, chat, { ...(e?.que === 'pago' ? e.pago : hoy), TarjetaId: valor }, e?.desde ?? Date.now());
-    if (que === 'c') return e?.que === 'pago' ? this.pagar(usuario, chat, { ...e.pago, CuentaId: valor || null }, e.desde) : this.enviar(chat, 'Eso ya quedó atrás. Para anotar otro pago: <b>pagué mi tarjeta</b>');
+    if (que === 'i') return this.enviar(chat, MISMO_PAGO, {}, mensaje);
+    if (que === 'o') return e?.que === 'pago' && e.pago.Otro ? this.pagar(usuario, chat, e.pago, e.desde) : this.enviar(chat, 'Eso ya quedó atrás. Para anotar otro pago: <b>pagué mi tarjeta</b>');
+    if (que === 't') return this.pagar(usuario, chat, { ...(e?.que === 'pago' && !e.pago.Otro ? e.pago : hoy), TarjetaId: valor }, e?.desde ?? Date.now());
+    if (que === 'c') return e?.que === 'pago' && !e.pago.Otro ? this.pagar(usuario, chat, { ...e.pago, CuentaId: valor || null }, e.desde) : this.enviar(chat, 'Eso ya quedó atrás. Para anotar otro pago: <b>pagué mi tarjeta</b>');
     if (que === 'x') return this.enviar(chat, '¿Eliminar este pago? Volverá a contar como deuda de la tarjeta.', { reply_markup: { inline_keyboard: [[{ text: 'Sí, eliminar', callback_data: `g:X:${valor}` }], [{ text: 'No, dejarlo', callback_data: 'g:z:0' }]] } }, mensaje);
     if (que === 'z') return this.enviar(chat, 'De acuerdo, el pago sigue anotado 👍', {}, mensaje);
     await this.buzon.quitarPago(usuario.Id, valor);
+    if (this.ultimoPago.get(chat) === valor) this.ultimoPago.delete(chat);
     return this.enviar(chat, '🗑 Pago eliminado.', {}, mensaje);
   }
 
@@ -470,29 +501,17 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     for (const c of chats) await this.avisar(c, ahora).catch((e) => this.log.error(`Usuario ${c.UsuarioId}, aviso: ${e instanceof Error ? e.message : 'error'}`));
   }
 
+  /** Lo ya pagado de cada tarjeta, con la misma cuenta de la web y del correo: un pago anotado y avisado por el banco suma una vez */
+  private async pagado(usuario: Usuario, lista: Transaccion[], tarjetas: Tarjeta[], ahora: Date) {
+    const [{ Tarjetas: estados }, { Pagos, Movimientos }] = await Promise.all([this.estados.listar(usuario.Id), this.buzon.estado(usuario.Id)]);
+    return { estados, pagos: pagosPorVencimiento(tarjetas, lista, internosDelBuzon({}, Movimientos, Pagos, tarjetas), estados, estados, ahora) };
+  }
+
   private async avisar({ UsuarioId, ChatId }: TelegramChat, ahora: Date): Promise<void> {
     const usuario = await this.usuarios.findById(UsuarioId);
     if (!usuario || (usuario.Estado ?? 'A') !== 'A') return;
-    const [{ lista, tarjetas }, plan, { Pagos, Movimientos }] = await Promise.all([this.movimientos(usuario), this.usuarios.planMensual(UsuarioId, ahora), this.buzon.estado(UsuarioId)]);
-    // Lo pagado desde el vencimiento anterior: esa tarjeta ya no avisa
-    const hechos = [
-      ...Pagos.map((p) => ({ Id: p.TarjetaId, Fecha: p.Fecha, Monto: p.Monto })),
-      ...Movimientos.filter((m) => m.Tipo === 'T').map((m) => ({ Id: tarjetaDeNumero((m.Detalle ?? '').split('>').at(-1)!, tarjetas)?.Id, Fecha: m.Fecha, Monto: m.Monto })),
-    ];
-    const pagos: Record<string, number> = {};
-    for (const t of tarjetas) {
-      if (t.Tipo !== 'C' || !t.DiaPago) continue;
-      const vence = proximoDia(t.DiaPago, ahora);
-      const antes = toDateInputValue(new Date(vence.getFullYear(), vence.getMonth() - 1, Math.min(t.DiaPago, new Date(vence.getFullYear(), vence.getMonth(), 0).getDate())));
-      // Lo pagado antes del cierre ya viene descontado en ese estado: no paga este vencimiento
-      const actual = cicloDe(t, ahora, ahora);
-      const cerrado = actual && cicloDe(t, diaAntes(actual.desde), ahora);
-      const desde = cerrado && cerrado.vence === toDateInputValue(vence) ? cerrado.hasta : antes;
-      const suyos = hechos.filter((h) => h.Id === t.Id && toDateInputValue(h.Fecha) > desde);
-      if (suyos.length) pagos[clavePago(t.Id, vence)] = suyos.reduce((s, h) => s + h.Monto, 0);
-    }
-    // El monto por pagar sale de los estados de cuenta, que estan en su navegador: sin el, se avisa solo la fecha
-    const avisos = [...calcularAvisos({ tarjetas, pagos }, ahora).filter((a) => a.tipo === 'pago'), ...calcularAvisos({ transacciones: lista, plan }, ahora).filter((a) => a.tipo === 'gasto')];
+    const [{ lista, tarjetas }, plan] = await Promise.all([this.movimientos(usuario), this.usuarios.planMensual(UsuarioId, ahora)]);
+    const avisos = calcularAvisos({ transacciones: lista, tarjetas, plan, ...(await this.pagado(usuario, lista, tarjetas, ahora)) }, ahora).filter((a) => a.tipo === 'pago' || a.tipo === 'gasto');
     for (const a of avisos) {
       const AvisoId = `tg-${a.id}`;
       if (await this.enviados.existsBy({ UsuarioId, AvisoId })) continue;
@@ -511,6 +530,8 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   /** "era 18.50", "era taxi", "era ayer", "era con yape": corrige lo ultimo que se anoto en este chat */
   private async corregir(usuario: Usuario, chat: number, texto: string, cuando: Date): Promise<void> {
     const Id = this.ultimo.get(chat);
+    const pago = this.ultimoPago.get(chat);
+    if (!Id && pago) return this.enviar(chat, 'Lo último que anotó fue un pago de tarjeta. Para corregirlo, elimínelo y dígamelo otra vez, por ejemplo: <b>pagué 200 de la Gold</b>', { reply_markup: { inline_keyboard: [[{ text: '🗑 Eliminar ese pago', callback_data: `g:x:${pago}` }]] } });
     if (!Id) return this.elegirMovimiento(usuario, chat, 'v', '');
     const tarjetas = await this.tarjetas.listar(usuario.Id);
     const Fecha = leerFecha(texto, cuando);
@@ -565,7 +586,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     const exceso = limite === null ? 0 : gastado(mes) - limite;
     const texto = [
       titulo ?? `✅ ${ingreso ? 'Ingreso' : 'Gasto'} anotado`, `<b>${formatMoney(t.Monto)}</b>${[t.Descripcion, t.Motivo].map((x) => (x ? ` · ${esc(x)}` : '')).join('')}`,
-      esc([t.categoria.Nombre, `${formatDate(t.Fecha)}${t.Hora ? `, ${formatHora(t.Hora)}` : ''}`, tarjeta && nombreDe(tarjeta)].filter(Boolean).join(' · ')),
+      esc([t.categoria.Nombre, `${formatDate(t.Fecha)}${t.Hora ? `, ${formatHora(t.Hora)}` : ''}`, tarjeta && conIcono(tarjeta)].filter(Boolean).join(' · ')),
       !ingreso && `\nGastado ese día: <b>${formatMoney(delDia)}</b>`, exceso > 0 && `⚠️ Ya pasó su límite del mes por <b>${formatMoney(exceso)}</b>`, pregunta && '\n<b>¿Con qué pagó?</b>',
     ].filter(Boolean).join('\n');
     const fin = [{ text: '✏️ Corregir', callback_data: `e:${Id}` }, { text: '🗑 Eliminar', callback_data: `x:${Id}` }];
@@ -575,7 +596,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
 
   /** Sus tarjetas y billeteras, y efectivo (0) */
   private async medios(usuario: Usuario, Id: number): Promise<Boton[]> {
-    return [...(await this.tarjetas.listar(usuario.Id)).map((t) => ({ text: nombreDe(t), callback_data: `T:${Id}:${t.Id}` })), { text: '💵 Efectivo', callback_data: `T:${Id}:0` }];
+    return [...(await this.tarjetas.listar(usuario.Id)).map((t) => ({ text: conIcono(t), callback_data: `T:${Id}:${t.Id}` })), { text: '💵 Efectivo', callback_data: `T:${Id}:0` }];
   }
 
   private async uno(usuario: Usuario, Id: number): Promise<[Transaccion, Tarjeta | undefined]> {
@@ -599,7 +620,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       if (abs?.[1] === 'p') return this.pdf(usuario, chat, p, abs[8]);
       return this.enviar(chat, ...(abs?.[1] === 'l' ? await this.porTarjeta(usuario, p) : await this.reporte(usuario, p, (abs ? abs[8] : rel?.[2]) ?? '')), message.message_id);
     }
-    const g = /^g:([tcnxXz]):(\d{1,9})$/.exec(data ?? '');
+    const g = /^g:([tcnxXzio]):(\d{1,9})$/.exec(data ?? '');
     if (message && g) return this.tocarPago(usuario, chat, g[1], Number(g[2]), message.message_id);
     const igual = /^i:(\d{1,9}):(\d{1,9})$/.exec(data ?? '');
     if (message && igual) {
@@ -663,13 +684,14 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     const cambio = ciclo?.abierto ? null : variacion(r.gastos, antes.gastos);
     const suyos = recientes(partes.filter((t) => enPeriodo(t.Fecha, p)));
     const renglones = ciclo
-      ? [`💳 <b>${esc(nombre!)}</b>`, `🗓 Del ${formatDate(ciclo.desde)} al ${formatDate(ciclo.hasta)}`, ...(ciclo.vence ? [`📅 Se paga hasta el ${formatDate(ciclo.vence)}`] : []), '']
+      ? [`${iconoDe(tarjeta!)} <b>${esc(nombre!)}</b>`, `🗓 Del ${formatDate(ciclo.desde)} al ${formatDate(ciclo.hasta)}`, ...(ciclo.vence ? [`📅 Se paga hasta el ${formatDate(ciclo.vence)}`] : []), '']
       : [`📊 <b>${esc(`${p.nombre}${nombre ? ` · ${nombre}` : ''}`)}</b>`, ''];
     if (!suyos.length) renglones.push(codigo.startsWith('x') ? 'No encontré nada con ese nombre 🔍' : 'No hay movimientos registrados.');
     const hayGastos = suyos.some((t) => t.categoria.Tipo === 'G');
     if (hayGastos) renglones.push(`💸 Gastó: <b>${formatMoney(r.gastos)}</b>`);
     if (ciclo) {
-      const pago = porPagar(tarjeta!, partes, hoy, tarjeta!.Cierres);
+      const { pagos } = await this.pagado(usuario, lista, tarjetas, hoy);
+      const pago = porPagar(tarjeta!, partes, hoy, tarjeta!.Cierres, (v) => pagos[clavePago(tarjeta!.Id, v)]);
       const cuotas = [pago?.proximo, pago?.siguiente].find((x) => x && toDateInputValue(x.cierre) === ciclo.hasta)?.cuotas ?? [];
       if (cuotas.length) renglones.push(`🧩 Cuotas que faltan cargar: <b>${formatMoney(cuotas.reduce((s, c) => s + c.Monto, 0))}</b>`);
       if (!ciclo.abierto) renglones.push('El monto exacto está en su estado de cuenta, en la web.');
@@ -688,7 +710,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
     const i = tarjetas.findIndex((t) => t === tarjeta);
     const siguiente = i >= 0 && tarjetas.length > 1 ? tarjetas[(i + 1) % tarjetas.length] : null;
     const botones: Boton[][] = [
-      [...(suyos.length ? [{ text: '📄 PDF', callback_data: absoluto('p') }] : []), ...(siguiente ? [{ text: `➡️ ${nombreDe(siguiente)}`, callback_data: absoluto('q', `t${siguiente.Id}`, tarjeta && cicloDe(tarjeta, hoy, hoy) && !ciclo ? p : this.periodoPara(siguiente, p, hoy, !!ciclo)) }] : codigo || !tarjetas.length ? [] : [{ text: '💳 Por tarjeta', callback_data: absoluto('l', '') }])],
+      [...(suyos.length ? [{ text: '📄 PDF', callback_data: absoluto('p') }] : []), ...(siguiente ? [{ text: `➡️ ${conIcono(siguiente)}`, callback_data: absoluto('q', `t${siguiente.Id}`, tarjeta && cicloDe(tarjeta, hoy, hoy) && !ciclo ? p : this.periodoPara(siguiente, p, hoy, !!ciclo)) }] : codigo || !tarjetas.length ? [] : [{ text: '💳 Por tarjeta', callback_data: absoluto('l', '') }])],
       ...(ciclo ? [
         [{ text: '◀️ Periodo anterior', callback_data: absoluto('q', codigo, previo!) }, ...(ciclo.hasta < cicloDe(tarjeta!, hoy, hoy)!.hasta ? [{ text: 'Siguiente ▶️', callback_data: absoluto('q', codigo, cicloDe(tarjeta!, diaDespues(ciclo.hasta), hoy)!) }] : [])],
         [{ text: '🗓 Ver por mes', callback_data: `r:2:${codigo}` }],
@@ -733,7 +755,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       return { text: `${nombre} · ${formatMoney(gastado)}`, callback_data: `q:${suyo.desde.replaceAll('-', '')}:${suyo.hasta.replaceAll('-', '')}:${codigo}` };
     };
     const nota = tarjetas.some((t) => this.cicloVisto(t, this.periodoPara(t, p, hoy), hoy)) ? '\nLas de crédito van de cierre a cierre.' : '';
-    return [`💳 <b>${esc(p.nombre)}</b>${nota}\n\n¿De cuál quiere el reporte?`, { reply_markup: { inline_keyboard: enFilas([...tarjetas.map((t) => boton(nombreDe(t), t.Id)), boton('💵 Efectivo', null)], 1) } }];
+    return [`💳 <b>${esc(p.nombre)}</b>${nota}\n\n¿De cuál quiere el reporte?`, { reply_markup: { inline_keyboard: enFilas([...tarjetas.map((t) => boton(conIcono(t), t.Id)), boton('💵 Efectivo', null)], 1) } }];
   }
 
   /** El PDF de la web, solo con lo de esta persona */
@@ -822,7 +844,7 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
       const c = cicloDe(t, hoy, hoy);
       const gastado = c ? this.suyos(lista, `t${t.Id}`, [], tarjetas, c).partes.reduce((s, g) => s + (g.categoria.Tipo === 'G' && enPeriodo(g.Fecha, c) ? g.Monto : 0), 0) : gastos.reduce((s, g) => s + (g.TarjetaId === t.Id ? g.Monto : 0), 0);
       return [
-      `\n<b>${esc(nombreDe(t))}</b> · ${TIPOS[t.Tipo]}`,
+      `\n<b>${esc(conIcono(t))}</b> · ${TIPOS[t.Tipo]}`,
       `Gastado ${c ? 'en su periodo actual' : 'este mes'}: ${formatMoney(gastado)}`,
       t.Tipo === 'C' && t.DiaCorte && `Próximo cierre: ${formatDate(proximoDia(t.DiaCorte, hoy))}`,
       t.Tipo === 'C' && t.DiaPago && `Próximo día de pago: ${formatDate(proximoDia(t.DiaPago, hoy))}`,

@@ -1,13 +1,11 @@
 /* Pagos de tarjeta y Wardadito, leidos de los estados de cuenta (en este navegador) y de los avisos del banco por correo (en la base). */
 import { useMemo } from "react";
-import { cierresConLinea, clavePago, conBilleteras, esPagoTarjeta, pagosDeCuentas, pagosDeTarjeta, parseDate, porPagar, unirAnotados, unirCorreos, type MovimientoInterno, type PeriodoPago, type PagoHecho } from "@cf/shared";
+import { cierresConLinea, esPagoTarjeta, internosDelBuzon, pagosDeCuentas, pagosDeTarjeta, pagosPorVencimiento, type MovimientoInterno, type PagoHecho } from "@cf/shared";
 import { nombreTarjeta } from "@/lib/bancos";
 import { useBuzon, useTarjetas, useTransacciones } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
 import type { Categoria } from "@/lib/types";
 import { useUI } from "@/lib/ui-store";
-
-const TIPOS = { S: "saca", G: "guarda", T: "tarjeta" } as const;
 
 /** Por tarjeta de debito. Los primeros de cada lista son los guardados en el navegador, en el mismo orden. */
 export function useInternos(): Record<number, MovimientoInterno[]> {
@@ -15,8 +13,7 @@ export function useInternos(): Record<number, MovimientoInterno[]> {
   const { Movimientos: correos, Pagos: anotados } = useBuzon().data ?? {};
   const { data: tarjetas } = useTarjetas();
   return useMemo(() => {
-    const conCorreos = correos?.length && tarjetas ? unirCorreos(guardados, correos.flatMap(({ Tipo, Cuenta, ...c }) => (Tipo !== "C" && Cuenta ? [{ ...c, Cuenta, tipo: TIPOS[Tipo] }] : [])), tarjetas) : guardados;
-    return unirAnotados(conCorreos, anotados ?? []);
+    return internosDelBuzon(guardados, tarjetas ? (correos ?? []) : [], anotados ?? [], tarjetas ?? []);
   }, [guardados, correos, anotados, tarjetas]);
 }
 
@@ -33,9 +30,6 @@ export function usePagosDeTarjeta(id: number): PagoHecho[] {
   return useMemo(() => pagosDeTarjeta(id, deCuentas, estados), [id, deCuentas, estados]);
 }
 
-/** Primer dia en que un pago cuenta para ese vencimiento: el siguiente al anterior. El total del banco ya descuenta lo pagado antes de su cierre. */
-export const inicioPagos = ({ delBanco, cierre, vence }: PeriodoPago) => (delBanco ? new Date(cierre.getFullYear(), cierre.getMonth(), cierre.getDate() + 1) : new Date(vence.getFullYear(), vence.getMonth() - 1, vence.getDate() + 1));
-
 /** Los cierres de cada tarjeta con su linea, como los necesita porPagar. */
 export function useCierres() {
   const estados = useUI((s) => s.estadosTarjeta);
@@ -49,22 +43,15 @@ export function usePagosHechos(): Record<string, number> {
   const anotados = useUI((s) => s.pagosTarjeta);
   const estados = useUI((s) => s.estadosTarjeta);
   const cierres = useCierres();
-  const deCuentas = usePagosDeCuentas();
+  const internos = useInternos();
   const { data: tarjetas } = useTarjetas();
   const { data: movimientos } = useTransacciones();
   return useMemo(() => {
-    const leidos: Record<string, number> = {};
-    for (const t of tarjetas ?? []) {
-      const p = porPagar({ ...t, DiaCorte: t.DiaCorte ?? null, DiaPago: t.DiaPago ?? null }, conBilleteras(t.Id, tarjetas ?? [], movimientos ?? []), new Date(), cierres[t.Id]?.cierres)?.proximo;
-      if (!p) continue;
-      const desde = inicioPagos(p);
-      const suma = pagosDeTarjeta(t.Id, deCuentas, estados).reduce((s, x) => { const f = parseDate(x.Fecha); return s + (f >= desde && f <= p.vence ? x.Monto : 0); }, 0);
-      if (suma) leidos[clavePago(t.Id, p.vence)] = Math.round(Math.max(suma, p.pagado) * 100) / 100;
-    }
+    const leidos = pagosPorVencimiento(tarjetas ?? [], movimientos ?? [], internos, estados, cierres, new Date());
     // Antes lo anotado se guardaba solo en este navegador: vale mientras no haya mas que eso
     for (const [clave, monto] of Object.entries(anotados)) leidos[clave] = Math.max(leidos[clave] ?? 0, monto);
     return leidos;
-  }, [anotados, estados, cierres, deCuentas, tarjetas, movimientos]);
+  }, [anotados, estados, cierres, internos, tarjetas, movimientos]);
 }
 
 /** Lo que mueve la cuenta sin ser un gasto, con el mismo aspecto que una categoria */

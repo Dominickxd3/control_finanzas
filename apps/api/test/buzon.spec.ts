@@ -80,10 +80,12 @@ describe('avisos del banco por correo', () => {
     const pago = { TarjetaId: 10, CuentaId: 11, Fecha: '2026-12-28', Monto: 200 };
     await servicio.leer();
     expect(await servicio.anotarPago(1, pago)).toEqual({ mensaje: 'Pago anotado' }); // la web espera un cuerpo
-    await servicio.anotarPago(1, { ...pago, CuentaId: null });
+    expect(await servicio.anotarPago(1, { ...pago, CuentaId: null, Fecha: '2026-12-30' })).toMatchObject({ Repetido: { Fecha: '2026-12-28', DelBanco: false } });
+    expect(filas).toHaveLength(2);
+    await servicio.anotarPago(1, { ...pago, CuentaId: null, Otro: true });
     expect(String(filas[1].MensajeId)).toHaveLength(64);
     const e = await servicio.estado(1);
-    expect([e.Movimientos.length, e.Pagos]).toEqual([1, [{ Id: 2, ...pago }, { Id: 3, ...pago, CuentaId: null }]]);
+    expect([e.Movimientos.length, e.Pagos]).toEqual([1, [{ Id: 2, ...pago }, { Id: 3, ...pago, CuentaId: null, Otro: true }]]);
     expect(JSON.stringify(e)).not.toContain('MensajeId');
     for (const malo of [{ ...pago, TarjetaId: 11 }, { ...pago, CuentaId: 10 }]) await expect(servicio.anotarPago(1, malo)).rejects.toThrow(/no encontrada/);
     await expect(servicio.anotarPago(2, pago)).rejects.toThrow('Tarjeta no encontrada');

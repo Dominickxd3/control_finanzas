@@ -4,12 +4,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, Repository } from 'typeorm';
-import { calcularAvisos, separarPropios } from '@cf/shared';
+import { calcularAvisos, internosDelBuzon, pagosPorVencimiento, separarPropios } from '@cf/shared';
+import { BuzonService } from '../buzon/buzon.service';
 import { MetasAhorroService } from '../metas-ahorro/metas-ahorro.service';
-import { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
-import { EstadoTarjeta } from '../tarjetas/entities/estado-tarjeta.entity';
-import { cierresDe } from '../tarjetas/estados-tarjeta.service';
-import { listarTarjetas } from '../tarjetas/tarjetas.service';
+import { EstadosTarjetaService } from '../tarjetas/estados-tarjeta.service';
+import { TarjetasService } from '../tarjetas/tarjetas.service';
 import { Transaccion } from '../transacciones/entities/transaccion.entity';
 import type { Usuario } from '../usuarios/entities/usuario.entity';
 import { UsuariosService } from '../usuarios/usuarios.service';
@@ -37,12 +36,13 @@ export class AvisosService implements OnApplicationBootstrap, OnApplicationShutd
   constructor(
     @InjectRepository(AvisoEnviado) private readonly enviados: Repository<AvisoEnviado>,
     @InjectRepository(Transaccion) private readonly transacciones: Repository<Transaccion>,
-    @InjectRepository(Tarjeta) private readonly tarjetas: Repository<Tarjeta>,
+    private readonly tarjetas: TarjetasService,
     private readonly metas: MetasAhorroService,
     private readonly usuarios: UsuariosService,
     private readonly correo: CorreoService,
     private readonly config: ConfigService,
-    @InjectRepository(EstadoTarjeta) private readonly estados: Repository<EstadoTarjeta>,
+    private readonly estados: EstadosTarjetaService,
+    private readonly buzon: BuzonService,
   ) {}
 
   onApplicationBootstrap() {
@@ -110,14 +110,17 @@ export class AvisosService implements OnApplicationBootstrap, OnApplicationShutd
         // TarjetaId no viene por defecto, y sin ella el correo no sabria cuanto pagar
         select: { Id: true, Monto: true, Fecha: true, Descripcion: true, TarjetaId: true, categoria: { Id: true, Tipo: true } },
       })),
-      parte(listarTarjetas(this.tarjetas, UsuarioId)),
+      parte(this.tarjetas.listar(UsuarioId)),
       parte(this.metas.listar(UsuarioId)),
       parte(this.usuarios.planMensual(UsuarioId)),
     ]);
     // Con el estado de cuenta mandan el cierre y el total del banco, igual que en la pantalla
-    const cierres = await parte(cierresDe(this.estados, (tarjetas ?? []).map((t) => t.Id)));
-    const estados = Object.fromEntries(Object.entries(cierres ?? {}).map(([id, c]) => [id, { cierres: c }]));
-    const avisos = calcularAvisos({ transacciones: transacciones && separarPropios(transacciones, usuario.Nombre, tarjetas ?? []).resto, tarjetas, metas, plan, estados }, ahora);
+    const [guardado, buzon] = await Promise.all([parte(this.estados.listar(UsuarioId)), parte(this.buzon.estado(UsuarioId))]);
+    const estados = guardado?.Tarjetas ?? {};
+    const suyas = transacciones && separarPropios(transacciones, usuario.Nombre, tarjetas ?? []).resto;
+    // Lo que ya pago no avisa. Sin poder saberlo, mejor no decirle que pague
+    const pagos = tarjetas && buzon && pagosPorVencimiento(tarjetas, suyas ?? [], internosDelBuzon({}, buzon.Movimientos, buzon.Pagos, tarjetas), estados, estados, ahora);
+    const avisos = calcularAvisos({ transacciones: suyas, tarjetas: pagos && tarjetas, metas, plan, estados, pagos }, ahora);
     if (avisos.length === 0) return;
 
     const ya = new Set((await this.enviados.find({ where: { UsuarioId } })).map((e) => e.AvisoId));

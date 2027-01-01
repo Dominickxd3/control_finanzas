@@ -23,7 +23,7 @@ function montar() {
     }),
   };
   const transacciones = { find: vi.fn(async () => [{ Monto: 900, Fecha: new Date(2026, 11, 10), categoria: { Tipo: 'G' } }]) };
-  const tarjetas = { find: vi.fn(async (): Promise<object[]> => { throw new Error("Invalid column name 'Marca'"); }) };
+  const tarjetas = { listar: vi.fn(async (): Promise<object[]> => { throw new Error("Invalid column name 'Marca'"); }) };
   const metas = { listar: vi.fn(async () => []) };
   const activos = new Map([[1, true]]);
   const usuarios = {
@@ -32,9 +32,11 @@ function montar() {
     fijarCorreo: vi.fn(async (id: number, a: boolean) => void activos.set(id, a)),
     planMensual: vi.fn(async () => ({ Ingreso: 3000, Gasto: 1000 })),
   };
+  const estados = { listar: async () => ({ Disponible: true, Tarjetas: {} }) };
+  const buzon = { estado: vi.fn(async (): Promise<{ Movimientos: object[]; Pagos: object[] }> => ({ Movimientos: [], Pagos: [] })) };
   const correo = { disponible: true, enviar: vi.fn(async (_c: { para: string; asunto: string; texto: string }) => {}) };
-  const servicio = new AvisosService(...([enviados, transacciones, tarjetas, metas, usuarios, correo, config, { find: async () => [] }] as unknown as ConstructorParameters<typeof AvisosService>));
-  return { servicio, correo, usuarios, activos, filas: () => filas };
+  const servicio = new AvisosService(...([enviados, transacciones, tarjetas, metas, usuarios, correo, config, estados, buzon] as unknown as ConstructorParameters<typeof AvisosService>));
+  return { servicio, correo, usuarios, activos, tarjetas, transacciones, buzon, filas: () => filas };
 }
 
 describe('envio de avisos', () => {
@@ -45,6 +47,25 @@ describe('envio de avisos', () => {
     expect(correo.enviar).toHaveBeenCalledTimes(1);
     expect(correo.enviar.mock.lastCall![0]).toMatchObject({ para: 'ana@ejemplo.test', asunto: 'Tiene 2 avisos nuevos' });
     expect(correo.enviar.mock.lastCall![0].texto).toContain('Ya usó el 90 % de su límite');
+  });
+
+  it('lo ya pagado no avisa, lo haya anotado o lo dijera el correo del banco', async () => {
+    const enviado = async (Movimientos: object[], Pagos: object[], falla = false) => {
+      const m = montar();
+      m.tarjetas.listar.mockResolvedValue([{ Id: 2, UsuarioId: 1, Banco: 'BCP', Alias: 'Dorada', Tipo: 'C', Ultimos4: '2222', NumerosAnteriores: ['3333'], DiaCorte: 15, DiaPago: 30 }]);
+      m.transacciones.find.mockResolvedValue([{ Monto: 900, Fecha: new Date(2026, 11, 10), TarjetaId: 2, categoria: { Tipo: 'G' } }] as never);
+      if (falla) m.buzon.estado.mockRejectedValue(new Error('sin base')); else m.buzon.estado.mockResolvedValue({ Movimientos, Pagos });
+      await m.servicio.revisar(ahora);
+      return m.correo.enviar.mock.lastCall![0].texto;
+    };
+    const delBanco = (Monto: number) => ({ Tipo: 'T', Fecha: '2026-12-20', Monto, Cuenta: '5011', Tarjeta: '2222', Detalle: 'VISA ORO' });
+    const anotado = (Monto: number) => ({ Id: 1, TarjetaId: 2, CuentaId: null, Fecha: '2026-12-21', Monto });
+    expect(await enviado([], [])).toMatch(/Su tarjeta vence en 2 días[^]*900\.00/);
+    expect(await enviado([delBanco(900)], [])).not.toContain('Su tarjeta vence');
+    expect(await enviado([{ ...delBanco(900), Tarjeta: '3333' }], [])).not.toContain('Su tarjeta vence'); // con el numero de antes de renovarla
+    expect(await enviado([], [anotado(900)])).not.toContain('Su tarjeta vence');
+    expect(await enviado([delBanco(450)], [anotado(450)])).toMatch(/Su tarjeta vence[^]*450\.00/); // es el mismo pago: no cuenta dos veces
+    expect(await enviado([], [], true)).not.toContain('Su tarjeta vence'); // si no se sabe, no se le pide pagar
   });
 
   it('si el envio falla, lo reintenta en la siguiente revision', async () => {

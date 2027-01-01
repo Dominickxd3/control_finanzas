@@ -48,9 +48,11 @@ export const clavePago = (tarjetaId: number, vence: Date) => `${tarjetaId}:${toD
 
 const centimos = (v: number) => Math.round(v * 100) / 100;
 
+type Plan = { nombre: string; n: number; de: number; periodo: number; Monto: number; /** Si se adelanto: lo que valia la cuota */ antes?: number };
+
 /** La ultima cuota registrada de cada compra, que dice cuales faltan. `periodo`: numero de mes o de estado de cuenta. */
 function planesDeCuotas(compras: { Descripcion?: string | null; Monto: number; periodo: number }[]) {
-  const planes = new Map<string, { nombre: string; n: number; de: number; periodo: number; Monto: number }>();
+  const planes = new Map<string, Plan>();
   for (const m of compras) {
     const cuota = leerCuota(m.Descripcion ?? "");
     if (!cuota || m.Monto < 0) continue;
@@ -65,8 +67,9 @@ function planesDeCuotas(compras: { Descripcion?: string | null; Monto: number; p
 /**
  * Lo gastado con la tarjeta en un mes ("2026-11", del 1 al ultimo dia), separado en compras y cuotas.
  * En el mes en curso suma las cuotas que tocan y aun no se registran (`porCargar`); al registrar la real, la suya deja de contarse.
+ * `adelantadas`: las de porPagar, para que su cuota sea la misma en todas partes.
  */
-export function gastoDelMes(tarjetaId: number, movimientos: Movimiento[], mes: string, ahora: Date) {
+export function gastoDelMes(tarjetaId: number, movimientos: Movimiento[], mes: string, ahora: Date, adelantadas: Plan[] = []) {
   const numero = (f: Date) => f.getFullYear() * 12 + f.getMonth();
   const [anio, m] = mes.split("-").map(Number);
   const elegido = anio * 12 + m - 1;
@@ -74,7 +77,9 @@ export function gastoDelMes(tarjetaId: number, movimientos: Movimiento[], mes: s
   const delMes = gastos.filter((x) => x.periodo === elegido);
   const linea = (nombre: string, n: number, de: number, Monto: number) => ({ nombre, n, de, Monto, quedan: de - n, resta: centimos(Monto * (de - n)) });
   const registradas = [...planesDeCuotas(delMes).values()].map((c) => linea(c.nombre, c.n, c.de, c.Monto));
-  const faltan = elegido !== numero(ahora) ? [] : [...planesDeCuotas(gastos).values()].filter((c) => c.periodo < elegido && c.n + elegido - c.periodo <= c.de)
+  const faltan = elegido !== numero(ahora) ? [] : [...planesDeCuotas(gastos).values()]
+    .map((c) => [...adelantadas].reverse().find((a) => a.nombre === c.nombre && a.de === c.de && a.antes === c.Monto && a.periodo >= c.periodo) ?? c)
+    .filter((c) => c.periodo < elegido && c.n + elegido - c.periodo <= c.de)
     .map((c) => linea(c.nombre, c.n + elegido - c.periodo, c.de, c.Monto));
   const suma = (lista: { Monto: number }[]) => centimos(lista.reduce((t, x) => t + x.Monto, 0));
   const [registrado, porCargar, enCuotas] = [suma(delMes), suma(faltan), suma(registradas)];
@@ -88,12 +93,27 @@ const DIAS_TARDE = 5;
 /** Lo que el propio banco carga al cerrar: siempre esta en su estado */
 const CARGO_BANCO = /DESGRAVAMEN|\bCOMISION|\bINTERES(?:ES)?\b|MEMBRESIA/i;
 
+/** Pagado por encima de lo que tocaba. `a`: la compra en cuotas a la que fue, si solo una debia tanto */
+export type Adelanto = { Monto: number; a?: { nombre: string; de: number; Monto: number } };
+
+/**
+ * Como quedan las cuotas al adelantar: lo pagado cubre las que alcance y el resto se reparte en las demas.
+ * Hasta 5 % de una cuota es solo la diferencia de intereses, no una cuota mas.
+ */
+function adelantarCuotas(quedan: number, Monto: number, adelanto: number): { quedan: number; Monto: number } {
+  const resta = centimos(Monto * quedan - adelanto);
+  if (resta < 1) return { quedan: 0, Monto };
+  const faltan = Math.min(quedan, Math.max(1, Math.ceil(resta / Monto - 0.05)));
+  return { quedan: faltan, Monto: centimos(resta / faltan) };
+}
+
 /**
  * El proximo pago y, si ese periodo ya cerro, lo que se va juntando para el siguiente.
  * El banco no siempre cierra el mismo dia: con el estado subido mandan su cierre y su total.
+ * `hecho`: lo pagado en ese vencimiento, para adelantar las cuotas con lo que sobre. Cuando el banco cobra la cuota siguiente, manda lo suyo.
  * null si no es de credito o le faltan los dias de corte y de pago.
  */
-export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Date, cierres: CierreLeido[] = []): { proximo: PeriodoPago; siguiente: PeriodoPago | null; cuotas: CuotaTarjeta[]; /** Lo que se debe despues del proximo pago: en el mes que sigue y, en cuotas, mas adelante */ luego: { siguiente: number; despues: number }; /** Comprado antes del ultimo cierre y no cobrado en su estado */ tarde: number } | null {
+export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Date, cierres: CierreLeido[] = [], hecho?: (vence: Date) => number | undefined): { proximo: PeriodoPago; siguiente: PeriodoPago | null; cuotas: CuotaTarjeta[]; /** Lo que se debe despues del proximo pago: en el mes que sigue y, en cuotas, mas adelante */ luego: { siguiente: number; despues: number }; /** Comprado antes del ultimo cierre y no cobrado en su estado */ tarde: number; /** Lo que sobro al pagar este periodo */ adelanto: Adelanto; /** Las compras cuyo contador avanzo por lo adelantado */ adelantadas: Plan[] } | null {
   const { DiaCorte: corte, DiaPago: pago } = tarjeta;
   if (tarjeta.Tipo !== "C" || !corte || !pago) return null;
   const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
@@ -175,13 +195,36 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
   const abierto = periodo(hoy);
   const cerrado = vence(abierto - 1) >= hoy;
   const actual = cerrado ? abierto - 1 : abierto;
+
+  const adelantadas: Plan[] = [];
+  /** Lo que sobro del pago de ese periodo baja la compra en cuotas a la que fue. */
+  const adelantar = (p: number, { vence: dia, total, pagado }: PeriodoPago): Adelanto => {
+    const suyo = hecho?.(dia);
+    const Monto = hecho ? centimos((suyo ?? pagado) - total) : 0;
+    if (Monto < 1 || [...planes.values()].some((c) => c.periodo > p && c.n > 1)) return { Monto: 0 }; // ya llego la cuota siguiente: trae el adelanto
+    const quedan = (c: { n: number; de: number; periodo: number }) => c.de - c.n - (p - c.periodo);
+    const deben = [...planes.entries()].filter(([, c]) => c.periodo <= p && quedan(c) > 0);
+    const posibles = deben.filter(([, c]) => centimos(c.Monto * quedan(c)) >= Monto);
+    if (posibles.length === 1) {
+      const [clave, c] = posibles[0];
+      const nuevo = adelantarCuotas(quedan(c), c.Monto, Monto);
+      const plan = { ...c, n: c.de - nuevo.quedan, periodo: p, Monto: nuevo.Monto, antes: c.antes ?? c.Monto };
+      planes.set(clave, plan);
+      adelantadas.push(plan);
+      return { Monto, a: plan };
+    }
+    return { Monto: Math.min(Monto, centimos(deben.reduce((s, [, c]) => s + c.Monto * quedan(c), 0))) };
+  };
+  adelantar(actual - 1, armar(actual - 1));
+  const proximo = armar(actual);
+  const adelanto = adelantar(actual, proximo);
   const cuotas = [...planes.values()].map((c) => {
     const n = c.n + Math.max(0, actual - c.periodo);
     const quedan = c.de - n;
     return { nombre: c.nombre, n, de: c.de, Monto: c.Monto, quedan, resta: centimos(c.Monto * quedan), termina: vence(c.periodo + c.de - c.n) };
   }).filter((c) => c.quedan >= 0).sort((a, b) => a.termina.getTime() - b.termina.getTime());
   const enCuotas = [...planes.values()].reduce((s, c) => s + c.Monto * Math.max(0, c.de - c.n - Math.max(0, actual + 1 - c.periodo)), 0);
-  return { proximo: armar(actual), siguiente: cerrado ? armar(abierto) : null, cuotas, luego: { siguiente: armar(actual + 1).total, despues: centimos(enCuotas) }, tarde: tarde(abierto - 1) };
+  return { proximo, adelanto, adelantadas, siguiente: cerrado ? armar(abierto) : null, cuotas, luego: { siguiente: armar(actual + 1).total, despues: centimos(enCuotas) }, tarde: tarde(abierto - 1) };
 }
 
 /**

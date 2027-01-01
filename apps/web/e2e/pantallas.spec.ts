@@ -44,8 +44,12 @@ async function conPagos(page: Page) {
   const Pagos: Record<string, unknown>[] = [];
   await page.route("**/api/buzon**", (r) => r.fulfill({ json: { Disponible: false, Direccion: null, Enlace: null, UltimaLectura: null, Error: null, SinLeer: [], Movimientos: [], Pagos } }));
   await page.route("**/api/buzon/pagos**", (r) => {
-    if (r.request().method() === "POST") Pagos.push({ Id: Pagos.length + 1, ...r.request().postDataJSON() });
-    else Pagos.splice(Pagos.findIndex((p) => String(p.Id) === r.request().url().split("/").pop()), 1);
+    if (r.request().method() === "POST") {
+      const pago = r.request().postDataJSON();
+      const previo = !pago.Otro && Pagos.find((p) => p.TarjetaId === pago.TarjetaId && p.Monto === pago.Monto);
+      if (previo) return r.fulfill({ json: { mensaje: "Ya estaba", Repetido: { Fecha: previo.Fecha, DelBanco: true } } });
+      Pagos.push({ Id: Pagos.length + 1, ...pago });
+    } else Pagos.splice(Pagos.findIndex((p) => String(p.Id) === r.request().url().split("/").pop()), 1);
     return r.fulfill({ json: { mensaje: "Listo" } });
   });
   return Pagos;
@@ -619,6 +623,34 @@ test("pago de tarjeta: se guarda con su día y su cuenta, y sale en Transaccione
   await page.screenshot({ path: "test-results/ya-pague-transacciones.png" });
 });
 
+test("pago de tarjeta repetido: no se anota dos veces, salvo que diga que es otro", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 29, 10));
+  await conSesion(page);
+  const guardados = await conPagos(page);
+  await page.route("**/api/tarjetas", (r) => r.fulfill({ json: [{ ...(DATOS.tarjetas as object[])[3], Id: 2, Ultimos4: "1357", DiaCorte: 25, DiaPago: 20 }] }));
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [{ ...tx(1, comida, 200, "TIENDA"), Fecha: "2026-12-10T00:00:00.000Z", TarjetaId: 2 }] }));
+  await page.goto("/tarjetas?tarjeta=2");
+  const pago = page.getByRole("region", { name: "Por pagar" });
+  const anotar = async () => {
+    await pago.getByRole("button", { name: /pagué|Anotar/ }).first().click();
+    await pago.getByLabel("¿Cuánto pagó?").fill("50");
+    await pago.getByRole("button", { name: "Guardar" }).click();
+  };
+  await anotar();
+  await expect(pago).toContainText("150.00");
+  await anotar();
+  const pregunta = page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: "Ese pago ya está anotado" });
+  await expect(pregunta).toContainText("lo avisó su banco");
+  await page.screenshot({ path: "test-results/pago-repetido.png" });
+  await pregunta.getByRole("button", { name: "Cancelar" }).click();
+  await expect(pago.getByLabel("¿Cuánto pagó?")).toBeHidden();
+  expect(guardados).toHaveLength(1);
+  await anotar();
+  await pregunta.getByRole("button", { name: "Es otro pago" }).click();
+  await expect(pago).toContainText("100.00");
+  expect(guardados).toHaveLength(2);
+});
+
 test("tarjeta: con el estado de cuenta subido, lo que debe es el total del banco", async ({ page }) => {
   await page.clock.setFixedTime(new Date(2026, 11, 29, 10));
   await conSesion(page);
@@ -629,6 +661,7 @@ test("tarjeta: con el estado de cuenta subido, lo que debe es el total del banco
   await page.goto("/tarjetas?tarjeta=2");
   const pago = page.getByRole("region", { name: "Por pagar" });
   await expect(pago).toContainText("S/ 100.00"); // sin el estado, lo registrado
+  await expect(pago).toContainText("Próximo aviso: 13 ene"); // 7 dias antes del 20
   await page.evaluate(() => {
     const ui = JSON.parse(localStorage.getItem("cf_ui") ?? '{"state":{},"version":0}');
     ui.state.estadosTarjeta = { 2: { cierres: [{ hasta: "2026-12-27", total: 108.5 }], pagos: [] } };

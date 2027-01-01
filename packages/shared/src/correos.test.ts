@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billeteraYape, esOtroEnvio, leerAvisoBcp, leerAvisoYape, mismaCuenta, unirCorreos, type AvisoInterno } from "./correos.js";
+import { billeteraYape, esOtroEnvio, leerAvisoBcp, leerAvisoYape, mismaCuenta, unirCorreos, internosDelBuzon, type AvisoInterno } from "./correos.js";
 
 const retiro = "Realizaste un retiro de S/ 25.00 en tu wardadito Pagar tarjeta.\nMontos\nTotal retirado\tS/ 25.00\nDatos de la operación\nOperación realizada\tRetiro\nFecha y hora\t9 de setiembre de 2026 - 20:03:26\nOrigen\tWardadito Pagar tarjeta\nDestino\tAHOR. *************011\n¿No reconoces esta operación?";
 const pago = "Realizaste un pago dirigido de S/ 1130.50 hacia tu VISA Light.\n\nMonto pagado\n\nS/ 1130.50\n\nOperación realizada\n\nPago dirigido\n\nFecha y hora\n\n28/12/2026 - 07:03 p. m.\n\nPagado a\n\nVISA Light\n**** 1111\n\nDesde\n\nCUENTAS DE AHORRO\n**** 5011";
@@ -65,5 +65,15 @@ describe("avisos del banco", () => {
     expect(unirCorreos({ 9: [{ ...pdf[9][0], Fecha: "2026-09-09" }] }, [avisos[0]], tarjetas)[9]).toMatchObject([{ Hora: "20:03" }]); // el PDF no la trae
     expect(unirCorreos(pdf, [avisos[0], avisos[0]], tarjetas)[9]).toHaveLength(3); // dos retiros iguales son dos
     expect(unirCorreos({}, [avisos[1]], [tarjetas[1]])).toMatchObject({ 0: [{ tarjetaId: 3 }] });
+  });
+  it("el mismo pago por correo y anotado cuenta una vez; otro igual, dos", () => {
+    const tarjetas = [{ Id: 9, Tipo: "D", Cuentas: ["011"] }, { Id: 3, Tipo: "C", Ultimos4: "1111" }];
+    const banco = { Tipo: "T" as const, Fecha: "2026-12-28", Monto: 200, Cuenta: "011", Tarjeta: "1111", Detalle: null };
+    const nota = { Id: 1, TarjetaId: 3, CuentaId: null, Fecha: "2026-12-29", Monto: 200 };
+    const cuantos = (avisos: typeof banco[], notas: (typeof nota & { Otro?: boolean })[]) => Object.values(internosDelBuzon({}, avisos, notas, tarjetas)).flat().length;
+    const otro = { ...nota, Id: 2, Otro: true };
+    expect([cuantos([banco], []), cuantos([], [nota]), cuantos([banco], [nota])]).toEqual([1, 1, 1]);
+    expect([cuantos([banco], [otro]), cuantos([], [nota, otro]), cuantos([banco], [nota, otro]), cuantos([banco, banco], [nota, otro])]).toEqual([2, 2, 2, 2]);
+    expect(cuantos([{ ...banco, Monto: 100 }], [nota])).toBe(2);
   });
 });

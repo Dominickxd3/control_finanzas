@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { useEnviosPropios, useMovimientosDe, useTarjetas, useTransacciones } from "@/lib/data";
 import { formatDate, formatHora, formatMoney } from "@/lib/format";
 import { IconoCategoria } from "@/components/icono-categoria";
-import { BarrasMes, Cuotas, PagoTarjeta, usePagos } from "@/components/tarjetas/por-pagar";
+import { BarrasMes, Cuotas, PagoTarjeta, useAdelantadas, usePagos } from "@/components/tarjetas/por-pagar";
 import { SaldoBilletera } from "@/components/tarjetas/billetera";
 import { HistorialTarjeta } from "@/components/tarjetas/cambio";
 import { CaraTarjeta, fondoTarjeta } from "@/components/tarjetas/cara";
@@ -38,11 +38,12 @@ const diaMes = (f: Date) => f.toLocaleDateString("es-PE", { day: "numeric", mont
  * El total sale del ultimo estado de cuenta (su linea utilizada, menos lo pagado y mas lo nuevo) o, sin el, de lo registrado.
  * `lista`: con el detalle de cada parte.
  */
-function LineaUsada({ t, pago: { falta, adelanto, adelantada, listo, sinDatos, proximo, siguiente, luego, tarde }, lista }: { t: Tarjeta; pago: Pago; lista?: boolean }) {
+function LineaUsada({ t, pago: { falta, adelanto: sobro, listo, sinDatos, proximo, siguiente, luego, tarde }, lista }: { t: Tarjeta; pago: Pago; lista?: boolean }) {
   const data = useMovimientosDe(t.Id);
   const estado = useUI((s) => s.lineaEstado[t.Id]);
   const pagos = usePagosHechos();
   const segunBanco = estado ? consumidoSegunEstado({ ...t, DiaCorte: t.DiaCorte ?? null, DiaPago: t.DiaPago ?? null }, data, estado, (vence) => pagos[clavePago(t.Id, vence)], new Date()) : null;
+  const adelanto = sobro.a ? 0 : sobro.Monto; // si se sabe a que compra fue, sus cuotas ya lo descuentan
   const registrado = Math.round((falta + luego.siguiente + luego.despues - adelanto) * 100) / 100;
   const usada = segunBanco == null ? registrado : Math.round((segunBanco + tarde) * 100) / 100; // lo que ese estado aun no cobraba tambien ocupa la linea
   const sinRegistrar = Math.round((usada - registrado) * 100) / 100;
@@ -78,7 +79,7 @@ function LineaUsada({ t, pago: { falta, adelanto, adelantada, listo, sinDatos, p
             </div>
           )}
           {luego.despues > 0 && <div><dt>Desde {nombreMes(new Date(venceDespues.getFullYear(), venceDespues.getMonth() + 1, 1))}, en cuotas</dt><dd>{formatMoney(luego.despues)}</dd></div>}
-          {adelanto >= 1 && <div><dt>Adelantó a {adelantada?.nombre ?? "sus cuotas"}<span className="block text-xs">Su próximo estado dirá cómo queda la cuota</span></dt><dd className="text-positivo">-{formatMoney(adelanto)}</dd></div>}
+          {adelanto >= 1 && <div><dt>Adelantó a sus cuotas<span className="block text-xs">Su próximo estado dirá cómo queda la cuota</span></dt><dd className="text-positivo">-{formatMoney(adelanto)}</dd></div>}
           {/* Menos de un sol es solo el redondeo de las cuotas */}
           {sinRegistrar >= 1 && <div><dt>Otros, según su banco</dt><dd>{formatMoney(sinRegistrar)}</dd></div>}
           {libre != null && falta > 0 && <div><dt>Le quedará cuando pague</dt><dd>{formatMoney(libre + falta)}</dd></div>}
@@ -242,7 +243,7 @@ function useDetalleMes(t: Tarjeta, mes: string) {
 
 /** Lo consumido en el mes que se toco en el grafico. El disponible de entonces no se sabe: depende de los pagos de esas fechas. */
 function ConsumoMes({ t, mes }: { t: Tarjeta; mes: string }) {
-  const { total, compras, cuotas } = gastoDelMes(t.Id, useMovimientosDe(t.Id), mes, new Date());
+  const { total, compras, cuotas } = gastoDelMes(t.Id, useMovimientosDe(t.Id), mes, new Date(), useAdelantadas(t.Id));
   const enCuotas = cuotas.reduce((s, c) => s + c.Monto, 0);
   const detalle = useDetalleMes(t, mes);
   const filas = detalle.length ? detalle : enCuotas > 0 ? ([["Compras del mes", compras], ["Cuotas", enCuotas]] as const).filter(([, monto]) => monto) : [];
@@ -312,10 +313,11 @@ const MESES_GASTO = 8;
 /** Cuanto se gasto con ella cada mes, del 1 al ultimo dia. Empieza en la primera compra: una tarjeta nueva, o entregada a mitad de mes, no muestra meses vacios antes. */
 function GastoPorMes({ t, elegido, onElegir }: { t: Tarjeta; /** "2026-07" */ elegido: string | null; onElegir: (mes: string | null) => void }) {
   const data = useMovimientosDe(t.Id);
+  const adelantadas = useAdelantadas(t.Id);
   const hoy = new Date();
   const todos = Array.from({ length: MESES_GASTO }, (_, i) => {
     const mes = new Date(hoy.getFullYear(), hoy.getMonth() - MESES_GASTO + 1 + i, 1);
-    const { total, porCargar } = gastoDelMes(t.Id, data, claveMes(mes), hoy);
+    const { total, porCargar } = gastoDelMes(t.Id, data, claveMes(mes), hoy, adelantadas);
     return { mes, total, detalle: porCargar > 0 ? `${formatMoney(total)}, incluye ${formatMoney(porCargar)} en cuotas por cargar` : undefined };
   });
   const primero = todos.findIndex((m) => m.total);
@@ -409,7 +411,7 @@ export function WalletDetalle({ tarjetas, inicial = null, onGasto, onImportar, o
   const esBilletera = actual.Tipo === "B";
   const pago = pagos?.find((e) => e.t.Id === actual.Id);
   const mes = mesTocado?.tarjeta === actual.Id ? mesTocado.mes : null; // otra tarjeta empieza sin mes elegido
-  const delMes = mes ? gastoDelMes(actual.Id, movimientos, mes, new Date()) : null;
+  const delMes = mes ? gastoDelMes(actual.Id, movimientos, mes, new Date(), pago?.adelantadas) : null;
   const gasto = <GastoPorMes t={actual} elegido={mes} onElegir={(m) => setMesTocado(m ? { tarjeta: actual.Id, mes: m } : null)} />;
 
   return (
@@ -449,7 +451,7 @@ export function WalletDetalle({ tarjetas, inicial = null, onGasto, onImportar, o
             {gasto}
             {/* En pantallas angostas las cuotas van antes que los movimientos; a lo ancho, a su derecha */}
             <div className="flex flex-1 flex-col gap-4 2xl:flex-row-reverse 2xl:gap-5 2xl:*:basis-0 2xl:*:first:grow-2 2xl:*:last:grow-3">
-              <Cuotas lista={delMes?.cuotas ?? pago.cuotas} mes={mes ? nombreMes(parseDate(`${mes}-01`)) : undefined} pagadas={!mes && pago.listo ? pago.siguiente?.vence : undefined} adelanto={!mes && pago.adelantada ? { a: pago.adelantada, Monto: pago.adelanto } : undefined} />
+              <Cuotas lista={delMes?.cuotas ?? pago.cuotas} mes={mes ? nombreMes(parseDate(`${mes}-01`)) : undefined} pagadas={!mes && pago.listo ? pago.siguiente?.vence : undefined} adelanto={mes ? undefined : pago.adelanto} />
               <Movimientos t={actual} mes={mes} cuantos={5} />
             </div>
           </>

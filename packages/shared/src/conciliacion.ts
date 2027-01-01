@@ -2,6 +2,7 @@
 import type { Consumo, LineaEstado } from "./documentos.js";
 import { parseDate, toDateInputValue } from "./formato.js";
 import { esPagoTarjeta } from "./neto.js";
+import { clavePago, conBilleteras, porPagar, type CierreLeido, type PeriodoPago } from "./pagos.js";
 
 type Pago = { Fecha: string; Monto: number };
 /** Movimiento de la cuenta que no es un gasto. `tarjetaId`: la que indico la persona, si no se pudo reconocer */
@@ -74,7 +75,7 @@ export function reemplazarFechas<P extends Pago & { tipo?: string; tarjetaId?: n
  * De que tarjeta es cada pago que salio de las cuentas: la que recibio ese monto en esas fechas segun su estado, o la que indico la persona.
  * Si dos tarjetas recibieron lo mismo, no se adivina: `destino` queda en null.
  */
-export function pagosDeCuentas(internos: Record<number, MovimientoInterno[]>, estados: Record<number, EstadosTarjeta>): PagoCuenta[] {
+export function pagosDeCuentas(internos: Record<number, MovimientoInterno[]>, estados: Record<number, { pagos: Pago[] }>): PagoCuenta[] {
   const libres = Object.entries(estados).flatMap(([id, e]) => e.pagos.map((p) => ({ ...p, id: Number(id), usado: false })));
   return Object.entries(internos).flatMap(([cuenta, lista]) => {
     const sacado = lista.filter((m) => m.tipo === "saca").map((m) => ({ ...m, queda: m.Monto }));
@@ -97,7 +98,10 @@ export function pagosDeCuentas(internos: Record<number, MovimientoInterno[]>, es
 }
 
 /** Un pago que la persona anoto con «Ya pagué» */
-export type PagoAnotado = Pago & { Id: number; TarjetaId: number; CuentaId: number | null };
+export type PagoAnotado = Pago & { Id: number; TarjetaId: number; CuentaId: number | null; /** Ya habia uno igual y dijo que este es otro */ Otro?: boolean };
+
+/** El mismo pago dicho dos veces: igual monto, con pocos dias de diferencia */
+export const mismoPago = (a: Pago, b: Pago) => Math.abs(a.Monto - b.Monto) < 0.005 && Math.abs(dias(a.Fecha, b.Fecha)) <= DIAS;
 
 /** Suma los pagos anotados a mano. El que ademas llego por correo o en un estado de cuenta es el mismo: se queda uno. */
 export function unirAnotados(internos: Record<number, MovimientoInterno[]>, anotados: PagoAnotado[]): Record<number, MovimientoInterno[]> {
@@ -105,8 +109,11 @@ export function unirAnotados(internos: Record<number, MovimientoInterno[]>, anot
   const unidos: Record<number, MovimientoInterno[]> = Object.fromEntries(Object.entries(internos).map(([id, l]) => [id, [...l]]));
   const usados = new Set<MovimientoInterno>();
   const esEl = (a: PagoAnotado) => (m: MovimientoInterno) => !usados.has(m) && m.tipo === "tarjeta" && Math.abs(m.Monto - a.Monto) < 0.005 && (m.tarjetaId ?? a.TarjetaId) === a.TarjetaId && Math.abs(dias(m.Fecha, a.Fecha)) <= DIAS;
-  for (const a of anotados) {
+  for (const a of [...anotados].sort((x, y) => Number(!!x.Otro) - Number(!!y.Otro))) {
     const cuenta = a.CuentaId ?? 0;
+    // Dijo que es otro: no es el que ya habia, aunque se parezca
+    const igual = (m: MovimientoInterno) => m.tipo === "tarjeta" && m.tarjetaId === a.TarjetaId && mismoPago(m, a);
+    if (a.Otro && ![...usados].some(igual)) { const previo = Object.values(unidos).flat().find(igual); if (previo) usados.add(previo); }
     // Primero en la cuenta que dijo; luego en cualquiera
     const donde = [cuenta, ...Object.keys(unidos).map(Number)].find((id) => unidos[id]?.some(esEl(a)));
     const i = donde == null ? -1 : unidos[donde].findIndex(esEl(a));
@@ -121,13 +128,41 @@ export function unirAnotados(internos: Record<number, MovimientoInterno[]>, anot
   return unidos;
 }
 
+/** Primer dia en que un pago cuenta para ese vencimiento: el siguiente al anterior. El total del banco ya descuenta lo pagado antes de su cierre. */
+export const inicioPagos = ({ delBanco, cierre, vence }: PeriodoPago) => (delBanco ? new Date(cierre.getFullYear(), cierre.getMonth(), cierre.getDate() + 1) : new Date(vence.getFullYear(), vence.getMonth() - 1, vence.getDate() + 1));
+
+type TarjetaPago = { Id: number; Tipo: string; DiaCorte?: number | null; DiaPago?: number | null; VinculadaId?: number | null };
+/**
+ * Lo pagado por vencimiento ("3:2027-01-12"): lo anotado, los avisos del banco y los estados de cuenta, sin contar dos veces el mismo.
+ * Lo usan la web y los avisos por correo: lo ya pagado no avisa en ninguno.
+ */
+export function pagosPorVencimiento(tarjetas: TarjetaPago[], movimientos: Movimiento[], internos: Record<number, MovimientoInterno[]>, estados: Record<number, { pagos: Pago[] }>, cierres: Record<number, { cierres: CierreLeido[] }>, ahora: Date): Record<string, number> {
+  const hechos: Record<string, number> = {};
+  const deCuentas = pagosDeCuentas(internos, estados);
+  for (const t of tarjetas) {
+    const suyos = conBilleteras(t.Id, tarjetas, movimientos);
+    const pago = (en: Date) => porPagar({ ...t, DiaCorte: t.DiaCorte ?? null, DiaPago: t.DiaPago ?? null }, suyos, en, cierres[t.Id]?.cierres)?.proximo;
+    const actual = pago(ahora);
+    if (!actual) continue;
+    // Tambien el pago anterior: lo que adelanto entonces sigue bajando sus cuotas
+    for (const p of [actual, pago(new Date(actual.vence.getFullYear(), actual.vence.getMonth() - 1, 1))]) {
+      if (!p) continue;
+      // Sin gastos ni estado de cuenta no se sabe cuanto debe: lo pagado antes del cierre no prueba que ya pago este
+      const desde = inicioPagos(p.total ? p : { ...p, delBanco: true });
+      const total = pagosDeTarjeta(t.Id, deCuentas, estados).reduce((s, x) => { const f = parseDate(x.Fecha); return s + (f >= desde && f <= p.vence ? x.Monto : 0); }, 0);
+      if (total) hechos[clavePago(t.Id, p.vence)] = centimos(Math.max(total, p.pagado));
+    }
+  }
+  return hechos;
+}
+
 /** De que cuenta salio un pago que recibio esa tarjeta: el mismo monto, con pocos dias de diferencia. */
 export const salidaDelPago = (pago: Pago, tarjetaId: number, deCuentas: PagoCuenta[]): PagoCuenta | undefined =>
   deCuentas.filter((p) => (p.destino ?? tarjetaId) === tarjetaId && Math.abs(p.Monto - pago.Monto) < 0.005 && Math.abs(dias(p.Fecha, pago.Fecha)) <= DIAS)
     .sort((a, b) => Math.abs(dias(a.Fecha, pago.Fecha)) - Math.abs(dias(b.Fecha, pago.Fecha)))[0];
 
 /** Todos los pagos conocidos de una tarjeta, una sola vez aunque salgan en su estado y en el de la cuenta. */
-export function pagosDeTarjeta(tarjetaId: number, deCuentas: PagoCuenta[], estados: Record<number, EstadosTarjeta>): PagoHecho[] {
+export function pagosDeTarjeta(tarjetaId: number, deCuentas: PagoCuenta[], estados: Record<number, { pagos: Pago[] }>): PagoHecho[] {
   const suyos = deCuentas.filter((p) => p.destino === tarjetaId);
   const enEstado = (estados[tarjetaId]?.pagos ?? []).map((p): PagoHecho => {
     const i = suyos.findIndex((s) => Math.abs(s.Monto - p.Monto) < 0.005 && Math.abs(dias(s.Fecha, p.Fecha)) <= DIAS);
