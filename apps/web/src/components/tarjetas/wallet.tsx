@@ -21,7 +21,7 @@ import { toast } from "sonner";
 import { INTERNOS, useInternos, useMovimientosInternos, usePagosDeTarjeta, usePagosHechos } from "@/lib/conciliacion";
 import { dibujoDe, type Dibujo } from "@/lib/categorias";
 import { useUI } from "@/lib/ui-store";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
 
 /* Tarjetas apiladas estilo Apple Pay, con el diseño de cada producto (lib/tarjetas-catalogo). Sin logos ni numeros completos. */
 
@@ -385,10 +385,7 @@ function Movimientos({ t, mes, cuantos = ULTIMOS }: { t: Tarjeta; mes: string | 
               </div>
               <span className={`shrink-0 text-sm font-semibold tabular-nums ${m.entra ? "text-positivo" : ""}`}>{m.entra && "+"}{formatMoney(m.monto)}</span>
               {m.elegir && (
-                <Select value={m.elegir.valor ? String(m.elegir.valor) : ""} onValueChange={(v) => m.elegir?.alElegir(Number(v))}>
-                  <SelectTrigger aria-label="Tarjeta que pagó" className="h-11 w-full"><SelectValue placeholder="¿Qué tarjeta pagó?" /></SelectTrigger>
-                  <SelectContent>{creditos.map((c) => <SelectItem key={c.Id} value={String(c.Id)}>{nombreTarjeta(c)}</SelectItem>)}</SelectContent>
-                </Select>
+                <ElegirTarjeta aria-label="Tarjeta que pagó" tarjetas={creditos} valor={m.elegir.valor ? String(m.elegir.valor) : ""} alElegir={(v) => m.elegir?.alElegir(Number(v))} placeholder="¿Qué tarjeta pagó?" />
               )}
             </li>
           ))}

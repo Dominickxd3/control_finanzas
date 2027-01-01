@@ -76,6 +76,15 @@ export interface Persona {
   Sesiones: number;
 }
 
+/** Algo que le fallo a una persona; `Codigo` es null si fue en la pantalla */
+export interface ErrorRegistrado {
+  Id: number;
+  Fecha: string;
+  Codigo: number | null;
+  Lugar: string;
+  Mensaje: string;
+  Navegador: string | null;
+}
 export interface IngresoRegistrado {
   Id: number;
   UsuarioId: number;

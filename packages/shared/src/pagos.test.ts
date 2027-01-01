@@ -92,6 +92,44 @@ describe("compras que el banco cobra en el estado siguiente", () => {
   it("cuadra al centimo contando lo que quedo del mes anterior", () => {
     expect(porPagar(visa, recientes, hoy, cierres)?.tarde).toBe(41);
   });
+  it("sin el total, la linea usada al cerrar dice lo que aun no cobraba", () => {
+    // Debia 60 de noviembre y 107.30 de diciembre, pago 60 y 79.80: quedaban 27.50. Los 25.40 del 24 pasan a febrero
+    const lista = [c("2026-11-10", 60), c("2026-12-10", 96.1), c("2026-12-24", 11.2), c("2026-12-24", 25.4, "GASEOSA", "21:30"), c("2026-12-27", 18.7)];
+    const estado = (utilizada: number) => [{ hasta: "2026-12-25", total: null, utilizada, descontados: [60, 79.8] }];
+    expect(porPagar(visa, lista, hoy, estado(27.5))).toMatchObject({ proximo: { total: 107.3, delBanco: false }, siguiente: { total: 44.1 }, tarde: 25.4 });
+    expect(porPagar(visa, lista, hoy, estado(52.9))).toMatchObject({ proximo: { total: 132.7 }, siguiente: { total: 18.7 }, tarde: 0 }); // ya la cobro
+    expect(porPagar(visa, lista, hoy, estado(40))).toMatchObject({ proximo: { total: 132.7 }, tarde: 0 }); // no cuadra: no se adivina
+  });
+  describe("sin el total no cambia nada si no hay certeza", () => {
+    const dic = [{ hasta: "2026-12-25", total: null, utilizada: 27.5, descontados: [79.8] }];
+    const lista = [c("2026-12-10", 107.3), c("2026-12-24", 25.4), c("2026-12-27", 18.7)];
+    const montos = (l: typeof lista, cierres?: Parameters<typeof porPagar>[3], t = visa) => { const r = porPagar(t, l, hoy, cierres)!; return [r.proximo.total, r.siguiente!.total, r.tarde]; };
+    const porFecha = [132.7, 18.7, 0];
+    it("sin estado de cuenta, o sin su linea, va por fecha", () => {
+      expect(montos(lista)).toEqual(porFecha);
+      expect(montos(lista, [{ hasta: "2026-12-25", total: null }])).toEqual(porFecha);
+    });
+    it("con pagos parciales o sin pagar", () => {
+      expect(montos(lista, [{ ...dic[0], utilizada: 57.3, descontados: [50] }])).toEqual([107.3, 44.1, 25.4]);
+      expect(montos(lista, [{ ...dic[0], utilizada: 107.3, descontados: [] }])).toEqual([107.3, 44.1, 25.4]);
+      expect(montos(lista, [{ ...dic[0], utilizada: 47.3, descontados: [30, 30] }])).toEqual([107.3, 44.1, 25.4]);
+    });
+    it("con deuda de antes o cuotas, la linea no cuadra y va por fecha", () => {
+      expect(montos(lista, [{ ...dic[0], utilizada: 527.5 }])).toEqual(porFecha);
+      const conCuotas = [...lista, c("2026-12-05", 100, "TV 01/12")];
+      expect(montos(conCuotas, [{ ...dic[0], utilizada: 1227.5 }])).toEqual(montos(conCuotas));
+    });
+    it("solo mira lo comprado en los ultimos dias, y cada tarjeta lo suyo", () => {
+      const antigua = [c("2026-12-10", 107.3), c("2026-12-12", 25.4), c("2026-12-27", 18.7)];
+      expect(montos(antigua, dic)).toEqual(porFecha);
+      expect(montos([...lista, { ...c("2026-12-24", 5), TarjetaId: 2 }], dic)).toEqual([107.3, 44.1, 25.4]);
+    });
+    it("lo que paso de un mes a otro no se pierde ni se cuenta dos veces", () => {
+      const nov = { hasta: "2026-11-25", total: null, utilizada: 60, descontados: [] as number[] };
+      const dos = [c("2026-11-10", 60), c("2026-11-24", 9), ...lista];
+      expect(montos(dos, [nov, { hasta: "2026-12-25", total: null, utilizada: 116.3, descontados: [60] }])).toEqual([116.3, 44.1, 25.4]);
+    });
+  });
   it("un descuadre antiguo no se arrastra hasta hoy", () => {
     const viejos = [c("2026-09-10", 900), c("2026-09-22", 150, "CUOTA 04/06"), c("2026-09-26", 60), c("2026-10-10", 100), c("2026-10-23", 65)];
     const antes = [{ hasta: "2026-09-27", total: 100 }, { hasta: "2026-10-25", total: 95 }];

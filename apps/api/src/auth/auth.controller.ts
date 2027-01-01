@@ -42,7 +42,7 @@ export class AuthController {
   @Public()
   @Post('login')
   login(@Body(new ZodPipe(loginSchema)) dto: LoginInput, @Req() req: Peticion) {
-    return this.authService.login(dto, origen(req));
+    return this.authService.login(dto, { ...origen(req), equipo: dto.Equipo });
   }
 
   /** Lo que la pantalla de ingreso necesita saber antes de entrar. */
@@ -54,8 +54,8 @@ export class AuthController {
 
   @Public()
   @Post('google')
-  conGoogle(@Body(new ZodPipe(googleSchema)) { Token }: GoogleInput, @Req() req: Peticion) {
-    return this.authService.conGoogle(Token, origen(req));
+  conGoogle(@Body(new ZodPipe(googleSchema)) { Token, Equipo }: GoogleInput, @Req() req: Peticion) {
+    return this.authService.conGoogle(Token, { ...origen(req), equipo: Equipo });
   }
 
   @Post('ubicacion')

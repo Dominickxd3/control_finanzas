@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, WalletCards } from "lucide-react";
 import { toast } from "sonner";
 
+import { ElegirMes } from "@/components/elegir-mes";
+import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
 import { SIN_TARJETA } from "@/components/transacciones/gasto-tarjeta";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -10,7 +12,7 @@ import { apiRequest } from "@/lib/api";
 import { nombreTarjeta } from "@/lib/bancos";
 import { confirmar } from "@/lib/confirmar";
 import { mensajeError, useRefrescar } from "@/lib/data";
-import { mesDe } from "@/lib/filtro-mes";
+import { MESES, mesDe } from "@/lib/filtro-mes";
 import { formatMoney } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
 import { useUI } from "@/lib/ui-store";
@@ -18,9 +20,8 @@ import { useUI } from "@/lib/ui-store";
 /* Elimina de una vez lo registrado con una tarjeta (o todas) en un mes (o todos). */
 
 const TODAS = "todas";
-const SELECTOR = "h-12 w-full min-w-0 rounded-xl border border-border bg-card px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 const contar = (n: number) => `${n} movimiento${n === 1 ? "" : "s"}`;
-const nombreMes = (mes: string) => new Date(Number(mes.slice(0, 4)), Number(mes.slice(5)) - 1, 1).toLocaleDateString("es-PE", { month: "long", year: "numeric" });
+const nombreMes = (mes: string) => `${MESES[Number(mes.slice(5)) - 1]} de ${mes.slice(0, 4)}`;
 
 export function EliminarVarios({ open, onOpenChange, movimientos, tarjetas, tarjetaInicial, mesInicial, token }: {
   open: boolean;
@@ -51,7 +52,9 @@ export function EliminarVarios({ open, onOpenChange, movimientos, tarjetas, tarj
     return (m: Transaccion) => String(m.TarjetaId && conocidas.has(m.TarjetaId) ? m.TarjetaId : SIN_TARJETA);
   }, [tarjetas]);
   const deTarjeta = useMemo(() => (tarjeta ? movimientos.filter((m) => (tarjeta === TODAS ? suTarjeta(m) !== String(SIN_TARJETA) : suTarjeta(m) === tarjeta)) : []), [movimientos, tarjeta, suTarjeta]);
-  const meses = useMemo(() => [...new Set([...movimientos.map(mesDe), ...(mesInicial ? [mesInicial] : [])])].sort().reverse(), [movimientos, mesInicial]);
+  // Solo los meses en que hay algo que borrar de la tarjeta elegida
+  const meses = useMemo(() => new Set((tarjeta ? deTarjeta : movimientos).map(mesDe)), [tarjeta, deTarjeta, movimientos]);
+  const anios = useMemo(() => [...new Set([...movimientos.map(mesDe), ...(mesInicial ? [mesInicial] : [])].map((m) => m.slice(0, 4)))].sort().reverse(), [movimientos, mesInicial]);
   const elegidos = useMemo(() => deTarjeta.filter((m) => !mes || mesDe(m) === mes), [deTarjeta, mes]);
   const sumar = (tipo: "I" | "G") => elegidos.reduce((s, m) => s + (m.categoria?.Tipo === tipo ? m.Monto : 0), 0);
   const haySinTarjeta = movimientos.some((m) => suTarjeta(m) === String(SIN_TARJETA));
@@ -59,7 +62,7 @@ export function EliminarVarios({ open, onOpenChange, movimientos, tarjetas, tarj
   async function eliminar() {
     const donde = tarjeta === TODAS ? "todas sus tarjetas" : tarjeta === String(SIN_TARJETA) ? "lo que no tiene tarjeta" : tarjetas.filter((t) => String(t.Id) === tarjeta).map(nombreTarjeta)[0];
     const motivos = elegidos.filter((m) => m.Motivo).length;
-    if (!(await confirmar(`¿Eliminar ${contar(elegidos.length)}?`, `De ${donde}, ${mes ? nombreMes(mes) : "de todos los meses"}${motivos ? `. Se pierden ${motivos} con motivo escrito` : ""}. También se quitan los pagos leídos de sus estados de cuenta. No se puede deshacer.`))) return;
+    if (!(await confirmar(`¿Eliminar ${contar(elegidos.length)}?`, `De ${donde}, ${mes ? nombreMes(mes).toLowerCase() : "de todos los meses"}${motivos ? `. Se pierden ${motivos} con motivo escrito` : ""}. También se quitan los pagos leídos de sus estados de cuenta. No se puede deshacer.`))) return;
     setEliminando(true);
     let hechos = 0;
     try {
@@ -86,19 +89,13 @@ export function EliminarVarios({ open, onOpenChange, movimientos, tarjetas, tarj
         </DialogHeader>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="eliminar-tarjeta">Tarjeta</Label>
-          <select id="eliminar-tarjeta" value={tarjeta} disabled={eliminando} onChange={(e) => setTarjeta(e.target.value)} className={SELECTOR}>
-            <option value="" disabled>Elija una tarjeta</option>
-            {tarjetas.map((t) => <option key={t.Id} value={t.Id}>{nombreTarjeta(t)}</option>)}
-            <option value={TODAS}>Todas las tarjetas</option>
-            {haySinTarjeta && <option value={SIN_TARJETA}>Sin tarjeta (sueldos, efectivo)</option>}
-          </select>
+          <ElegirTarjeta id="eliminar-tarjeta" tarjetas={tarjetas} valor={tarjeta} disabled={eliminando} alElegir={setTarjeta}
+            otras={[{ valor: TODAS, nombre: "Todas las tarjetas", icono: WalletCards }, ...(haySinTarjeta ? [{ valor: String(SIN_TARJETA), nombre: "Sin tarjeta (sueldos, efectivo)" }] : [])]} />
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="eliminar-mes">Mes</Label>
-          <select id="eliminar-mes" value={mes} disabled={eliminando} onChange={(e) => setMes(e.target.value)} className={SELECTOR}>
-            <option value="">Todos los meses</option>
-            {meses.map((m) => <option key={m} value={m}>{nombreMes(m)}</option>)}
-          </select>
+          <ElegirMes id="eliminar-mes" valor={mes} texto={mes ? nombreMes(mes) : "Todos los meses"} anios={anios} hay={(m) => meses.has(m)} disabled={eliminando} alElegir={setMes}
+            todo={() => ({ valor: "", texto: "Todos los meses" })} className="h-14 w-full rounded-xl md:text-base" />
         </div>
         {tarjeta && (
           <div role="status" className="rounded-xl bg-muted p-3 text-sm">

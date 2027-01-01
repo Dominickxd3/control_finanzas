@@ -30,7 +30,7 @@ busqueda en Movimientos, rediseño de las pantallas secundarias.
 - El BCP entrega varios meses en un solo PDF. Cada estado se lee con su propio periodo (de ahí sale el año) y se compara con su total. La lista muestra un estado por vez y permite dejarlo fuera; en automático, un archivo con varios estados siempre pide confirmar. La tarjeta se reconoce por los últimos 4 dígitos del archivo, aunque se haya abierto otra; una cuenta de ahorros se propone para la única de débito de ese banco. Siempre se puede cambiar antes de guardar. Una tarjeta renovada recuerda sus números anteriores ("Sí, es la misma" al importar, o Editar tarjeta).
 - Deshacer una importación: al subir otra vez el archivo se reconocen sus gastos por el texto, la fecha y el monto exactos del banco, y se pasan a la tarjeta correcta o se retiran. Lo anotado a mano no se toca. En una cuenta no son gasto las transferencias entre cuentas propias, Warda ni el pago de la tarjeta.
 - Ninguna ventana se cierra al hacer clic afuera; sí con la X, Cancelar, al guardar o con Escape. Los menús y la campana sí se cierran.
-- Avisos de pago: resumen 7 días antes, 3 días antes y el mismo día. Nada más, y ninguno si ya está pagada.
+- Avisos de pago: resumen 7 días antes, 3 días antes, 1 día antes y el mismo día. Nada más, y ninguno si ya está pagada.
 - Todo lo fijo a un borde respeta `env(safe-area-inset-*)`: la aplicación instalada ocupa también el notch y la barra de gestos.
 - Reporte en PDF (`lib/pdf-reporte.ts`): inspirado en el estado de cuenta que le gusta al usuario, sin la marca del banco. Primera hoja con el resumen y después el detalle; tablas redondeadas con filas alternadas y total. El adorno es la línea del logo propio.
 

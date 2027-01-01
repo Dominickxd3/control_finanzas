@@ -3,13 +3,14 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, MoreThan, Repository } from 'typeorm';
 import type { UbicacionInput } from '@cf/shared';
 import { exigirScript, faltaColumna } from '../common/columna';
+import { aUtc, deUtc } from '../common/transformers/utc.transformer';
 import { Acceso, type Resultado } from './entities/acceso.entity';
 
 export const SCRIPT_ACCESOS = '010_control_accesos.sql';
 /** Lo mismo que dura el token */
 const VIGENCIA_MS = 7 * 86_400_000;
 
-export type Origen = { ip?: string; navegador?: string };
+export type Origen = { ip?: string; navegador?: string; equipo?: string };
 export type ResumenAcceso = { UsuarioId: number; Ultimo: Date | null; Sesiones: number };
 
 @Injectable()
@@ -26,6 +27,22 @@ export class AccesosService {
     } catch (e) {
       if (!faltaColumna(e)) throw e;
       return null;
+    }
+  }
+
+  /**
+   * Un equipo, una sesion: al volver a ingresar desde el mismo navegador se cierra la que tenia.
+   * Las de antes de 023 no dicen su equipo: se reconocen por el navegador. Sin 023 no hace nada.
+   */
+  async unaPorEquipo(Id: number, UsuarioId: number, { equipo, navegador }: Origen): Promise<void> {
+    if (!equipo) return;
+    try {
+      await this.repo.update({ Id }, { Equipo: equipo });
+      const abiertas = await this.repo.find({ select: { Id: true, Navegador: true, Equipo: true }, where: { UsuarioId, Resultado: 'INGRESO', CerradaEn: IsNull() } });
+      const nombre = navegador?.slice(0, 300) ?? null;
+      for (const a of abiertas) if (a.Id !== Id && (a.Equipo ? a.Equipo === equipo : a.Navegador === nombre)) await this.cerrar({ Id: a.Id });
+    } catch (e) {
+      if (!faltaColumna(e)) throw e;
     }
   }
 
@@ -76,15 +93,16 @@ export class AccesosService {
   }
 
   /** Ultimo ingreso y sesiones abiertas de cada usuario. */
-  resumen(): Promise<ResumenAcceso[]> {
-    return this.repo
+  async resumen(): Promise<ResumenAcceso[]> {
+    const filas = await this.repo
       .createQueryBuilder('a')
       .select('a.UsuarioId', 'UsuarioId')
       .addSelect('MAX(a.Fecha)', 'Ultimo')
       .addSelect('SUM(CASE WHEN a.CerradaEn IS NULL AND a.Fecha > :desde THEN 1 ELSE 0 END)', 'Sesiones')
       .where("a.Resultado = 'INGRESO'")
-      .setParameter('desde', new Date(Date.now() - VIGENCIA_MS))
+      .setParameter('desde', aUtc(new Date(Date.now() - VIGENCIA_MS)))
       .groupBy('a.UsuarioId')
       .getRawMany<ResumenAcceso>();
+    return filas.map((f) => ({ ...f, Ultimo: deUtc(f.Ultimo) })); // en SQL propio no pasa por la columna
   }
 }

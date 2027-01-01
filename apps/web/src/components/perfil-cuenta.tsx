@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { KeyRound, Loader2, Monitor, Pencil, ShieldCheck, SlidersHorizontal, Smartphone } from "lucide-react";
+import { Ban, KeyRound, Loader2, Monitor, Pencil, ShieldCheck, SlidersHorizontal, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { claveSchema, nombreSchema } from "@cf/shared";
 
 import { cuando, equipo } from "@/components/accesos/piezas";
 import { Estado } from "@/components/comun";
+import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,7 +13,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { nombreTarjeta } from "@/lib/bancos";
 import { confirmar } from "@/lib/confirmar";
 import { mensajeError, useRefrescar, useSesiones, useTarjetas } from "@/lib/data";
 import { verRecorrido } from "@/lib/recorrido";
@@ -218,11 +218,8 @@ export function PreferenciasCard() {
         {!!tarjetas?.length && (
           <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <Label htmlFor="tarjeta-habitual" className="text-base font-normal md:text-sm">Tarjeta para gastos nuevos</Label>
-            <select id="tarjeta-habitual" value={tarjetas.some((t) => t.Id === tarjetaPredeterminada) ? tarjetaPredeterminada! : ""} onChange={(e) => setTarjetaPredeterminada(Number(e.target.value) || null)}
-              className="h-11 min-w-0 rounded-lg border border-border bg-card px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-60 md:text-sm">
-              <option value="">Ninguna</option>
-              {tarjetas.map((t) => <option key={t.Id} value={t.Id}>{nombreTarjeta(t)}</option>)}
-            </select>
+            <ElegirTarjeta id="tarjeta-habitual" tarjetas={tarjetas} valor={tarjetas.some((t) => t.Id === tarjetaPredeterminada) ? String(tarjetaPredeterminada) : ""}
+              alElegir={(v) => setTarjetaPredeterminada(Number(v) || null)} otras={[{ valor: "", nombre: "Ninguna", icono: Ban }]} otrasPrimero className="sm:w-64 md:text-sm" />
           </div>
         )}
         <div className="flex min-h-14 items-center justify-between gap-4 py-2">

@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import { apiRequest } from "@/lib/api";
 import { SESION_NUEVA } from "@/lib/borrador";
+import { esteEquipo } from "@/lib/equipo";
 import { queryClient } from "@/lib/query";
 import type { AuthResponse, Usuario } from "@/lib/types";
 
@@ -43,8 +44,8 @@ export const useAuth = create<AuthState>()((set, get) => {
   return {
     ...leerSesion(),
     login: async (email, password) =>
-      guardar(await apiRequest<AuthResponse>("/auth/login", { method: "POST", body: { Email: email, Password: password } })),
-    loginGoogle: async (token) => guardar(await apiRequest<AuthResponse>("/auth/google", { method: "POST", body: { Token: token } })),
+      guardar(await apiRequest<AuthResponse>("/auth/login", { method: "POST", body: { Email: email, Password: password, Equipo: esteEquipo() } })),
+    loginGoogle: async (token) => guardar(await apiRequest<AuthResponse>("/auth/google", { method: "POST", body: { Token: token, Equipo: esteEquipo() } })),
     register: (nombre, email, password) =>
       apiRequest("/auth/registro", { method: "POST", body: { Nombre: nombre, Email: email, Password: password } }),
     renombrar: (nombre) => {

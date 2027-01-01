@@ -52,8 +52,11 @@ export async function apiRequest<T>(
 
   // Token vencido o invalido: cerrar la sesion y volver al login
   if (res.status === 401 && token && typeof window !== "undefined") {
-    window.localStorage.removeItem("cf_token");
-    window.localStorage.removeItem("cf_user");
+    // Si en otra pestaña ya volvio a ingresar, esa sesion sigue: solo se recarga esta
+    if (window.localStorage.getItem("cf_token") === token) {
+      window.localStorage.removeItem("cf_token");
+      window.localStorage.removeItem("cf_user");
+    }
     window.location.assign("/login");
   }
 

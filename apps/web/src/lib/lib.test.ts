@@ -102,14 +102,14 @@ describe("plan del mes y avisos", () => {
     expect(ids({ plan: { Ingreso: null, Gasto: null }, transacciones: [mov("G", 5)] })).toEqual(["plan-2026-12"]);
     expect(ids({ transacciones: [mov("G", 5)] })).toEqual([]); // el plan no cargo
   });
-  it("tarjeta: resumen a los 7 dias, aviso a los 3 y el mismo dia, tambien al cambiar de ano", () => {
+  it("tarjeta: resumen a los 7 dias, aviso a los 3, 1 dia antes y el mismo dia, tambien al cambiar de ano", () => {
     const t = (DiaPago: number, Tipo = "C") => ({ Id: DiaPago, Tipo, DiaPago, Banco: "B", Alias: "A", Ultimos4: "1" }) as Tarjeta;
     expect(ids({ tarjetas: [t(28), t(31), t(29, "D")] })).toEqual(["pago-28-2026-12-0", "pago-31-2026-12-3"]);
     expect(ids({ tarjetas: [t(4), t(3), t(5)] })).toEqual(["pagos-proximos-2027-01-03"]);
     expect(ids({ tarjetas: [t(5)] })).toEqual([]);
-    // Un pago genera tres claves en toda la semana: tres avisos, no uno por dia
+    // Un pago genera cuatro claves en toda la semana: cuatro avisos, no uno por dia
     const claves = new Set(Array.from({ length: 12 }, (_, i) => ids({ tarjetas: [t(5)] }, new Date(2026, 11, 25 + i))).flat());
-    expect([...claves]).toEqual(["pagos-proximos-2027-01-05", "pago-5-2027-1-3", "pago-5-2027-1-0"]);
+    expect([...claves]).toEqual(["pagos-proximos-2027-01-05", "pago-5-2027-1-3", "pago-5-2027-1-1", "pago-5-2027-1-0"]);
   });
   it("tarjeta: dice cuanto falta y calla si ya se pago", () => {
     const tarjetas = [{ Id: 1, Tipo: "C", DiaCorte: 25, DiaPago: 12, Banco: "BCP", Alias: "A", Ultimos4: "2468" } as Tarjeta];

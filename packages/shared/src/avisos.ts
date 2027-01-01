@@ -73,7 +73,7 @@ export function calcularAvisos({ transacciones, metas = [], tarjetas = [], plan,
       avisos.push({ id: `sin-ingreso-${mes}`, tipo: "ingreso", tono: "neutro", titulo: "Aún no registra ingresos este mes", detalle: "Agréguelos en Transacciones.", a: "/transacciones" });
   }
 
-  // Tres avisos por pago, para no insistir: resumen 7 dias antes, 3 dias antes y el mismo dia. Lo ya pagado no avisa.
+  // Cuatro avisos por pago, para no insistir: resumen 7 dias antes, 3 dias antes, 1 dia antes y el mismo dia. Lo ya pagado no avisa.
   const vencen = tarjetas.flatMap((t) => {
     if (t.Tipo !== "C" || !t.DiaPago) return [];
     const p = transacciones && porPagar({ ...t, DiaCorte: t.DiaCorte ?? null }, conBilleteras(t.Id, tarjetas, transacciones), hoy, estados[t.Id]?.cierres)?.proximo;
@@ -87,7 +87,7 @@ export function calcularAvisos({ transacciones, metas = [], tarjetas = [], plan,
     if (faltan > 3) continue;
     const cuando = faltan === 0 ? "hoy" : faltan === 1 ? "mañana" : `en ${faltan} días`;
     avisos.push({
-      id: `pago-${t.Id}-${fecha.getFullYear()}-${fecha.getMonth() + 1}-${faltan === 0 ? 0 : 3}`, tipo: "pago", tono: faltan <= 1 ? "mal" : "alerta", titulo: `Su tarjeta vence ${cuando}`,
+      id: `pago-${t.Id}-${fecha.getFullYear()}-${fecha.getMonth() + 1}-${faltan > 1 ? 3 : faltan}`, tipo: "pago", tono: faltan <= 1 ? "mal" : "alerta", titulo: `Su tarjeta vence ${cuando}`,
       detalle: [nombre, falta && formatMoney(falta), formatDate(fecha)].filter(Boolean).join(" · "), a: `/tarjetas?tarjeta=${t.Id}`,
     });
   }

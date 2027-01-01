@@ -304,7 +304,7 @@ describe('bot de Telegram', () => {
     expect(await tocar(100, 'g:X:901')).toContain('Pago no encontrado');
     expect(pagos).toHaveLength(1);
   });
-  it('avisa del pago a los 7 y 3 dias y el mismo dia, una vez, y calla si ya se pago', async () => {
+  it('avisa del pago a los 7, 3 y 1 dias y el mismo dia, una vez, y calla si ya se pago', async () => {
     const { servicio, enviados, pagos, correos } = montar();
     const dia = async (d: number, h = 9) => { const n = enviados.length; await servicio.revisar(new Date(2027, 0, d, h)); return enviados.slice(n).filter((e) => e.chat_id === 100).map((e) => e.text); };
     expect(await dia(5)).toEqual([]);
@@ -313,6 +313,8 @@ describe('bot de Telegram', () => {
     expect(await dia(17, 7)).toEqual([]); // de madrugada no
     expect(await dia(17)).toEqual([expect.stringMatching(/vence en 3 días[^]*2222/)]);
     expect(enviados.at(-1)!.reply_markup!.inline_keyboard!.flat()[0].callback_data).toBe('g:t:2');
+    expect(await dia(18)).toEqual([]); // entre avisos no insiste
+    expect(await dia(19)).toEqual([expect.stringContaining('vence mañana')]);
     expect(await dia(20)).toEqual([expect.stringContaining('vence hoy')]);
     pagos.push({ Id: 1, UsuarioId: 1, TarjetaId: 2, CuentaId: null, Fecha: '2027-02-15', Monto: 10 });
     const feb = async (d: number) => { const n = enviados.length; await servicio.revisar(new Date(2027, 1, d, 9)); return enviados.slice(n).filter((e) => e.chat_id === 100).length; };

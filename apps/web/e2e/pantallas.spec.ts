@@ -1,5 +1,6 @@
 /* Pantallas con la API simulada: no toca la base de datos. */
 import { expect, test, type Page } from "@playwright/test";
+import { elegirMes, elegirTarjeta } from "./elegir";
 
 const hoy = new Date().toLocaleDateString("sv-SE"); // AAAA-MM-DD en hora local
 const cat = (Id: number, Nombre: string, Tipo: string, Color: string) => ({ Id, Nombre, Tipo, Icono: null, Color });
@@ -289,7 +290,7 @@ test("inicio de sesion: error, ver contrasena e ingreso", async ({ page }) => {
   await page.screenshot({ path: "test-results/acceso-error.png" });
   const envio = page.waitForRequest("**/api/auth/login");
   await page.getByRole("button", { name: "Ingresar" }).click();
-  expect((await envio).postDataJSON()).toEqual({ Email: "demo@ejemplo.test", Password: "clave-de-prueba" });
+  expect((await envio).postDataJSON()).toEqual({ Email: "demo@ejemplo.test", Password: "clave-de-prueba", Equipo: expect.stringMatching(/^[0-9a-f]{32}$/) });
   await expect(page.getByRole("heading", { name: "Resumen financiero" })).toBeVisible();
 });
 
@@ -635,7 +636,7 @@ test("tarjeta: con el estado de cuenta subido, lo que debe es el total del banco
   });
   await page.reload();
   await expect(pago).toContainText(/Total de su estado al 27 dic\s*S\/.108\.50/);
-  await expect(pago).toContainText(/Va para el pago del 20 feb\s*S\/.31\.50/); // lo que el banco aun no cobraba
+  await expect(pago).toContainText(/Va para el pago del 20 feb\s*Incluye S\/.31\.50 que su banco aún no cobraba al 27 dic\s*S\/.31\.50/); // lo que el banco aun no cobraba
   await page.screenshot({ path: "test-results/total-del-banco.png", fullPage: true });
   await pago.getByRole("button", { name: /Ya pagué/ }).click();
   await expect(pago.getByLabel("¿Cuánto pagó?")).toHaveValue("108.50");
@@ -767,7 +768,7 @@ test("importar en otra tarjeta: reconoce la del archivo y deja cambiarla", async
   await subir(una.Id, otra.Ultimos4);
   const destino = dialogo.getByLabel(/Se registrará en/);
   await expect(dialogo).toContainText("El archivo es de otra tarjeta");
-  await expect(destino).toHaveValue(String(otra.Id));
+  await expect(destino).toContainText(otra.Ultimos4);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: "test-results/importar-otra-390.png" });
@@ -776,7 +777,7 @@ test("importar en otra tarjeta: reconoce la del archivo y deja cambiarla", async
   await expect(dialogo).toBeHidden();
   // Se puede corregir a mano
   await subir(una.Id, otra.Ultimos4);
-  await destino.selectOption(String(una.Id));
+  await elegirTarjeta(page, destino, new RegExp(una.Ultimos4));
   await expect(dialogo.getByRole("alert")).toContainText(`•• ${otra.Ultimos4}`);
   await dialogo.getByRole("button", { name: "Registrar gastos" }).click();
   await expect(dialogo).toBeHidden();
@@ -822,7 +823,7 @@ test("importar con el numero anterior de una tarjeta renovada: lo recuerda", asy
   await expect(dialogo).toBeHidden();
   // Desde otra tarjeta tambien va a la renovada
   await subir(otra.Id);
-  await expect(dialogo.getByLabel(/Se registrará en/)).toHaveValue(String(una.Id));
+  await expect(dialogo.getByLabel(/Se registrará en/)).toContainText(una.Ultimos4!);
   await dialogo.getByRole("button", { name: "Registrar gastos" }).click();
   await expect(dialogo).toBeHidden();
   expect(enviados.map((e) => e.TarjetaId)).toEqual([una.Id, una.Id]);
@@ -994,8 +995,7 @@ test("estado de cuenta: un pago de tarjeta no es un gasto, dice de donde salio y
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.route("**/api/transacciones", (r) => r.fulfill({ json: [{ ...tx(1, comida, 5, "UBER RIDES"), Fecha: "2024-12-19T00:00:00.000Z", TarjetaId: 2 }] }));
   await page.goto("/transacciones");
-  await page.getByLabel("Año").selectOption("2024");
-  await page.getByLabel("Mes").selectOption("");
+  await elegirMes(page, "2024");
   const filasPago = page.getByRole("row", { name: /Pagó BCP •• 1111/ });
   await expect(filasPago).toHaveCount(2);
   await expect(filasPago.nth(0)).toContainText(/22 dic.*-S\/.90\.80/);
@@ -1003,22 +1003,20 @@ test("estado de cuenta: un pago de tarjeta no es un gasto, dice de donde salio y
   await page.screenshot({ path: "test-results/pagos-transacciones.png" });
 });
 
+const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Setiembre", "Octubre", "Noviembre", "Diciembre"];
+
 test("transacciones: filtra por mes y recalcula el total", async ({ page }) => {
   await conSesion(page);
   const vieja = { ...tx(9, comida, 50, "Cena de febrero"), Fecha: "2024-02-29T00:00:00.000Z" };
   await page.route("**/api/transacciones", (r) => r.fulfill({ json: [...(DATOS.transacciones as object[]), vieja] }));
   await page.goto("/transacciones");
-  const mes = page.getByLabel("Mes", { exact: true });
-  const anio = page.getByLabel("Año", { exact: true });
-  await expect(mes).toHaveValue(hoy.slice(5, 7)); // empieza en el mes actual
-  await expect(anio).toHaveValue(hoy.slice(0, 4));
+  const esteMes = MESES[Number(hoy.slice(5, 7)) - 1];
+  await expect(page.getByRole("button", { name: `Mes: ${esteMes} de ${hoy.slice(0, 4)}` })).toBeVisible(); // empieza en el mes actual
   await expect(page.getByRole("button", { name: "Todas (3)" })).toBeVisible();
   await expect(page.getByText("Cena de febrero")).toBeHidden();
-  await anio.selectOption("2025");
-  await mes.selectOption("Enero");
+  await elegirMes(page, "2025", "Enero");
   await expect(page.getByText("No hay transacciones en enero de 2025.")).toBeVisible();
-  await anio.selectOption("2024"); // solo aparece porque tiene movimientos
-  await mes.selectOption("Febrero");
+  await elegirMes(page, "2024", "Febrero"); // solo aparece porque tiene movimientos
   await expect(page.getByRole("button", { name: "Todas (1)" })).toBeVisible();
   await expect(page.getByText("Cena de febrero")).toBeVisible();
   await expect(page.getByText("Mercado")).toBeHidden();
@@ -1034,12 +1032,11 @@ test("transacciones: filtra por mes y recalcula el total", async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/filtro-mes-${ancho}.png` });
   }
-  await anio.selectOption(hoy.slice(0, 4));
-  await mes.selectOption("");
+  await elegirMes(page, hoy.slice(0, 4));
   await expect(page.getByRole("button", { name: "Todas (3)" })).toBeVisible();
   await expect(resumen).toContainText(`Todo ${hoy.slice(0, 4)}`);
   await expect(resumen).toContainText("2,913.60");
-  await mes.selectOption(hoy.slice(5, 7));
+  await elegirMes(page, hoy.slice(0, 4), esteMes);
   await expect(page.getByRole("region", { name: "Plan del mes" })).toBeVisible();
 });
 
@@ -1112,14 +1109,29 @@ test("transacciones: en enero el filtro pasa solo al nuevo año", async ({ page 
   await page.clock.setFixedTime(new Date(2027, 0, 5, 10));
   await conSesion(page);
   await page.goto("/transacciones");
-  const mes = page.getByLabel("Mes", { exact: true });
-  await expect(mes).toHaveValue("01");
-  const anio = page.getByLabel("Año", { exact: true });
-  await expect(anio).toHaveValue("2027");
-  await expect(anio.locator("option")).toHaveText(["2027", "2026", "2025"]);
-  await expect(mes.locator("option", { hasText: "Enero" })).toHaveCount(1);
-  await anio.selectOption("2025");
-  await expect(mes.locator("option")).toHaveCount(13);
+  await page.getByRole("button", { name: "Mes: Enero de 2027" }).click();
+  const panel = page.getByRole("dialog", { name: "Elegir mes" });
+  await expect(panel.getByRole("button", { name: "Enero de 2027" })).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.getByRole("button", { name: "Febrero de 2027" })).toBeDisabled(); // aun no llega
+  await expect(panel.getByRole("button", { name: "Año siguiente" })).toBeDisabled();
+  await panel.getByRole("button", { name: "Año anterior" }).click();
+  await panel.getByRole("button", { name: "Año anterior" }).click();
+  await expect(panel.getByRole("button", { name: "Diciembre de 2025" })).toBeEnabled();
+  await expect(panel.getByRole("button", { name: "Año anterior" })).toBeDisabled(); // se empieza en 2025
+  for (const ancho of [320, 1280]) {
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await page.setViewportSize({ width: ancho, height: 800 });
+    await page.getByRole("button", { name: "Mes: Enero de 2027" }).click();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `test-results/calendario-${ancho}.png` });
+    await expect(panel.getByRole("button", { name: "Todo 2027" })).toBeInViewport({ ratio: 1 });
+    const caja = (await panel.boundingBox())!;
+    expect(caja.x).toBeGreaterThanOrEqual(0);
+    expect(caja.x + caja.width).toBeLessThanOrEqual(ancho);
+  }
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
 });
 
 test("importacion automatica: se activa, guarda lo nuevo y pregunta solo si hay dudas", async ({ page }) => {
@@ -2172,7 +2184,10 @@ test("mi perfil: nombre, contrasena, sesiones y preferencias", async ({ page }) 
   const preferencias = page.getByRole("region", { name: "Preferencias" });
   await preferencias.getByRole("switch", { name: "Modo oscuro" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
-  await preferencias.getByLabel("Tarjeta para gastos nuevos").selectOption({ index: 1 });
+  await preferencias.getByLabel("Tarjeta para gastos nuevos").click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "test-results/elegir-tarjeta-oscuro.png" });
+  await page.getByRole("option").nth(1).click();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cf_ui")!).state.tarjetaPredeterminada)).toBeGreaterThan(0);
   await page.screenshot({ path: "test-results/perfil-oscuro.png", fullPage: true });
 });
@@ -2324,7 +2339,12 @@ test("eliminar varios: por tarjeta y mes, con confirmacion y lo leido de sus est
   const ventana = page.getByRole("dialog");
   await abrir();
   await expect(ventana.getByRole("button", { name: "Eliminar", exact: true })).toBeDisabled(); // sin elegir tarjeta no borra
-  await ventana.getByLabel("Tarjeta").selectOption("2");
+  const tarjeta = ventana.getByRole("combobox", { name: "Tarjeta" });
+  await tarjeta.click();
+  await expect(page.getByRole("option", { name: "Todas las tarjetas" })).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "test-results/eliminar-varios-tarjetas.png" });
+  await page.getByRole("option", { name: /0937/ }).click();
   await expect(ventana.getByRole("status")).toContainText("2 movimientos");
   await expect(ventana.getByRole("status")).toContainText("25.00");
   for (const ancho of [320, 1280]) {
@@ -2348,8 +2368,11 @@ test("eliminar varios: por tarjeta y mes, con confirmacion y lo leido de sus est
   const estados = await page.evaluate(() => JSON.parse(localStorage.getItem("cf_ui")!).state.estadosTarjeta);
   expect(estados).toEqual({ 2: { cierres: [{ hasta: "2026-11-10", total: 9 }], pagos: [{ Fecha: "2026-11-01", Monto: 5 }] }, 3: { cierres: [], pagos: [{ Fecha: "2026-12-01", Monto: 5 }] } });
   await abrir();
-  await ventana.getByLabel("Tarjeta").selectOption("todas");
-  await ventana.getByLabel("Mes").selectOption("");
+  await elegirTarjeta(page, tarjeta, "Todas las tarjetas");
+  await ventana.getByRole("button", { name: /^Mes: / }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "test-results/eliminar-varios-meses.png" });
+  await page.getByRole("dialog", { name: "Elegir mes" }).getByRole("button", { name: "Todos los meses" }).click();
   await ventana.getByRole("button", { name: "Eliminar 2" }).click();
   await pregunta.getByRole("button", { name: "Eliminar" }).click();
   await expect.poll(() => enviados[1]).toEqual([3, 4]); // lo que no tiene tarjeta, como los sueldos, se queda

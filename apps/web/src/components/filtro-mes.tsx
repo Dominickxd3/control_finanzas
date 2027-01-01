@@ -1,17 +1,9 @@
+import { ElegirMes } from "@/components/elegir-mes";
 import type { useFiltroMes } from "@/lib/filtro-mes";
 
-const SELECTOR = "h-11 min-w-0 flex-1 rounded-full border border-border bg-card px-4 text-base font-medium outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm";
-
-export function FiltroMes({ filtro: { anio, mes, anios, meses, elegir } }: { filtro: ReturnType<typeof useFiltroMes> }) {
+export function FiltroMes({ filtro: { anio, clave, nombre, anios, hay, elegir } }: { filtro: ReturnType<typeof useFiltroMes> }) {
   return (
-    <div className="flex gap-2 sm:w-80">
-      <select aria-label="Mes" value={mes} onChange={(e) => elegir(anio, e.target.value)} className={SELECTOR}>
-        <option value="">Todos los meses</option>
-        {meses.map((m) => <option key={m.valor} value={m.valor}>{m.nombre}</option>)}
-      </select>
-      <select aria-label="Año" value={anio} onChange={(e) => elegir(e.target.value, mes)} className={`${SELECTOR} max-w-28`}>
-        {anios.map((a) => <option key={a}>{a}</option>)}
-      </select>
-    </div>
+    <ElegirMes valor={clave} texto={nombre || `Todo ${anio}`} anios={anios} hay={hay} className="w-full rounded-full font-medium sm:w-60"
+      alElegir={(v) => elegir(v.slice(0, 4), v.slice(5))} todo={(a) => ({ valor: `${a}-`, texto: `Todo ${a}` })} />
   );
 }

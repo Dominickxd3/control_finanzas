@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { Estado } from "@/components/comun";
 import { SubirPdf } from "@/components/subir-pdf";
+import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,7 @@ import { useAuth } from "@/lib/auth";
 import { esSuNumero, nombreTarjeta, tarjetaDelArchivo } from "@/lib/bancos";
 import { usePagosDeCuentas } from "@/lib/conciliacion";
 import { mensajeError, useCategorias, useRefrescar, useTarjetas, useRegistradas } from "@/lib/data";
+import { avisarError } from "@/lib/errores";
 import { formatDate, formatHora, formatMoney } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
 import { useUI } from "@/lib/ui-store";
@@ -141,6 +143,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     // Con su numero no hay duda de que es suya; si no, espera a que se confirme al registrar
     if (leidos && tarjeta.Ultimos4 && esSuNumero(tarjeta, leidos)) { anotarLinea(tarjeta); if (consumos.length) anotarPagos(tarjeta); }
     setVacio(consumos.length === 0);
+    if (!consumos.length) avisarError("No se encontraron consumos en el archivo importado");
     if (!consumos.length) return;
     const otroMedio = (i: number, m: Transaccion) => conOtroMedio(consumos[i].Descripcion, tarjeta.Id, m, tarjetas ?? []);
     const repetidos = new Map([...coincidencias(consumos, base, otroMedio), ...recibidosRegistrados(consumos, tarjeta.Tipo === "C" ? base.filter(esDevolucion) : base)]);
@@ -442,10 +445,8 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
             {(otraTarjeta || asignada) && tarjeta && (
               <div className="flex flex-col gap-2 rounded-xl bg-muted p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                 <Label htmlFor="estado-tarjeta" className="leading-snug">{asignada && !asignada.manual ? "El archivo es de otra tarjeta. Se registrará en:" : "Se registrará en:"}</Label>
-                <select id="estado-tarjeta" value={tarjeta.Id} disabled={guardando} onChange={(e) => { const t = tarjetas?.find((x) => x.Id === Number(e.target.value)); if (t) recibir(leidas, sinAnio?.mes || undefined, t, undefined, alReves); }}
-                  className="h-11 min-w-0 rounded-lg border border-border bg-card px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-60 md:text-sm">
-                  {tarjetas?.map((t) => <option key={t.Id} value={t.Id}>{nombreTarjeta(t)}</option>)}
-                </select>
+                <ElegirTarjeta id="estado-tarjeta" tarjetas={tarjetas ?? []} valor={String(tarjeta.Id)} disabled={guardando} className="sm:w-64 md:text-sm"
+                  alElegir={(v) => { const t = tarjetas?.find((x) => x.Id === Number(v)); if (t) recibir(leidas, sinAnio?.mes || undefined, t, undefined, alReves); }} />
               </div>
             )}
             {yaImportados.length > 0 && tarjeta && (enOtra.length > 0 || verTodo || !plegar) && (

@@ -1,6 +1,6 @@
 /* Pagos de tarjeta y Wardadito, leidos de los estados de cuenta (en este navegador) y de los avisos del banco por correo (en la base). */
 import { useMemo } from "react";
-import { clavePago, conBilleteras, esPagoTarjeta, pagosDeCuentas, pagosDeTarjeta, parseDate, porPagar, unirAnotados, unirCorreos, type MovimientoInterno, type PeriodoPago, type PagoHecho } from "@cf/shared";
+import { cierresConLinea, clavePago, conBilleteras, esPagoTarjeta, pagosDeCuentas, pagosDeTarjeta, parseDate, porPagar, unirAnotados, unirCorreos, type MovimientoInterno, type PeriodoPago, type PagoHecho } from "@cf/shared";
 import { nombreTarjeta } from "@/lib/bancos";
 import { useBuzon, useTarjetas, useTransacciones } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
@@ -36,17 +36,26 @@ export function usePagosDeTarjeta(id: number): PagoHecho[] {
 /** Primer dia en que un pago cuenta para ese vencimiento: el siguiente al anterior. El total del banco ya descuenta lo pagado antes de su cierre. */
 export const inicioPagos = ({ delBanco, cierre, vence }: PeriodoPago) => (delBanco ? new Date(cierre.getFullYear(), cierre.getMonth(), cierre.getDate() + 1) : new Date(vence.getFullYear(), vence.getMonth() - 1, vence.getDate() + 1));
 
+/** Los cierres de cada tarjeta con su linea, como los necesita porPagar. */
+export function useCierres() {
+  const estados = useUI((s) => s.estadosTarjeta);
+  const lineas = useUI((s) => s.lineaEstado);
+  return useMemo(() => Object.fromEntries([...new Set([...Object.keys(estados), ...Object.keys(lineas)])].map(Number)
+    .map((id) => [id, { cierres: cierresConLinea(estados[id], lineas[id]) }])), [estados, lineas]);
+}
+
 /** Lo pagado por vencimiento ("3:2027-01-12"): lo anotado, los avisos del banco y los estados de cuenta. */
 export function usePagosHechos(): Record<string, number> {
   const anotados = useUI((s) => s.pagosTarjeta);
   const estados = useUI((s) => s.estadosTarjeta);
+  const cierres = useCierres();
   const deCuentas = usePagosDeCuentas();
   const { data: tarjetas } = useTarjetas();
   const { data: movimientos } = useTransacciones();
   return useMemo(() => {
     const leidos: Record<string, number> = {};
     for (const t of tarjetas ?? []) {
-      const p = porPagar({ ...t, DiaCorte: t.DiaCorte ?? null, DiaPago: t.DiaPago ?? null }, conBilleteras(t.Id, tarjetas ?? [], movimientos ?? []), new Date(), estados[t.Id]?.cierres)?.proximo;
+      const p = porPagar({ ...t, DiaCorte: t.DiaCorte ?? null, DiaPago: t.DiaPago ?? null }, conBilleteras(t.Id, tarjetas ?? [], movimientos ?? []), new Date(), cierres[t.Id]?.cierres)?.proximo;
       if (!p) continue;
       const desde = inicioPagos(p);
       const suma = pagosDeTarjeta(t.Id, deCuentas, estados).reduce((s, x) => { const f = parseDate(x.Fecha); return s + (f >= desde && f <= p.vence ? x.Monto : 0); }, 0);
@@ -55,7 +64,7 @@ export function usePagosHechos(): Record<string, number> {
     // Antes lo anotado se guardaba solo en este navegador: vale mientras no haya mas que eso
     for (const [clave, monto] of Object.entries(anotados)) leidos[clave] = Math.max(leidos[clave] ?? 0, monto);
     return leidos;
-  }, [anotados, estados, deCuentas, tarjetas, movimientos]);
+  }, [anotados, estados, cierres, deCuentas, tarjetas, movimientos]);
 }
 
 /** Lo que mueve la cuenta sin ser un gasto, con el mismo aspecto que una categoria */

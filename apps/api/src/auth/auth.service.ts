@@ -95,7 +95,9 @@ export class AuthService {
       await this.accesos.registrar(usuario.Id, 'NEGADO', metodo, origen);
       throw new ForbiddenException(NEGADO[estado]);
     }
-    return this.buildAuthResponse(usuario, await this.accesos.registrar(usuario.Id, 'INGRESO', metodo, origen));
+    const sesion = await this.accesos.registrar(usuario.Id, 'INGRESO', metodo, origen);
+    if (sesion) await this.accesos.unaPorEquipo(sesion, usuario.Id, origen);
+    return this.buildAuthResponse(usuario, sesion);
   }
 
   /** Login: valida credenciales y devuelve token. */

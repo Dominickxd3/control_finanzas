@@ -1,5 +1,5 @@
 import { Injectable, MessageEvent } from '@nestjs/common';
-import { Observable, Subject, filter, interval, map, merge } from 'rxjs';
+import { Observable, Subject, filter, map, merge, timer } from 'rxjs';
 
 /** Avisos en tiempo real: solo dicen QUE cambio, nunca llevan datos financieros. */
 @Injectable()
@@ -16,8 +16,8 @@ export class EventsService {
         filter((c) => c.usuarioId === usuarioId),
         map((c) => ({ data: { recurso: c.recurso } })),
       ),
-      // Latido para que proxies y navegadores no cierren la conexion
-      interval(25_000).pipe(map(() => ({ type: 'ping', data: {} }))),
+      // Latido para que proxies y navegadores no cierren la conexion. El primero sale ya: dice que los avisos si llegan
+      timer(0, 25_000).pipe(map(() => ({ type: 'ping', data: {} }))),
     );
   }
 }

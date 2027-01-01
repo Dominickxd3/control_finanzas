@@ -81,8 +81,8 @@ export function gastoDelMes(tarjetaId: number, movimientos: Movimiento[], mes: s
   return { total: centimos(registrado + porCargar), compras: centimos(registrado - enCuotas), cuotas: [...registradas, ...faltan], porCargar };
 }
 
-/** Cierres leidos de los estados de cuenta: el dia y el total del banco */
-export type CierreLeido = { hasta: string; total: number };
+/** Cierres leidos de los estados de cuenta: el dia y el total del banco. Algunos no traen el total y si la linea usada, con los pagos que ya restaron */
+export type CierreLeido = { hasta: string; total: number | null; utilizada?: number; descontados?: number[] };
 /** Lo comprado en los ultimos dias antes del cierre puede cobrarse en el estado siguiente */
 const DIAS_TARDE = 5;
 /** Lo que el propio banco carga al cerrar: siempre esta en su estado */
@@ -99,9 +99,13 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
   const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
 
   // Cada periodo se identifica por el mes en que cierra: anio * 12 + mes
-  const leido = (p: number) => cierres.find((c) => c.hasta.startsWith(`${Math.floor(p / 12)}-${String((p % 12) + 1).padStart(2, "0")}`));
+  const archivo = (p: number) => cierres.find((c) => c.hasta.startsWith(`${Math.floor(p / 12)}-${String((p % 12) + 1).padStart(2, "0")}`));
+  const leido = (p: number) => {
+    const c = archivo(p);
+    return c?.total == null ? undefined : { hasta: c.hasta, total: c.total };
+  };
   const cierre = (p: number) => {
-    const suyo = leido(p);
+    const suyo = archivo(p);
     if (suyo) return parseDate(suyo.hasta);
     const [a, m] = [Math.floor(p / 12), p % 12];
     return new Date(a, m, Math.min(corte, new Date(a, m + 1, 0).getDate()));
@@ -126,7 +130,6 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
   const registrado = (p: number) => sumar(compras.filter((m) => m.periodo === p));
   /** Cuanto suman las ultimas 0, 1, 2... compras de ese periodo: lo que pudo quedar para el estado siguiente */
   const ultimas = (p: number): number[] => {
-    if (!leido(p)) return [0];
     const fin = cierre(p);
     const desde = new Date(fin.getFullYear(), fin.getMonth(), fin.getDate() - DIAS_TARDE);
     const orden = (m: (typeof compras)[number]) => `${toDateInputValue(m.fecha)} ${m.Hora ?? ""}`;
@@ -140,10 +143,17 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
    */
   const tarde = (p: number): number => {
     const suyo = leido(p);
-    if (!suyo) return 0;
     const posibles = ultimas(p);
+    if (!suyo) {
+      // Sin el total, la linea usada al cerrar: lo registrado menos lo ya pagado. Solo vale si cuadra al centimo
+      const { utilizada, descontados = [] } = archivo(p) ?? {};
+      if (utilizada == null) return 0;
+      const sobra = centimos(registrado(p) + tarde(p - 1) - utilizada);
+      const pagados = [0, ...descontados, centimos(descontados.reduce((s, v) => s + v, 0))];
+      return posibles.find((v) => pagados.some((pagado) => Math.abs(sobra - pagado - v) < 0.005)) ?? 0;
+    }
     const sobra = centimos(registrado(p) - suyo.total);
-    for (const anterior of ultimas(p - 1)) {
+    for (const anterior of leido(p - 1) ? ultimas(p - 1) : [0]) {
       const exacto = posibles.find((v) => Math.abs(v - sobra - anterior) < 0.005);
       if (exacto !== undefined) return exacto;
     }
@@ -152,7 +162,7 @@ export function porPagar(tarjeta: Tarjeta, movimientos: Movimiento[], ahora: Dat
 
   const armar = (p: number): PeriodoPago => {
     const banco = leido(p);
-    const consumos = banco ? banco.total : centimos(registrado(p) + tarde(p - 1));
+    const consumos = banco ? banco.total : centimos(registrado(p) + tarde(p - 1) - tarde(p));
     const cuotas = banco ? [] : [...planes.values()].filter((c) => c.periodo < p && c.n + p - c.periodo <= c.de)
       .map((c) => ({ nombre: c.nombre, cuota: `${c.n + p - c.periodo}/${c.de}`, Monto: c.Monto }));
     const venceAntes = banco ? cierre(p) : vence(p - 1);

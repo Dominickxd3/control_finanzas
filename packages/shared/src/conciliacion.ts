@@ -19,6 +19,9 @@ export function paraGuardar(estado: EstadosTarjeta | undefined, linea: LineaEsta
   return { cierres: [...cierres.values()].sort((a, b) => a.hasta.localeCompare(b.hasta)), pagos: (estado?.pagos ?? []).map(({ Fecha, Monto }) => ({ Fecha, Monto })) };
 }
 
+/** Los cierres con su linea, para porPagar: tambien el ultimo cuando no trae el total. */
+export const cierresConLinea = (estado: EstadosTarjeta | undefined, linea: LineaEstado | undefined) => paraGuardar(estado, linea).cierres;
+
 /** Lo de la base, como lo usan las pantallas. La linea que vale es la del ultimo cierre que la trae. */
 export function deGuardado({ cierres, pagos }: EstadosGuardados): { estado: EstadosTarjeta; linea: LineaEstado | undefined } {
   const ultimo = [...cierres].sort((a, b) => b.hasta.localeCompare(a.hasta)).find((c) => c.utilizada != null);

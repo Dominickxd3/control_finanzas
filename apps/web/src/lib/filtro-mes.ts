@@ -6,7 +6,7 @@ import { parseDate } from "@/lib/format";
 /* Filtro por mes y año que comparten Transacciones y Reportes. */
 
 const PRIMER_ANIO = 2025;
-const NOMBRES = Array.from({ length: 12 }, (_, i) => {
+export const MESES = Array.from({ length: 12 }, (_, i) => {
   const s = new Date(2025, i, 1).toLocaleDateString("es-PE", { month: "long" });
   return s.charAt(0).toUpperCase() + s.slice(1);
 });
@@ -21,19 +21,17 @@ export function useFiltroMes(transacciones: { Fecha: string }[], /** "2026-11" o
   const conDatos = useMemo(() => new Set(transacciones.map(mesDe)), [transacciones]);
   const desde2025 = Array.from({ length: Number(mesActual.slice(0, 4)) - PRIMER_ANIO + 1 }, (_, i) => String(PRIMER_ANIO + i));
   const anios = [...new Set([...desde2025, ...[...conDatos].map((m) => m.slice(0, 4))])].sort().reverse();
-  const mesesDe = (a: string) =>
-    NOMBRES.map((nombre, i) => ({ nombre, valor: String(i + 1).padStart(2, "0") }))
-      .filter(({ valor }) => `${a}-${valor}` <= mesActual || conDatos.has(`${a}-${valor}`));
+  const hay = (m: string) => m <= mesActual || conDatos.has(m);
   const elegir = (a: string, m: string) => {
-    const valido = mesesDe(a).some((x) => x.valor === m) ? m : "";
+    const valido = m && hay(`${a}-${m}`) ? m : "";
     setElegido(`${a}-${valido}` === mesActual ? null : { anio: a, mes: valido });
   };
   return {
-    anio, mes, anios, meses: mesesDe(anio), elegir,
+    anio, mes, anios, hay, elegir,
     /** "2026-12", o "2026-" si es todo el anio */
     clave: `${anio}-${mes}`,
     esActual: `${anio}-${mes}` === mesActual,
     /** "Diciembre de 2026", o "" si es todo el anio */
-    nombre: mes ? `${NOMBRES[Number(mes) - 1]} de ${anio}` : "",
+    nombre: mes ? `${MESES[Number(mes) - 1]} de ${anio}` : "",
   };
 }

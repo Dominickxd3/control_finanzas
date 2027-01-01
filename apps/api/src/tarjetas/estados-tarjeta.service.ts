@@ -8,6 +8,8 @@ import { Tarjeta } from './entities/tarjeta.entity';
 
 const SCRIPT = '022_estados_tarjeta.sql';
 
+const deFila = (e: EstadoTarjeta) => ({ hasta: e.Hasta, total: e.Total, ...(e.Utilizada == null ? {} : { utilizada: e.Utilizada, descontados: JSON.parse(e.Descontados ?? '[]') as number[] }) });
+
 /** Cierres y totales del banco por tarjeta. Sin 022 no hay ninguno y todo sigue con el dia de corte fijo. */
 export async function cierresDe(estados: Repository<EstadoTarjeta>, ids: number[]): Promise<Record<number, CierreLeido[]>> {
   const filas = ids.length ? await estados.find({ where: { TarjetaId: In(ids) }, order: { Hasta: 'ASC' } }).catch((e): EstadoTarjeta[] => {
@@ -15,7 +17,7 @@ export async function cierresDe(estados: Repository<EstadoTarjeta>, ids: number[
     throw e;
   }) : [];
   const res: Record<number, CierreLeido[]> = {};
-  for (const f of filas) if (f.Total != null) (res[f.TarjetaId] ??= []).push({ hasta: f.Hasta, total: f.Total });
+  for (const f of filas) (res[f.TarjetaId] ??= []).push(deFila(f));
   return res;
 }
 
@@ -37,7 +39,7 @@ export class EstadosTarjetaService {
       const donde = { where: { TarjetaId: In(ids.length ? ids : [0]) } };
       const [estados, pagos] = await Promise.all([this.estados.find({ ...donde, order: { Hasta: 'ASC' } }), this.pagos.find({ ...donde, order: { Fecha: 'ASC', Id: 'ASC' } })]);
       const de = (id: number) => (Tarjetas[id] ??= { cierres: [], pagos: [] });
-      for (const e of estados) de(e.TarjetaId).cierres.push({ hasta: e.Hasta, total: e.Total, ...(e.Utilizada == null ? {} : { utilizada: e.Utilizada, descontados: JSON.parse(e.Descontados ?? '[]') as number[] }) });
+      for (const e of estados) de(e.TarjetaId).cierres.push(deFila(e));
       for (const p of pagos) de(p.TarjetaId).pagos.push({ Fecha: p.Fecha, Monto: p.Monto });
     } catch (e) {
       if (!faltaColumna(e)) throw e;

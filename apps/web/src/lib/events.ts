@@ -33,6 +33,9 @@ export function leerSSE(buffer: string): { recursos: string[]; resto: string } {
 
 /** Sin datos por mas de este tiempo la conexion esta muerta (el servidor late cada 25 s) */
 const SILENCIO_MS = 60_000;
+/** Si en este tiempo no llega ni el primer latido, algo en el camino retiene los avisos: se pregunta cada tanto */
+const RETENIDO_MS = 8000;
+const CADA_MS = 15_000;
 const ESPERAS = [1000, 2000, 5000, 10_000];
 const AVISO = "conexion";
 
@@ -67,6 +70,11 @@ export function useEventos() {
       intento = new AbortController();
       const cortar = () => intento.abort();
       let vigia = window.setTimeout(cortar, SILENCIO_MS);
+      let sondeo = 0;
+      const retenido = window.setTimeout(() => {
+        sondeo = window.setInterval(() => { if (document.visibilityState === "visible" && navigator.onLine) void queryClient.invalidateQueries(); }, CADA_MS);
+      }, RETENIDO_MS);
+      const enVivo = () => { window.clearTimeout(retenido); window.clearInterval(sondeo); };
       try {
         const res = await fetch(`${API_URL}/events`, { headers: { Authorization: `Bearer ${token}` }, signal: intento.signal });
         if (res.status === 401) {
@@ -81,6 +89,7 @@ export function useEventos() {
         for (;;) {
           const { value, done } = await lector.read();
           if (done) break;
+          enVivo();
           window.clearTimeout(vigia);
           vigia = window.setTimeout(cortar, SILENCIO_MS);
           const leido = leerSSE(buffer + decoder.decode(value, { stream: true }).replace(/\r/g, ""));
@@ -90,6 +99,7 @@ export function useEventos() {
       } catch {
         fallos++;
       } finally {
+        enVivo();
         window.clearTimeout(vigia);
       }
       return true;

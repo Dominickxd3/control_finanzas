@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useAuth } from "@/lib/auth";
 import { useAdministracion, useMetas, usePlanMensual, useTarjetas, useTransacciones } from "@/lib/data";
 import { calcularAvisos, type Aviso } from "@/lib/plan";
-import { usePagosHechos } from "@/lib/conciliacion";
+import { useCierres, usePagosHechos } from "@/lib/conciliacion";
 import { useUI } from "@/lib/ui-store";
 
 /** Avisos vigentes y cuales ya se leyeron (se recuerda en este navegador, por usuario). */
@@ -18,7 +18,7 @@ export function useAvisos() {
   const sonados = useUI((s) => s.avisosSonados);
   const sonaron = useUI((s) => s.sonaronAvisos);
   const pagos = usePagosHechos();
-  const estados = useUI((s) => s.estadosTarjeta);
+  const estados = useCierres();
   const dia = new Date().toDateString(); // al cambiar el dia se recalcula
 
   const avisos = useMemo(

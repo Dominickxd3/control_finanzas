@@ -1,6 +1,7 @@
 /* Conexion, borradores, reportes, Google y control de accesos, con la API simulada. */
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { elegirMes } from "./elegir";
 
 const hoy = new Date().toLocaleDateString("sv-SE");
 const categorias = [{ Id: 1, Nombre: "Sueldo", Tipo: "I", Icono: null, Color: "#16734b" }, { Id: 2, Nombre: "Alimentacion", Tipo: "G", Icono: null, Color: "#1e3a8a" }];
@@ -164,20 +165,18 @@ test("reportes: totales del periodo y descarga en Excel y PDF", async ({ page })
     await d.saveAs(`test-results/reporte.${ext}`);
     expect(readFileSync(`test-results/reporte.${ext}`).subarray(0, firma.length).toString()).toBe(firma);
   }
-  const mes = page.getByLabel("Mes", { exact: true });
-  const anio = page.getByLabel("Año", { exact: true });
-  await expect(mes).toHaveValue(String(new Date().getMonth() + 1).padStart(2, "0")); // abre en el mes actual
-  await anio.selectOption("2025");
-  await mes.selectOption("Febrero");
+  const esteAnio = String(new Date().getFullYear());
+  const nombreMes = new Date().toLocaleDateString("es-PE", { month: "long" });
+  await expect(page.getByRole("button", { name: new RegExp(`^Mes: ${nombreMes} de ${esteAnio}$`, "i") })).toBeVisible(); // abre en el mes actual
+  await elegirMes(page, "2025", "Febrero");
   await expect(page.getByText("0 movimientos en el periodo")).toBeVisible();
-  await anio.selectOption(String(new Date().getFullYear()));
-  await mes.selectOption("");
+  await elegirMes(page, esteAnio);
   await expect(page.getByText("3 movimientos en el periodo")).toBeVisible();
   await sinDesborde(page, "reportes-filtro");
   await page.getByRole("button", { name: "Fechas" }).click();
   await expect(page.getByLabel("Desde")).toHaveValue(`${new Date().getFullYear()}-01-01`);
   await expect(page.getByLabel("Hasta")).toHaveValue(`${new Date().getFullYear()}-12-31`);
-  await expect(mes).toBeHidden();
+  await expect(page.getByRole("button", { name: /^Mes: / })).toBeHidden();
   await page.getByLabel("Desde").fill("2020-01-01");
   await page.getByLabel("Hasta").fill("2020-01-31");
   await expect(page.getByText("No hay movimientos en estas fechas")).toBeVisible();
@@ -209,9 +208,13 @@ test("control de accesos: acepta, crea, edita, elimina, ve ingresos y cierra una
     administracion: {
       sesionActual: 10,
       usuarios: [persona(3, "Persona Nueva", "P"), persona(2, "Persona con un nombre bastante largo de verdad", "A", { Sesiones: 1, Bloqueados: ["boletas"], UltimoIngreso: new Date().toISOString() }), persona(1, "Usuario Demo", "A", { Rol: "A" })],
-      accesos: [ingreso(10, 1), ingreso(9, 2, { Latitud: -12.0464, Longitud: -77.0428, PrecisionM: 25 }), ingreso(8, 2, { SinUbicacion: "NO_ACEPTO", Metodo: "G", CerradaEn: new Date().toISOString() }), ingreso(7, 2, { Resultado: "CLAVE" })],
+      accesos: [ingreso(10, 1, { Ip: "192.0.2.10:38703" }), ingreso(9, 2, { Latitud: -12.0464, Longitud: -77.0428, PrecisionM: 25 }), ingreso(8, 2, { SinUbicacion: "NO_ACEPTO", Metodo: "G", CerradaEn: new Date().toISOString() }), ingreso(7, 2, { Resultado: "CLAVE" })],
     },
   });
+  const fallo = (Id: number, Mensaje: string, Lugar: string, Codigo: number | null = 400) => ({ Id, Fecha: new Date().toISOString(), Codigo, Lugar, Mensaje, Navegador: null });
+  await page.route("**/api/errores/*", (r) => r.fulfill({ json: r.request().url().endsWith("/2")
+    ? { Disponible: true, Errores: [fallo(9, "El archivo no es un PDF válido", "/tarjetas", null), fallo(8, "La fecha no es válida", "POST /api/transacciones/importar"), ...[7, 6, 5, 4].map((n) => fallo(n, `Otro error ${n}`, "GET /api/boletas"))] }
+    : { Disponible: false, Errores: [] } }));
   const cambios: [string, string, unknown][] = [];
   page.on("request", (r) => { if (!["GET", "OPTIONS"].includes(r.method()) && r.url().includes("/administracion")) cambios.push([r.method(), new URL(r.url()).pathname, r.postDataJSON()]); });
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -224,6 +227,12 @@ test("control de accesos: acepta, crea, edita, elimina, ve ingresos y cierra una
 
   await page.getByRole("button", { name: "Personas" }).click();
   await expect(page.getByRole("region", { name: "Módulos" }).getByRole("listitem").filter({ hasText: "Mis boletas" })).toContainText("Sin acceso");
+  const errores = page.getByRole("region", { name: "Errores" });
+  await expect(errores.getByRole("listitem")).toHaveCount(5);
+  await expect(errores.getByRole("listitem").nth(0)).toContainText(/no es un PDF válido.*En la pantalla Wallet/);
+  await expect(errores.getByRole("listitem").nth(1)).toContainText(/Al guardar en Transacciones.*código 400/);
+  await errores.getByRole("button", { name: "Ver los 6" }).click();
+  await expect(errores.getByRole("listitem")).toHaveCount(6);
   await sinDesborde(page, "accesos-personas");
   await page.getByRole("button", { name: "Editar" }).click();
   const dialogo = page.getByRole("dialog");
@@ -241,6 +250,8 @@ test("control de accesos: acepta, crea, edita, elimina, ve ingresos y cierra una
   await expect.poll(() => cambios.at(-1)?.slice(0, 2)).toEqual(["DELETE", "/api/administracion/usuarios/2"]);
   // lo propio: solo nombre y correo, sin bloquearse ni eliminarse
   await page.getByRole("button", { name: /Usuario Demo \(usted\)/ }).click();
+  await expect(errores).toContainText("Aún no se registran"); // falta el script 023
+  await expect(page.getByText("IP 192.0.2.10", { exact: false }).first()).not.toContainText("38703");
   await expect(page.getByRole("button", { name: "Bloquear" })).toBeHidden();
   await expect(page.getByRole("button", { name: "Eliminar" })).toBeHidden();
   await page.getByRole("button", { name: "Editar" }).click();
@@ -345,7 +356,7 @@ test("Google: usa su boton oficial; sin configurar, lo explica", async ({ page }
   await page.reload();
   const envio = page.waitForRequest("**/api/auth/google");
   await page.getByRole("button", { name: "Google oficial" }).click();
-  expect((await envio).postDataJSON()).toEqual({ Token: "token-de-google-de-prueba" });
+  expect((await envio).postDataJSON()).toEqual({ Token: "token-de-google-de-prueba", Equipo: expect.stringMatching(/^[0-9a-f]{32}$/) });
   await expect(page.getByRole("status").filter({ hasText: "Solicitud enviada" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Registrarse" })).toBeVisible();
 });

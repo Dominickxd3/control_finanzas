@@ -8,9 +8,11 @@ import "./index.css";
 import App from "@/App";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { vigilarErrores } from "@/lib/errores";
 import { queryClient } from "@/lib/query";
 
 registerSW({ immediate: true });
+vigilarErrores();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

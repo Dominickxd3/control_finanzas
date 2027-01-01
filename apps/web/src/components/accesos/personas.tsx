@@ -3,6 +3,7 @@ import { MODULOS, type Modulo } from "@cf/shared";
 import { Ban, Check, Minus, Pencil, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 
+import { ErroresDe } from "@/components/accesos/errores";
 import { Avatar, cuando, EstadoPersona, FilaIngreso, RESULTADO, sesionAbierta, Vacio } from "@/components/accesos/piezas";
 import { Estado } from "@/components/comun";
 import { Button } from "@/components/ui/button";
@@ -79,11 +80,12 @@ function Detalle({ u, soyYo, ingresos, acciones, onEditar }: { u: Persona; soyYo
         </div>
         <dl className="grid grid-cols-1 gap-4 border-t border-border pt-5 text-sm sm:grid-cols-3">
           <Dato nombre="Último ingreso">{u.UltimoIngreso ? cuando(u.UltimoIngreso) : "Aún no ingresa"}</Dato>
-          <Dato nombre="Sesiones abiertas">{u.Sesiones}</Dato>
+          <Dato nombre="Dispositivos conectados">{u.Sesiones}</Dato>
           <Dato nombre="Cuenta creada">{cuando(u.FechaCreacion)}</Dato>
         </dl>
       </Card>
 
+      <ErroresDe id={u.Id} />
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] 2xl:gap-5">
         <Card role="region" aria-label="Módulos" className="gap-3 p-5 xl:p-6">
           <h3 className="text-base font-semibold">Módulos que puede usar</h3>

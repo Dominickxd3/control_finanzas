@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { CampoMonto } from "@/components/campo-monto";
 import { Estado } from "@/components/comun";
 import { MiniTarjeta } from "@/components/tarjetas/cara";
+import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -20,7 +21,7 @@ import { confirmar } from "@/lib/confirmar";
 import { mensajeError, useBuzon, useRefrescar, useTransacciones } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
-import { inicioPagos, usePagosHechos } from "@/lib/conciliacion";
+import { inicioPagos, useCierres, usePagosHechos } from "@/lib/conciliacion";
 import { useUI } from "@/lib/ui-store";
 
 const dia = (f: Date) => f.toLocaleDateString("es-PE", { day: "numeric", month: "short" }).replace(".", "");
@@ -47,7 +48,7 @@ type EstadoDePago = NonNullable<ReturnType<typeof estadoPago>>;
 export function usePagos(tarjetas: Tarjeta[]) {
   const { data: movimientos } = useTransacciones();
   const pagos = usePagosHechos();
-  const estados = useUI((s) => s.estadosTarjeta);
+  const estados = useCierres();
   if (!movimientos) return null;
   return tarjetas.map((t) => estadoPago(t, conBilleteras(t.Id, tarjetas, movimientos), pagos, estados[t.Id]?.cierres)).filter((e) => e !== null).sort((a, b) => a.faltan - b.faltan);
 }
@@ -105,7 +106,7 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
       <p className="text-sm text-muted-foreground">Complete su día de corte y de pago con Editar para saber cuánto debe y recibir avisos.</p>
     </Card>
   );
-  const { proximo: p, siguiente, pagado, falta, listo, sinDatos } = e;
+  const { proximo: p, siguiente, pagado, falta, listo, sinDatos, tarde } = e;
   const porCargar = p.cuotas.reduce((s, c) => s + c.Monto, 0);
   const debe = lista.map((x) => x.falta).filter((v) => v > 0);
 
@@ -122,13 +123,13 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
           <Button variant="outline" className="mt-1 h-11 w-full" onClick={() => setAbierto(true)}><CircleCheck /> {pagado || listo ? "Anotar otro pago" : "Ya pagué"}</Button>
         )}
         <PagosAnotados t={t} p={p} tarjetas={tarjetas} />
-        {!listo && <p className="flex gap-1.5 text-xs text-muted-foreground"><BellRing className="mt-0.5 size-3 shrink-0" aria-hidden="true" /> Le avisaremos 7 y 3 días antes, y el mismo día.</p>}
+        {!listo && <p className="flex gap-1.5 text-xs text-muted-foreground"><BellRing className="mt-0.5 size-3 shrink-0" aria-hidden="true" /> Le avisaremos 7, 3 y 1 día antes, y el mismo día. Si ya pagó, no.</p>}
       </div>
       <dl className="flex min-w-0 flex-col divide-y divide-border border-t border-border text-sm tabular-nums 2xl:border-t-0 2xl:border-l 2xl:pl-10 *:flex *:items-baseline *:justify-between *:gap-4 *:py-2.5 [&_dd]:shrink-0 [&_dd]:font-semibold [&_dt]:text-muted-foreground">
         <div><dt>{p.delBanco ? `Total de su estado al ${dia(p.cierre)}` : `Consumos del ${dia(p.desde)} al ${dia(p.cierre)}${p.abierto ? ", aún abierto" : ""}`}</dt><dd>{formatMoney(p.consumos)}</dd></div>
         {porCargar > 0 && <div><dt>Cuotas que faltan cargar</dt><dd>{formatMoney(porCargar)}</dd></div>}
         {pagado > 0 && <div><dt>Ya pagó</dt><dd className="text-positivo">-{formatMoney(pagado)}</dd></div>}
-        {siguiente && siguiente.total > 0 && <div><dt>Va para el pago del {dia(siguiente.vence)}</dt><dd>{formatMoney(siguiente.total)}</dd></div>}
+        {siguiente && siguiente.total > 0 && <div><dt>Va para el pago del {dia(siguiente.vence)}{tarde > 0 && <span className="block text-xs">Incluye {formatMoney(tarde)} que su banco aún no cobraba al {dia(p.cierre)}</span>}</dt><dd>{formatMoney(siguiente.total)}</dd></div>}
         {debe.length > 1 && <div><dt>Debe entre todas sus tarjetas</dt><dd>{formatMoney(debe.reduce((s, v) => s + v, 0))}</dd></div>}
       </dl>
     </Card>
@@ -173,10 +174,7 @@ function FormularioPago({ t, p, falta, cuentas, onCerrar }: { t: Tarjeta; p: Per
       </div>
       <div className="flex flex-col gap-1.5 sm:col-span-2">
         <Label htmlFor="pago-cuenta">¿De qué cuenta salió?</Label>
-        <select id="pago-cuenta" value={cuenta} onChange={(ev) => setCuenta(ev.target.value)} className="h-11 w-full rounded-lg border border-border bg-card px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm">
-          {cuentas.map((c) => <option key={c.Id} value={c.Id}>{nombreTarjeta(c)}</option>)}
-          <option value="">Otra cuenta o efectivo</option>
-        </select>
+        <ElegirTarjeta id="pago-cuenta" tarjetas={cuentas} valor={cuenta} alElegir={setCuenta} otras={[{ valor: "", nombre: "Otra cuenta o efectivo" }]} />
       </div>
       <div className="flex gap-3 sm:col-span-2">
         <Button type="button" variant="outline" className="h-11 flex-1" onClick={onCerrar}>Cancelar</Button>

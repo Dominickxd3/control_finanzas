@@ -41,10 +41,10 @@ function LogoBilletera({ nombre, oscura }: { nombre: string; oscura: boolean }) 
 }
 
 /** La misma tarjeta del Wallet, reducida entera: 56 px de ancho, 80 en pantallas grandes. Decorativa. */
-export function MiniTarjeta({ t }: { t: Tarjeta }) {
+export function MiniTarjeta({ t, className }: { t: Tarjeta; className?: string }) {
   const billetera = t.Tipo === "B" ? billeteraDe(t.Banco) : undefined;
   return (
-    <span aria-hidden="true" className="relative block aspect-[1.586] w-[calc(288px*var(--s))] shrink-0 overflow-hidden rounded-md shadow-sm ring-1 ring-foreground/10 [--s:0.19444] 2xl:[--s:0.27778]" style={{ background: fondoTarjeta(t) }}>
+    <span aria-hidden="true" className={cn("relative block aspect-[1.586] w-[calc(288px*var(--s))] shrink-0 overflow-hidden rounded-md shadow-sm ring-1 ring-foreground/10 [--s:0.19444] 2xl:[--s:0.27778]", className)} style={{ background: fondoTarjeta(t) }}>
       {billetera
         ? <img src={billetera.logo} alt="" className="absolute inset-0 m-auto h-[82%] w-[82%] object-contain" />
         : <span className="absolute top-0 left-0 block aspect-[1.586] w-72 origin-top-left scale-(--s)"><CaraTarjeta t={t} /></span>}

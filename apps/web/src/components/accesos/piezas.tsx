@@ -62,7 +62,7 @@ export function FilaIngreso({ a, titulo, estados, children }: { a: IngresoRegist
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted"><Equipo className="size-[18px]" aria-hidden="true" /></span>
         <div className="min-w-0 flex-1 text-xs text-muted-foreground">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-foreground"><strong className="max-w-full truncate font-semibold" title={titulo}>{titulo}</strong>{estados}</p>
-          <p className="mt-1 break-words">{cuando(a.Fecha)} · {equipo(a.Navegador)}{a.Metodo === "G" && " · con Google"}{a.Ip && ` · IP ${a.Ip}`}</p>
+          <p className="mt-1 break-words">{cuando(a.Fecha)} · {equipo(a.Navegador)}{a.Metodo === "G" && " · con Google"}{a.Ip && ` · IP ${a.Ip.replace(/^(\d+(?:\.\d+){3}):\d+$/, "$1")}`}</p>
           {a.Resultado === "INGRESO" && <p className="mt-1"><Lugar a={a} /></p>}
         </div>
       </div>

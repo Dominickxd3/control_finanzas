@@ -6,6 +6,7 @@ import { validar } from "@/lib/validar";
 
 import { IconoCategoria } from "@/components/icono-categoria";
 import { CampoMonto } from "@/components/campo-monto";
+import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -278,17 +279,8 @@ export function TransaccionForm({ open, onOpenChange, categorias, tarjetas, tarj
           {!esIngreso && tarjetas.length > 0 && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="tarjeta">Pagado con</Label>
-              <Select value={tarjetaId} onValueChange={setTarjetaId}>
-                <SelectTrigger id="tarjeta" className="w-full min-w-0 rounded-xl px-4 text-base data-[size=default]:h-14">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={SIN_TARJETA}>Efectivo u otro medio</SelectItem>
-                  {tarjetas.map((t) => (
-                    <SelectItem key={t.Id} value={String(t.Id)}>{nombreTarjeta(t)} · {TIPOS[t.Tipo]}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ElegirTarjeta id="tarjeta" tarjetas={tarjetas} valor={tarjetaId} alElegir={setTarjetaId} nombre={(t) => `${nombreTarjeta(t)} · ${TIPOS[t.Tipo]}`}
+                otras={[{ valor: SIN_TARJETA, nombre: "Efectivo u otro medio" }]} otrasPrimero />
             </div>
           )}
 

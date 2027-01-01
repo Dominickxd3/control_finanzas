@@ -247,6 +247,28 @@ describe('control de accesos', () => {
     usuarios.filas.pop();
   });
 
+  it('volver a ingresar desde el mismo equipo no suma otra sesion', async () => {
+    expect((await pedir('/administracion/usuarios', { token: admin, body: { ...cuenta('Sol'), Rol: 'U', Bloqueados: [] } })).status).toBe(201);
+    const desde = async (Equipo?: string) => (await pedir('/auth/login', { body: { Email: cuenta('Sol').Email, Password: cuenta('Sol').Password, Equipo } })).json.accessToken as string;
+    const abiertas = async (token: string) => ((await pedir('/auth/sesiones', { token })).json as unknown as object[]).length;
+    const [pc, celular] = ['a'.repeat(32), 'b'.repeat(32)];
+    await desde(); await desde(); // de antes de reconocer equipos, con el mismo navegador
+    const uno = await desde(pc);
+    expect(await abiertas(uno)).toBe(1);
+    const otro = await desde(celular);
+    expect(await abiertas(otro)).toBe(2); // mismo navegador, pero otro equipo
+    const dos = await desde(pc);
+    expect(await abiertas(dos)).toBe(2);
+    expect((await pedir('/auth/perfil', { token: uno })).status).toBe(401); // la reemplazo la nueva
+    expect((await pedir('/auth/perfil', { token: otro })).status).toBe(200);
+    expect((await pedir('/auth/perfil', { token: admin })).status).toBe(200); // lo de otra persona no se toca
+    expect((await pedir('/auth/login', { body: { Email: cuenta('Sol').Email, Password: cuenta('Sol').Password, Equipo: '<x>' } })).status).toBe(400);
+    expect(JSON.stringify((await pedir('/administracion', { token: admin })).json.usuarios)).not.toContain(pc);
+    vi.spyOn(accesos, 'update').mockRejectedValueOnce(Object.assign(new Error('Invalid column'), { number: 207 })); // sin 023
+    expect(await desde(pc)).toBeTruthy();
+    usuarios.filas.pop();
+  });
+
   it('pedir una cuenta que ya existe responde lo mismo y no la cambia', async () => {
     const antes = { ...usuarios.filas[0] };
     const r = await pedir('/auth/registro', { body: { ...cuenta('Jefe'), Nombre: 'Otro', Password: 'otra-clave-larga' } });

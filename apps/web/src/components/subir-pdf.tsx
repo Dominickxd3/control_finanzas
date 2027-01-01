@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { mensajeError } from "@/lib/data";
+import { avisarError } from "@/lib/errores";
 import { leerHoja } from "@/lib/excel";
 import { leerPdf, PdfConClave } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
@@ -34,6 +35,7 @@ export function SubirPdf({ onLineas, excel = false }: { onLineas: (lineas: Linea
       } else {
         setPideClave(false);
         setError(mensajeError(e, "No se pudo leer el archivo"));
+        avisarError(e);
       }
     } finally {
       setLeyendo(false);

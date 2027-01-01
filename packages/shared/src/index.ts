@@ -36,7 +36,9 @@ const password = z
 export const MIN_CLAVE = 8;
 const claveNueva = password.min(MIN_CLAVE, `La contraseña debe tener al menos ${MIN_CLAVE} caracteres`);
 
-export const loginSchema = z.object({ Email: email, Password: password });
+/** Numero al azar que guarda cada navegador: el mismo equipo no se cuenta dos veces */
+const Equipo = z.string().regex(/^[\w-]{16,64}$/).optional();
+export const loginSchema = z.object({ Email: email, Password: password, Equipo });
 export const registroSchema = z.object({ Nombre: texto(2, 100, "El nombre"), Email: email, Password: claveNueva });
 /* Lo que cada persona cambia de su propia cuenta */
 export const nombreSchema = registroSchema.pick({ Nombre: true });
@@ -46,7 +48,10 @@ export const cerrarSesionesSchema = z.object({ Id: z.number().int().positive().o
 export type NombreInput = z.infer<typeof nombreSchema>;
 export type ClaveInput = z.infer<typeof claveSchema>;
 export type CerrarSesionesInput = z.infer<typeof cerrarSesionesSchema>;
-export const googleSchema = z.object({ Token: z.string().min(20).max(5000) });
+export const googleSchema = z.object({ Token: z.string().min(20).max(5000), Equipo });
+/** Algo que fallo en la pantalla, sin pasar por la API */
+export const errorPantallaSchema = z.object({ Lugar: z.string().regex(/^\/[\w\-/]{0,100}$/), Mensaje: z.string().trim().min(1).max(500) });
+export type ErrorPantallaInput = z.infer<typeof errorPantallaSchema>;
 /** Desde donde ingresa: el punto que da el navegador o por que no lo dio */
 export const ubicacionSchema = z.union([
   z.object({ Latitud: z.number().min(-90).max(90), Longitud: z.number().min(-180).max(180), PrecisionM: z.number().min(0).max(10_000_000) }),
