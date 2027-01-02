@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentProps, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps, type FocusEvent, type KeyboardEvent } from "react";
 import { ChevronDown } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { normalizar } from "@/lib/bancos";
@@ -21,6 +21,22 @@ export function CampoSugerencias<O extends Opcion>({ value, opciones, onEscribir
   const buscado = normalizar(value).split(/\s+/);
   const visibles = filtrar ? opciones.filter((o) => buscado.every((p) => normalizar(o.texto).includes(p))) : opciones;
   const mostrar = abierta && visibles.length > 0;
+  const caja = useRef<HTMLDivElement>(null);
+
+  // En el celular el campo puede perder el foco antes de que llegue el toque en la opcion: cerrar ahi la dejaba sin elegir.
+  // Se cierra al tocar fuera, con Escape o al pasar a otro campo.
+  useEffect(() => {
+    if (!mostrar) return;
+    const fuera = (e: PointerEvent) => { if (!caja.current?.contains(e.target as Node)) setAbierta(false); };
+    const escape = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setAbierta(false); };
+    document.addEventListener("pointerdown", fuera, true);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", fuera, true); document.removeEventListener("keydown", escape); };
+  }, [mostrar]);
+  function salir(e: FocusEvent) {
+    const a = e.relatedTarget;
+    if (a && !a.contains(caja.current) && !caja.current?.contains(a)) setAbierta(false); // la ventana que lo contiene no es otro campo
+  }
 
   function abrir() {
     setFiltrar(false); // al abrir se ven todas, aunque ya haya un texto
@@ -44,14 +60,11 @@ export function CampoSugerencias<O extends Opcion>({ value, opciones, onEscribir
     } else if (e.key === "Enter" && mostrar && activa >= 0) {
       e.preventDefault();
       elegir(visibles[activa]);
-    } else if (e.key === "Escape" && mostrar) {
-      e.stopPropagation();
-      setAbierta(false);
     }
   }
 
   return (
-    <div className="relative">
+    <div ref={caja} className="relative">
       <Input
         {...props}
         value={value}
@@ -63,20 +76,19 @@ export function CampoSugerencias<O extends Opcion>({ value, opciones, onEscribir
         aria-activedescendant={mostrar && activa >= 0 ? `${lista}-${activa}` : undefined}
         className={cn("h-11", opciones.length > 0 && "pr-10", className)}
         onClick={abrir}
-        onBlur={() => setAbierta(false)}
+        onBlur={salir}
         onKeyDown={tecla}
         onChange={(e) => { onEscribir(e.target.value); setFiltrar(true); setActiva(-1); setAbierta(true); }}
       />
       {opciones.length > 0 && <ChevronDown className="pointer-events-none absolute top-3.5 right-3 size-4 text-muted-foreground" aria-hidden="true" />}
       {mostrar && (
-        <ul id={lista} role="listbox" className="absolute inset-x-0 top-full z-50 mt-1 max-h-64 overflow-y-auto rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-[0_12px_32px_rgb(0_0_0/0.12)]">
+        <ul id={lista} role="listbox" onMouseDown={(e) => e.preventDefault() /* el campo no pierde el foco antes de elegir */} className="absolute inset-x-0 top-full z-50 mt-1 max-h-64 overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-[0_12px_32px_rgb(0_0_0/0.12)]">
           {visibles.map((o, i) => (
             <li
               key={`${o.texto}-${o.detalle}`}
               id={`${lista}-${i}`}
               role="option"
               aria-selected={i === activa}
-              onPointerDown={(e) => e.preventDefault()} // el campo no pierde el foco antes de elegir
               onClick={() => elegir(o)}
               className={cn("flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2.5 text-sm hover:bg-muted", i === activa && "bg-muted")}
             >

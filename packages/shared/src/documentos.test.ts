@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { billeteraDelConsumo, coincidencias, conOtroMedio, cuotaDeCompra, importadosDe, leerBoleta, leerEstado, lineasDeTabla, porCorregir, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
+import { billeteraDelConsumo, coincidencias, conOtroMedio, cuotaDeCompra, importadosDe, leerEstado, lineasDeTabla, porCorregir, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
+import { leerBoleta } from "./planillas.js";
 import { esPagoTarjeta } from "./neto.js";
 
 const hoy = new Date(2026, 11, 29);
@@ -191,7 +192,7 @@ describe("boleta", () => {
       Tipo: "M", Mes: "2026-11", Ingresos: 1700, Neto: 1370.36,
       Descuentos: [
         { Nombre: "AFP aporte", Monto: 170 }, { Nombre: "AFP comisión", Monto: 26.35 }, { Nombre: "AFP seguro", Monto: 23.29 },
-        { Nombre: "Préstamo", Monto: 100 }, { Nombre: "Otros descuentos", Monto: 10 },
+        { Nombre: "Préstamo", Monto: 100 }, { Nombre: "Sin identificar", Monto: 10 },
       ],
     });
   });
@@ -205,6 +206,8 @@ describe("boleta", () => {
     expect(b).toEqual({
       Tipo: "M", Mes: "2026-12", Ingresos: 2100, Neto: 1772.6,
       Descuentos: [{ Nombre: "Canasta navideña", Monto: 100 }, { Nombre: "AFP aporte", Monto: 200 }, { Nombre: "AFP seguro", Monto: 27.4 }],
+      Pagos: [{ Nombre: "Sueldo basico dias", Monto: 2000 }, { Nombre: "Canasta navideña", Monto: 100 }],
+      Aportes: [{ Nombre: "Essalud", Monto: 180 }, { Nombre: "Seguro vida ley", Monto: 4 }],
     });
   });
   it("lee los totales en cuadro y no inventa si no encuentra nada", () => {
@@ -216,7 +219,7 @@ describe("boleta", () => {
     expect(leerBoleta([
       "SUELDO BÁSICO 2,000.00", "PLANILLA GRATIFICACION MES: 12 - 2026", "01 Ingresos", "GRATIFICACION 2,000.00", "BONIF. EXTRAORDINARIA LEY 29351 180.00",
       "IMPORTE TOTAL 2,180.00 0.00", "TOTAL A PAGAR: S/. 2,180.00",
-    ].map(l), hoy)).toEqual({ Tipo: "G", Mes: "2026-12", Ingresos: 2180, Neto: 2180, Descuentos: [] });
+    ].map(l), hoy)).toEqual({ Tipo: "G", Mes: "2026-12", Ingresos: 2180, Neto: 2180, Descuentos: [], Pagos: [{ Nombre: "Gratificacion", Monto: 2000 }, { Nombre: "Bonif. extraordinaria ley", Monto: 180 }] });
     // Sin decirlo en el titulo y con dos copias en la hoja
     const hoja = ["BOLETA DE PAGO", "PERIODO: JULIO 2026", "GRATIFICACION FIESTAS PATRIAS 1,000.00 RENTA QUINTA 50.00", "TOTAL INGRESOS 1,000.00 TOTAL DESCUENTOS 50.00 NETO A PAGAR 950.00"];
     expect(leerBoleta([...hoja, ...hoja].map(l), hoy)).toMatchObject({ Tipo: "G", Mes: "2026-07", Ingresos: 1000, Neto: 950 });

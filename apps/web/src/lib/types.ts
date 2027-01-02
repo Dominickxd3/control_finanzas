@@ -131,7 +131,9 @@ export interface Boleta {
   /** AAAA-MM */
   Mes: string;
   Ingresos: number;
-  Descuentos: { Nombre: string; Monto: number }[];
+  /** Adelanto: ya lo habia recibido, no lo pierde */
+  Descuentos: { Nombre: string; Monto: number; Adelanto?: true }[];
+  /** Todo lo que recibio en el mes, adelantos incluidos */
   Neto: number;
   /** Ingreso que creo la boleta */
   TransaccionId?: number | null;

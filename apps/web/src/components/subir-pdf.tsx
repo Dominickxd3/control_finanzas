@@ -10,53 +10,69 @@ import { leerHoja } from "@/lib/excel";
 import { leerPdf, PdfConClave } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 
-/** Elegir o soltar un PDF (y, con `excel`, tambien .xlsx o .csv). Si tiene contrasena la pide; se usa solo para abrirlo aqui. */
-export function SubirPdf({ onLineas, excel = false }: { onLineas: (lineas: Linea[]) => void; excel?: boolean }) {
+/** Uno de los archivos elegidos: lo que dice o por que no se pudo leer */
+export type Leido = { nombre: string; lineas?: Linea[]; error?: string };
+type Cola = { faltan: File[]; leidos: Leido[] };
+
+/**
+ * Elegir o soltar un PDF (y, con `excel`, tambien .xlsx o .csv). Si tiene contrasena la pide; se usa solo para abrirlo aqui.
+ * Con `onVarios` acepta muchos a la vez, y la misma contrasena se prueba en los siguientes.
+ */
+export function SubirPdf({ onLineas, onVarios, excel = false }: { onLineas: (lineas: Linea[]) => void; onVarios?: (leidos: Leido[]) => void; excel?: boolean }) {
   const id = useId();
-  const [archivo, setArchivo] = useState<File | null>(null);
+  const [cola, setCola] = useState<Cola | null>(null);
   const [clave, setClave] = useState("");
-  const [pideClave, setPideClave] = useState(false);
   const [leyendo, setLeyendo] = useState(false);
   const [encima, setEncima] = useState(false);
   const [error, setError] = useState("");
 
-  async function leer(f: File, contrasena?: string) {
-    setArchivo(f);
+  async function leer({ faltan, leidos }: Cola, contrasena?: string) {
     setLeyendo(true);
     setError("");
+    const hechos = [...leidos];
+    let quedan = faltan;
     try {
-      const lineas = excel && /\.(?:xlsx?|csv)$/i.test(f.name) ? await leerHoja(f) : await leerPdf(f, contrasena);
-      setClave("");
-      onLineas(lineas);
-    } catch (e) {
-      if (e instanceof PdfConClave) {
-        setPideClave(true);
-        if (contrasena) setError(e.message);
-      } else {
-        setPideClave(false);
-        setError(mensajeError(e, "No se pudo leer el archivo"));
-        avisarError(e);
+      for (; quedan.length; quedan = quedan.slice(1)) {
+        const f = quedan[0];
+        try {
+          hechos.push({ nombre: f.name, lineas: excel && /\.(?:xlsx?|csv)$/i.test(f.name) ? await leerHoja(f) : await leerPdf(f, contrasena) });
+        } catch (e) {
+          if (e instanceof PdfConClave) {
+            setCola({ faltan: quedan, leidos: hechos });
+            if (contrasena) setError(e.message);
+            return;
+          }
+          avisarError(e);
+          hechos.push({ nombre: f.name, error: mensajeError(e, "No se pudo leer el archivo") });
+        }
       }
+      setCola(null);
+      setClave("");
+      const buenos = hechos.flatMap((h) => h.lineas ?? []);
+      if (!buenos.length) setError(hechos[0]?.error ?? "No se pudo leer el archivo");
+      else if (hechos.length > 1) onVarios?.(hechos);
+      else onLineas(buenos);
     } finally {
       setLeyendo(false);
     }
   }
+  const elegir = (lista: FileList | null) => { const archivos = [...(lista ?? [])].slice(0, onVarios ? 24 : 1); if (archivos.length) void leer({ faltan: archivos, leidos: [] }); };
 
   function abrir(e: FormEvent) {
     e.preventDefault();
     e.stopPropagation();
-    if (archivo) void leer(archivo, clave);
+    if (cola) void leer(cola, clave);
   }
 
   return (
     <div className="flex flex-col gap-3">
-      {pideClave && archivo ? (
+      {cola ? (
         <form onSubmit={abrir} className="entra flex flex-col gap-2 rounded-xl border border-border p-4">
           <Label htmlFor={`${id}-clave`} className="font-semibold"><LockKeyhole className="size-4" aria-hidden="true" /> Contraseña del PDF</Label>
           <Input id={`${id}-clave`} type="password" autoComplete="off" autoFocus required value={clave} onChange={(e) => setClave(e.target.value)} className="h-12" />
-          <p className="text-xs text-muted-foreground">Es la que le dio su banco o empresa para abrir el archivo. No se guarda.</p>
+          <p className="text-xs text-muted-foreground">Es la que le dio su banco o empresa para abrir el archivo. No se guarda.{cola.faltan.length + cola.leidos.length > 1 && <span className="mt-1 block truncate" title={cola.faltan[0].name}>Para {cola.faltan[0].name}</span>}</p>
           <div className="mt-1 flex gap-2">
-            <Button type="button" variant="outline" className="h-11 flex-1" onClick={() => { setPideClave(false); setClave(""); setError(""); }}>Otro archivo</Button>
+            <Button type="button" variant="outline" className="h-11 flex-1" onClick={() => { setCola(null); setClave(""); setError(""); }}>Otro archivo</Button>
             <Button type="submit" className="h-11 flex-1" disabled={leyendo}>{leyendo && <Loader2 className="animate-spin" />} Abrir</Button>
           </div>
         </form>
@@ -64,17 +80,17 @@ export function SubirPdf({ onLineas, excel = false }: { onLineas: (lineas: Linea
         <label
           onDragOver={(e) => { e.preventDefault(); setEncima(true); }}
           onDragLeave={() => setEncima(false)}
-          onDrop={(e) => { e.preventDefault(); setEncima(false); const f = e.dataTransfer.files[0]; if (f) void leer(f); }}
+          onDrop={(e) => { e.preventDefault(); setEncima(false); elegir(e.dataTransfer.files); }}
           className={cn(
             "flex min-h-44 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border p-6 text-center transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-muted/60",
             encima && "border-primary bg-muted",
           )}
         >
-          <input type="file" accept={excel ? "application/pdf,.pdf,.xlsx,.csv" : "application/pdf,.pdf"} aria-label={excel ? "Elegir archivo PDF o Excel" : "Elegir archivo PDF"} className="sr-only" disabled={leyendo}
-            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void leer(f); }} />
+          <input type="file" accept={excel ? "application/pdf,.pdf,.xlsx,.csv" : "application/pdf,.pdf"} aria-label={excel ? "Elegir archivo PDF o Excel" : "Elegir archivo PDF"} className="sr-only" disabled={leyendo} multiple={!!onVarios}
+            onChange={(e) => { elegir(e.target.files); e.target.value = ""; }} />
           {leyendo ? <Loader2 className="size-8 animate-spin" aria-hidden="true" /> : <FileUp className="size-8" aria-hidden="true" />}
           <span className="font-semibold">{leyendo ? "Leyendo el archivo..." : excel ? "Elija su PDF o Excel, o suéltelo aquí" : "Elija su PDF o suéltelo aquí"}</span>
-          <span className="text-xs text-muted-foreground">Hasta 15 MB. Puede tener contraseña.</span>
+          <span className="text-xs text-muted-foreground">{onVarios ? "Puede elegir varios a la vez. Hasta 15 MB cada uno, con o sin contraseña." : "Hasta 15 MB. Puede tener contraseña."}</span>
         </label>
       )}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

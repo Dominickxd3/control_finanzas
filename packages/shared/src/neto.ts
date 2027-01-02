@@ -2,14 +2,19 @@
 import { proximoDia } from "./avisos.js";
 import { parseDate } from "./formato.js";
 
-export type Descuento = { Nombre: string; Monto: number };
+export type Descuento = { Nombre: string; Monto: number; /** Ya lo recibio antes (anticipo, vacaciones pagadas): la boleta lo resta, pero es parte de su ingreso */ Adelanto?: true };
 
 const centimos = (v: number) => Math.round(v * 100) / 100;
 
-export const totalDescuentos = (descuentos: Descuento[] = []) => centimos(descuentos.reduce((s, d) => s + d.Monto, 0));
+/** Solo lo que pierde de verdad; los adelantos no cuentan */
+export const totalDescuentos = (descuentos: Descuento[] = []) => centimos(descuentos.reduce((s, d) => s + (d.Adelanto ? 0 : d.Monto), 0));
+export const totalAdelantos = (descuentos: Descuento[] = []) => centimos(descuentos.reduce((s, d) => s + (d.Adelanto ? d.Monto : 0), 0));
 
-/** Lo que queda del sueldo despues de los descuentos. */
+/** Lo que queda del sueldo despues de los descuentos: todo lo que recibe en el mes, adelantos incluidos. */
 export const sueldoNeto = (sueldo: number, descuentos: Descuento[] = []) => centimos(sueldo - totalDescuentos(descuentos));
+
+/** Lo que se deposita con la boleta: el neto menos lo ya adelantado */
+export const pagoFinal = (ingresos: number, descuentos: Descuento[] = []) => centimos(sueldoNeto(ingresos, descuentos) - totalAdelantos(descuentos));
 
 /** "2026-12" en hora local */
 export const claveMes = (f: Date) => `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, "0")}`;

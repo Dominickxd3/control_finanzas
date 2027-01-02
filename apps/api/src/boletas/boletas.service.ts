@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import { sueldoNeto, type BoletaInput, type Descuento, type TipoBoleta } from '@cf/shared';
+import { pagoFinal, sueldoNeto, textoIngreso, type BoletaInput, type Descuento, type TipoBoleta } from '@cf/shared';
 import { Categoria } from '../categorias/entities/categoria.entity';
 import { exigirScript, faltaColumna } from '../common/columna';
 import { diaLocal } from '../common/fecha';
@@ -46,41 +46,56 @@ export class BoletasService {
     });
   }
 
-  /** Ingreso creado por la boleta de ese mes. undefined: aun no se ejecuto el script 009. */
-  private async ingresoDe(UsuarioId: number, Mes: string, Tipo: TipoBoleta): Promise<number | null | undefined> {
+  /** Ingreso creado por la boleta de ese mes (undefined: aun no se ejecuto el script 009) y los adelantos que tenia. */
+  private async anteriorDe(UsuarioId: number, Mes: string, Tipo: TipoBoleta): Promise<{ ingreso: number | null | undefined; adelantos: string[] }> {
+    const leer = (b: { Descuentos?: string; TransaccionId?: number | null } | null) => ({
+      ingreso: b?.TransaccionId ?? null,
+      adelantos: (JSON.parse(b?.Descuentos ?? '[]') as Descuento[]).flatMap((d) => (d.Adelanto ? [d.Nombre] : [])),
+    });
     if (Tipo !== 'M') {
       const extra = await this.repository.manager
         .findOne(BoletaExtra, { select: { ...BASE, Tipo: true, TransaccionId: true }, where: { UsuarioId, Mes, Tipo } })
         .catch((e) => exigirScript(e, SCRIPT_EXTRA));
-      return extra?.TransaccionId ?? null;
+      return leer(extra);
     }
     try {
-      const fila = await this.repository.findOne({ select: { ...BASE, TransaccionId: true }, where: { UsuarioId, Mes } });
-      return fila?.TransaccionId ?? null;
+      return leer(await this.repository.findOne({ select: { ...BASE, TransaccionId: true }, where: { UsuarioId, Mes } }));
     } catch (e) {
-      if (faltaColumna(e)) return undefined;
+      if (faltaColumna(e)) return { ingreso: undefined, adelantos: [] };
       throw e;
     }
   }
 
   /**
-   * Una de cada tipo por mes: si ya existe, la reemplaza. Con FechaIngreso, el neto queda registrado como
+   * Una de cada tipo por mes: si ya existe, la reemplaza. Con FechaIngreso, el pago final queda registrado como
    * ingreso en la categoria de su tipo (uno solo, que se corrige junto con la boleta); sin ella, se retira.
+   * Cada adelanto con Fecha es otro ingreso, aparte, que se reconoce por su descripcion.
    */
   async guardar(UsuarioId: number, { Tipo = 'M', Mes, Ingresos, Descuentos, FechaIngreso }: BoletaInput): Promise<{ mensaje: string; pendiente?: boolean }> {
     const clave = claveDe(UsuarioId, Mes, Tipo);
     const Tabla = tabla(Tipo);
-    const datos = { Ingresos, Descuentos: JSON.stringify(Descuentos) };
-    const anterior = await this.ingresoDe(UsuarioId, Mes, Tipo);
+    const datos = { Ingresos, Descuentos: JSON.stringify(Descuentos.map(({ Fecha: _, ...d }) => d)) };
+    const { ingreso: anterior, adelantos } = await this.anteriorDe(UsuarioId, Mes, Tipo);
+    // Dos lineas con el mismo nombre son un solo deposito
+    const pagados = new Map<string, { Monto: number; Fecha: Date }>();
+    for (const { Nombre, Monto, Fecha } of Tipo === 'M' ? Descuentos : []) {
+      if (Fecha) pagados.set(Nombre, { Monto: Math.round(((pagados.get(Nombre)?.Monto ?? 0) + Monto) * 100) / 100, Fecha: diaLocal(Fecha) });
+    }
     await this.repository.manager
       .transaction(async (m) => {
         const { affected } = await m.update(Tabla, clave, datos);
         if (!affected) await m.insert(Tabla, { ...clave, ...datos });
         if (FechaIngreso && anterior !== undefined) {
-          const TransaccionId = await this.registrar(m, UsuarioId, anterior, Tipo, Mes, sueldoNeto(Ingresos, Descuentos), diaLocal(FechaIngreso));
+          const TransaccionId = await this.registrar(m, UsuarioId, anterior, Tipo, Mes, pagoFinal(Ingresos, Descuentos), diaLocal(FechaIngreso));
           if (TransaccionId !== anterior) await m.update(Tabla, clave, { TransaccionId });
         } else if (anterior) {
           await m.delete(Transaccion, { Id: anterior, UsuarioId });
+        }
+        for (const Nombre of adelantos) if (!pagados.has(Nombre)) await m.delete(Transaccion, { UsuarioId, Descripcion: textoIngreso(Nombre, Mes) });
+        for (const [Nombre, pago] of pagados) {
+          const Descripcion = textoIngreso(Nombre, Mes);
+          const { affected: corregido } = await m.update(Transaccion, { UsuarioId, Descripcion }, pago);
+          if (!corregido) await this.crearIngreso(m, UsuarioId, 'Sueldo', { ...pago, Descripcion });
         }
       })
       .catch((e) => exigirScript(e, script(Tipo)));
@@ -94,19 +109,24 @@ export class BoletasService {
       if (affected) return anterior;
     }
     const [Nombre, texto] = INGRESO[Tipo];
+    return this.crearIngreso(m, UsuarioId, Nombre, { Monto, Fecha, Descripcion: textoIngreso(texto, Mes) });
+  }
+
+  private async crearIngreso(m: EntityManager, UsuarioId: number, Nombre: string, datos: { Monto: number; Fecha: Date; Descripcion: string }): Promise<number> {
     const categoria = await m.findOneBy(Categoria, { Nombre, Tipo: 'I' });
     if (!categoria) throw new UnprocessableEntityException(`No existe la categoría de ingreso "${Nombre}"`);
-    const nueva = m.create(Transaccion, { UsuarioId, CategoriaId: categoria.Id, Monto, Fecha, Descripcion: `${texto} según boleta ${Mes.slice(5)}/${Mes.slice(0, 4)}` });
+    const nueva = m.create(Transaccion, { UsuarioId, CategoriaId: categoria.Id, ...datos });
     return (await m.save(Transaccion, nueva)).Id;
   }
 
-  /** Quita la boleta y el ingreso que ella creo. */
+  /** Quita la boleta y los ingresos que ella creo. */
   async eliminar(UsuarioId: number, Mes: string, Tipo: TipoBoleta = 'M'): Promise<{ mensaje: string }> {
-    const ingreso = await this.ingresoDe(UsuarioId, Mes, Tipo);
+    const { ingreso, adelantos } = await this.anteriorDe(UsuarioId, Mes, Tipo);
     await this.repository.manager.transaction(async (m) => {
       const { affected } = await m.delete(tabla(Tipo), claveDe(UsuarioId, Mes, Tipo));
       if (!affected) throw new NotFoundException('Boleta no encontrada');
       if (ingreso) await m.delete(Transaccion, { Id: ingreso, UsuarioId });
+      if (Tipo === 'M') for (const Nombre of adelantos) await m.delete(Transaccion, { UsuarioId, Descripcion: textoIngreso(Nombre, Mes) });
     });
     return { mensaje: 'Boleta eliminada' };
   }

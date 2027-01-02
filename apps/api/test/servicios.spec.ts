@@ -255,6 +255,31 @@ describe('boletas', () => {
     repo.findOne.mockResolvedValue(null);
   });
 
+  it('los adelantos son ingresos aparte: no se repiten ni se pierden', async () => {
+    const adelanto = { Nombre: 'Anticipo de sueldo', Monto: 700, Adelanto: true as const };
+    const con = { Mes: '2026-11', Ingresos: 2700, Descuentos: [{ Nombre: 'AFP', Monto: 382.49 }, { ...adelanto, Fecha: '2026-11-15' }] };
+    m.update.mockResolvedValueOnce({ affected: 0 }).mockResolvedValueOnce({ affected: 1 }).mockResolvedValueOnce({ affected: 0 });
+    await servicio.guardar(1, { ...con, FechaIngreso: '2026-11-30' });
+    expect((m.insert.mock.lastCall![1] as { Descuentos: string }).Descuentos).toBe(JSON.stringify([con.Descuentos[0], adelanto]));
+    expect(m.save.mock.calls.map((c) => c[1])).toMatchObject([
+      { Monto: 1617.51, Descripcion: 'Sueldo según boleta 11/2026' }, { Monto: 700, Fecha: new Date(2026, 10, 15), Descripcion: 'Anticipo de sueldo según boleta 11/2026' },
+    ]);
+    repo.find.mockResolvedValueOnce([{ UsuarioId: 1, Mes: '2026-11', Ingresos: 2700, Descuentos: JSON.stringify([con.Descuentos[0], adelanto]), TransaccionId: 50 }]);
+    expect((await servicio.listar(1))[0].Neto).toBe(2317.51); // lo adelantado tambien lo recibio
+
+    const suyo = { UsuarioId: 1, Descripcion: 'Anticipo de sueldo según boleta 11/2026' };
+    m.save.mockClear();
+    repo.findOne.mockResolvedValue({ TransaccionId: 50, Descuentos: JSON.stringify([adelanto]) });
+    await servicio.guardar(1, { ...con, FechaIngreso: '2026-11-30' });
+    expect(m.save).not.toHaveBeenCalled(); // corrige los que ya estaban
+    expect(m.update.mock.lastCall!.slice(1)).toEqual([suyo, { Monto: 700, Fecha: new Date(2026, 10, 15) }]);
+    await servicio.guardar(1, { ...con, Descuentos: [adelanto], FechaIngreso: '2026-11-30' });
+    expect(m.delete.mock.calls.map((c) => c[1])).toEqual([suyo]);
+    await servicio.eliminar(1, '2026-11');
+    expect(m.delete.mock.lastCall![1]).toEqual(suyo);
+    repo.findOne.mockResolvedValue(null);
+  });
+
   it('gratificacion y CTS: tabla y categoria propias, sin tocar la mensual del mismo mes', async () => {
     const extra = { Tipo: 'G' as const, Mes: '2026-12', Ingresos: 1853, Descuentos: [] };
     m.update.mockResolvedValueOnce({ affected: 0 });

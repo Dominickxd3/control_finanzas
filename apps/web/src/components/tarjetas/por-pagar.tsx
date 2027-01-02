@@ -1,7 +1,7 @@
 /* Lo que se debe de una tarjeta: el proximo pago y sus compras en cuotas. */
-import { useState, type FormEvent } from "react";
+import { useState, type CSSProperties, type FormEvent } from "react";
 import { type Adelanto, clavePago, conBilleteras, inicioPagos, parseDate, porPagar, toDateInputValue, type CierreLeido, type CuotaTarjeta, type PeriodoPago } from "@cf/shared";
-import { BellRing, CalendarClock, ChevronDown, CircleCheck, Loader2, Trash2 } from "lucide-react";
+import { BellRing, CalendarClock, CircleCheck, Loader2, ReceiptText, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -13,9 +13,10 @@ import { MiniTarjeta } from "@/components/tarjetas/cara";
 import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { nombreTarjeta } from "@/lib/bancos";
+import { colorTarjeta, nombreTarjeta } from "@/lib/bancos";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { confirmar } from "@/lib/confirmar";
@@ -139,18 +140,15 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
         {pagado > 0 && <div><dt>Ya pagó</dt><dd className="text-positivo">-{formatMoney(pagado)}</dd></div>}
         {debe.length > 1 && <div><dt>Debe entre todas sus tarjetas</dt><dd>{formatMoney(debe.reduce((s, v) => s + v, 0))}</dd></div>}
       </dl>
-      {siguiente && siguiente.total > 0 && <PagoSiguiente key={t.Id} e={e} s={siguiente} />}
+      {siguiente && siguiente.total > 0 && <PagoSiguiente key={t.Id} t={t} e={e} s={siguiente} />}
       </div>
     </Card>
   );
 }
 
-const A_LA_VISTA = 5;
-/** Lo que ya se junta para el pago que sigue. Al tocarlo muestra que compras y cuotas lo forman. */
-function PagoSiguiente({ e, s }: { e: EstadoDePago; s: PeriodoPago }) {
-  const [abierto, setAbierto] = useState(false);
+/** Lo que ya se junta para el pago que sigue. El detalle, compra por compra, se abre en su ventana. */
+function PagoSiguiente({ t, e, s }: { t: Tarjeta; e: EstadoDePago; s: PeriodoPago }) {
   const [elegido, setElegido] = useState<string | null>(null);
-  const [todas, setTodas] = useState(false);
   const { tarde, detalle, proximo: p } = e;
   const fila = (m: Transaccion) => ({ id: String(m.Id), nombre: m.Descripcion || m.categoria?.Nombre || "Gasto", nota: dia(parseDate(m.Fecha)), monto: m.Monto, categoria: m.categoria });
   const grupos = [
@@ -161,40 +159,47 @@ function PagoSiguiente({ e, s }: { e: EstadoDePago; s: PeriodoPago }) {
   const vistos = grupos.filter((g) => !elegido || g.clave === elegido);
   const filas = vistos.flatMap((g) => g.filas);
   return (
-    <section aria-label={`Pago del ${dia(s.vence)}`} className="border-t border-border pt-1 text-sm tabular-nums">
-      <button type="button" aria-expanded={abierto} onClick={() => setAbierto(!abierto)} className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring">
-        <span className="min-w-0 flex-1 text-muted-foreground">Va para el pago del {dia(s.vence)}{tarde > 0 && <span className="block text-xs">Incluye {formatMoney(tarde)} que su banco aún no cobraba al {dia(p.cierre)}</span>}</span>
+    <section aria-label={`Pago del ${dia(s.vence)}`} className="flex flex-col gap-3 border-t border-border pt-2.5 text-sm tabular-nums">
+      <p className="flex items-baseline justify-between gap-4">
+        <span className="min-w-0 text-muted-foreground">Va para el pago del {dia(s.vence)}{tarde > 0 && <span className="block text-xs">Incluye {formatMoney(tarde)} que su banco aún no cobraba al {dia(p.cierre)}</span>}</span>
         <span className="shrink-0 font-semibold">{formatMoney(s.total)}</span>
-        <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform ${abierto ? "rotate-180" : ""}`} aria-hidden="true" />
-      </button>
-      {abierto && (
-        <div className="entra flex flex-col gap-3 pt-2">
-          <div aria-hidden="true" className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
-            {grupos.map((g) => <span key={g.clave} className={`${g.tono} transition-opacity ${elegido && elegido !== g.clave ? "opacity-25" : ""}`} style={{ flexGrow: g.monto, minWidth: 4 }} />)}
+      </p>
+      <Dialog onOpenChange={(a) => a && setElegido(null)}>
+        <DialogTrigger asChild><Button variant="outline" className="h-11 w-full"><ReceiptText /> Ver detalle</Button></DialogTrigger>
+        {/* Solo se lee: un toque afuera tambien la cierra */}
+        <DialogContent onInteractOutside={undefined} className="color-tarjeta max-h-seguro grid-rows-[auto_auto_minmax(0,1fr)] tabular-nums sm:max-w-lg" style={{ "--tarjeta-base": colorTarjeta(t) } as CSSProperties}>
+          <DialogHeader className="pr-10">
+            <DialogTitle>Pago del {dia(s.vence)}</DialogTitle>
+            <p className="text-3xl font-semibold tracking-tight">{formatMoney(s.total)}</p>
+            <DialogDescription>{nombreTarjeta(t)}. Toque un grupo para ver solo lo suyo.</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            <div aria-hidden="true" className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
+              {grupos.map((g) => <span key={g.clave} className={`${g.tono} transition-opacity ${elegido && elegido !== g.clave ? "opacity-25" : ""}`} style={{ flexGrow: g.monto, minWidth: 4 }} />)}
+            </div>
+            <div role="group" aria-label="De qué se compone" className="-mx-2 flex flex-col">
+              {grupos.map((g) => (
+                <button key={g.clave} type="button" aria-pressed={elegido === g.clave} onClick={() => setElegido(elegido === g.clave ? null : g.clave)}
+                  className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted">
+                  <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${g.tono}`} />
+                  <span className="min-w-0 flex-1">{g.nombre}</span>
+                  <span className="shrink-0 font-semibold">{formatMoney(g.monto)}</span>
+                </button>
+              ))}
+            </div>
+            {vistos.some((g) => !g.filas.length) && <p className="text-xs text-muted-foreground">Es la diferencia con el estado de su banco: no se puede saber qué compras son.</p>}
           </div>
-          <div role="group" aria-label="De qué se compone" className="flex flex-col gap-1">
-            {grupos.map((g) => (
-              <button key={g.clave} type="button" aria-pressed={elegido === g.clave} onClick={() => { setElegido(elegido === g.clave ? null : g.clave); setTodas(false); }}
-                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted">
-                <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${g.tono}`} />
-                <span className="min-w-0 flex-1">{g.nombre}</span>
-                <span className="shrink-0 font-semibold">{formatMoney(g.monto)}</span>
-              </button>
-            ))}
-          </div>
-          {vistos.some((g) => !g.filas.length) && <p className="px-2 text-xs text-muted-foreground">Es la diferencia con el estado de su banco: no se puede saber qué compras son.</p>}
-          <ul aria-label={`Lo que suma el pago del ${dia(s.vence)}`} className="divide-y divide-border border-t border-border">
-            {(todas ? filas : filas.slice(0, A_LA_VISTA)).map((f) => (
-              <li key={f.id} className="flex items-center gap-3 px-2 py-2.5">
+          <ul aria-label={`Lo que suma el pago del ${dia(s.vence)}`} tabIndex={0} className="-mx-2 min-h-24 divide-y divide-border overflow-y-auto overscroll-contain border-t border-border px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {filas.map((f) => (
+              <li key={f.id} className="flex items-center gap-3 py-2.5">
                 {f.categoria ? <IconoCategoria categoria={f.categoria} /> : <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><CalendarClock className="size-[18px]" /></span>}
                 <span className="min-w-0 flex-1"><span className="block truncate font-medium" title={f.nombre}>{f.nombre}</span><span className="block text-xs text-muted-foreground">{f.nota}</span></span>
                 <span className="shrink-0 font-semibold">{formatMoney(f.monto)}</span>
               </li>
             ))}
           </ul>
-          {filas.length > A_LA_VISTA && <Button type="button" variant="ghost" className="h-11" onClick={() => setTodas(!todas)}>{todas ? "Ver menos" : `Ver las ${filas.length}`}</Button>}
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

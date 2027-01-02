@@ -1,10 +1,11 @@
 /* Esquemas Zod compartidos por la API y la web: una sola fuente de validacion. */
 import { z } from "zod";
-import { totalDescuentos } from "./neto.js";
+import { pagoFinal, totalDescuentos } from "./neto.js";
 
 export * from "./avisos.js";
 export * from "./clasificar.js";
 export * from "./documentos.js";
+export * from "./planillas.js";
 export * from "./formato.js";
 export * from "./neto.js";
 export * from "./pagos.js";
@@ -150,11 +151,16 @@ export const boletaSchema = z
     Tipo: z.enum(["M", "G", "C"]).optional(),
     Mes: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/, "Elija el mes de la boleta"),
     Ingresos: dinero(0.01, "Los ingresos deben ser mayores a 0"),
-    Descuentos: descuentos(15),
+    /* Adelanto: la boleta lo resta porque ya se pago antes. Con Fecha, ese pago tambien queda como ingreso */
+    Descuentos: z
+      .array(z.object({ Nombre: texto(2, 40, "El nombre del descuento"), Monto: dinero(0.01, "El descuento debe ser mayor a 0"), Adelanto: z.literal(true).optional(), Fecha: fecha.optional() }))
+      .max(18, "Máximo 18 descuentos")
+      .refine((l) => l.every((d) => d.Adelanto || !d.Fecha), "Solo un adelanto lleva fecha")
+      .default([]),
     /* Dia del deposito: registra el neto como ingreso. Sin fecha, no hay ingreso */
     FechaIngreso: fecha.optional(),
   })
-  .refine((b) => totalDescuentos(b.Descuentos) < b.Ingresos, "Los descuentos deben ser menores que los ingresos");
+  .refine((b) => pagoFinal(b.Ingresos, b.Descuentos) > 0, "Los descuentos deben ser menores que los ingresos");
 
 /* Consumos ya revisados de un estado de cuenta */
 export const importarSchema = z.object({

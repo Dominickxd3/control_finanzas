@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
+import { pagoFinal } from "@cf/shared";
 import { ChevronDown, CircleCheck, Pencil, Trash2 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 
 import { Estado } from "@/components/comun";
 import { Button } from "@/components/ui/button";
-import { claveBoleta, nombreBoleta, nombreMes, tipoDe, TIPOS } from "@/lib/boletas";
+import { claveBoleta, type Deposito, nombreBoleta, nombreMes, tipoDe, TIPOS } from "@/lib/boletas";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { Boleta, Transaccion } from "@/lib/types";
 
@@ -42,10 +43,12 @@ export function FilaBoleta({ b, abierta, alCostado, onAbrir, children }: { b: Bo
 }
 
 /** De donde sale el neto de una boleta. conTitulo: va sola, al costado de la lista. */
-export function DetalleBoleta({ b, anterior, ingreso, conTitulo, onEditar, onEliminar, children }: {
-  b: Boleta; /** La del sueldo anterior, para comparar */ anterior?: Boleta; ingreso?: Transaccion; conTitulo?: boolean;
+export function DetalleBoleta({ b, anterior, ingreso, pagos, conTitulo, onEditar, onEliminar, children }: {
+  b: Boleta; /** La del sueldo anterior, para comparar */ anterior?: Boleta; ingreso?: Transaccion; /** Cada adelanto y el pago final, buscados en sus ingresos */ pagos: Deposito[]; conTitulo?: boolean;
   onEditar: () => void; onEliminar: () => void; /** Acciones propias de esta boleta */ children?: ReactNode;
 }) {
+  const adelantos = b.Descuentos.filter((d) => d.Adelanto);
+  const sueltos: (Pick<Deposito, "nombre" | "monto"> & Partial<Deposito>)[] = [...adelantos.map((d) => ({ nombre: d.Nombre, monto: d.Monto })), { nombre: "Pago final", monto: pagoFinal(b.Ingresos, b.Descuentos) }];
   const cambio = anterior ? Math.round((b.Neto - anterior.Neto) * 100) / 100 : 0;
   const parte = b.Ingresos > 0 ? Math.min(100, Math.max(0, (b.Neto / b.Ingresos) * 100)) : 100;
   return (
@@ -67,11 +70,29 @@ export function DetalleBoleta({ b, anterior, ingreso, conTitulo, onEditar, onEli
         </div>
       )}
       <dl className="flex flex-col divide-y divide-border border-y border-border *:flex *:justify-between *:gap-4 *:py-2.5 [&_dd]:shrink-0">
-        <div><dt>Ingresos</dt><dd>{formatMoney(b.Ingresos)}</dd></div>
-        {b.Descuentos.map((d, k) => <div key={k} className="text-muted-foreground"><dt className="min-w-0 truncate" title={d.Nombre}>{d.Nombre}</dt><dd>-{formatMoney(d.Monto)}</dd></div>)}
-        <div className="font-semibold"><dt>Recibe</dt><dd>{formatMoney(b.Neto)}</dd></div>
+        <div><dt>{tipoDe(b) === "M" ? "Sueldo bruto" : "Ingresos"}</dt><dd>{formatMoney(b.Ingresos)}</dd></div>
+        {b.Descuentos.filter((d) => !d.Adelanto).map((d, k) => <div key={k} className="text-muted-foreground"><dt className="min-w-0 truncate" title={d.Nombre}>{d.Nombre}</dt><dd>-{formatMoney(d.Monto)}</dd></div>)}
+        <div className="font-semibold"><dt>{tipoDe(b) === "M" ? "Ingreso neto del mes" : "Recibe"}</dt><dd>{formatMoney(b.Neto)}</dd></div>
       </dl>
-      {ingreso && <p className="flex gap-2"><CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> Registrado como ingreso el {formatDate(ingreso.Fecha)}</p>}
+      {adelantos.length > 0 && (
+        <section aria-label="Cómo lo recibió" className="flex flex-col gap-1">
+          <h3 className="font-medium">Cómo lo recibió</h3>
+          <ul className="divide-y divide-border">
+            {(pagos.length > 1 ? pagos : sueltos).map((p, k) => {
+              const visto = p.propio ?? p.otros?.find((t) => Math.abs(t.Monto - p.monto) < 0.005);
+              return (
+                <li key={k} className="flex items-center gap-3 py-2.5">
+                  <span className="min-w-0 flex-1"><span className="block truncate" title={p.nombre}>{p.nombre}</span>
+                    <span className="block text-xs text-muted-foreground">{visto ? `En sus ingresos el ${formatDate(visto.Fecha)}` : "Sin ingreso registrado"}</span></span>
+                  {visto && <CircleCheck className="size-4 shrink-0 text-positivo" aria-hidden="true" />}
+                  <span className="shrink-0 font-semibold">{formatMoney(p.monto)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      {ingreso && !adelantos.length && <p className="flex gap-2"><CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> Registrado como ingreso el {formatDate(ingreso.Fecha)}</p>}
       <div className="flex flex-col gap-2">
         {children}
         <div className="flex gap-2">

@@ -691,28 +691,33 @@ for (const ancho of [320, 390, 1440])
     ] }));
     await page.goto("/tarjetas?tarjeta=2");
     const s = page.getByRole("region", { name: "Pago del 20 feb" });
-    const boton = s.getByRole("button", { name: /Va para el pago/ });
-    await expect(boton).toContainText("S/ 116.50"); // 51.50 + 15 + 50
-    await expect(s.getByRole("list")).toHaveCount(0);
-    await boton.click();
-    await expect(boton).toHaveAttribute("aria-expanded", "true");
-    const lista = s.getByRole("listitem");
-    await expect(lista).toHaveCount(5);
-    await s.getByRole("button", { name: "Ver las 8" }).click();
+    await expect(s).toContainText("S/ 116.50"); // 51.50 + 15 + 50
+    await s.getByRole("button", { name: "Ver detalle" }).click();
+    const d = page.getByRole("dialog", { name: "Pago del 20 feb" });
+    await expect(d).toContainText("S/ 116.50");
+    const lista = d.getByRole("listitem");
     await expect(lista).toHaveCount(8);
-    await s.getByRole("button", { name: /Aún no cobradas/ }).click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `test-results/siguiente-${ancho}.png` });
+    await d.getByRole("button", { name: /Aún no cobradas/ }).click();
     await expect(lista).toHaveCount(2);
-    await expect(s).toContainText("Cena de fin de semana");
-    await s.getByRole("button", { name: /Cuotas que le tocan/ }).click();
+    await expect(d).toContainText("Cena de fin de semana");
+    await d.getByRole("button", { name: /Cuotas que le tocan/ }).click();
     await expect(lista).toHaveCount(1);
     await expect(lista).toContainText("Cuota 3 de 6");
-    await s.getByRole("button", { name: /Cuotas que le tocan/ }).click();
-    await expect(lista).toHaveCount(5);
+    await d.getByRole("button", { name: /Cuotas que le tocan/ }).click();
+    await expect(lista).toHaveCount(8);
+    // Cabe entera, tambien en un celular echado: la lista se desliza dentro
+    await page.setViewportSize({ width: ancho === 1440 ? 1440 : 700, height: 500 });
+    await page.waitForTimeout(200);
+    const caja = (await d.boundingBox())!;
+    expect(caja.y).toBeGreaterThanOrEqual(0);
+    expect(caja.y + caja.height).toBeLessThanOrEqual(500);
+    await lista.last().scrollIntoViewIfNeeded();
+    await expect(lista.last()).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-    await page.waitForTimeout(400);
-    await page.getByRole("region", { name: "Por pagar" }).screenshot({ path: `test-results/siguiente-${ancho}.png` });
-    await boton.click();
-    await expect(s.getByRole("list")).toHaveCount(0);
+    await page.mouse.click(4, 4); // afuera
+    await expect(d).toBeHidden();
   });
 
 test("tarjeta: tras el corte muestra lo consumido en el periodo anterior", async ({ page }) => {
@@ -1385,6 +1390,96 @@ test("gratificacion y CTS: se reconocen solas y conviven con el sueldo del mes",
   await page.getByRole("button", { name: "2025", exact: true }).click();
   await expect(page.getByRole("region", { name: "Recibido en 2025" })).toContainText("S/ 1,400.00");
 });
+
+/** Planilla de tres columnas con anticipo y vacaciones ya pagadas; datos inventados */
+const planilla = (mes: string, dias = 60.00): [number, number, string][] => [
+  [200, 780, `BOLETA DE PAGO ${mes}`], [80, 760, "Ingresos"], [265, 760, "Descuentos"], [425, 760, "Aportes Empleador"],
+  [20, 740, "Sueldo Basico"], [150, 740, "2,700.00"], [210, 740, "AFP Aporte Obligatorio"], [345, 740, "306.99"], [400, 740, "EsSalud"], [540, 740, "243.00"],
+  [210, 720, "Tardanza"], [350, 720, "15.50"], [210, 700, "Anticipo salarial"], [345, 700, "700.00"], [210, 680, "Pago de vacaciones"], [345, 680, "450.25"], [210, 660, "Inasistencia"], [350, 660, dias.toFixed(2)],
+  [20, 640, "Total Ingresos"], [150, 640, "2,700.00"], [210, 640, "Total Dsctos."], [340, 640, "1,532.74"], [210, 620, "Neto a Pagar"], [340, 620, "1,167.26"],
+];
+
+for (const ancho of [320, 1280])
+  test(`boleta con anticipos a ${ancho}: ingreso neto, pago final y sin duplicar depositos`, async ({ page }) => {
+    await page.clock.setSystemTime(new Date(2026, 10, 30, 10));
+    await page.setViewportSize({ width: ancho, height: 900 });
+    await conSesion(page);
+    let guardada: { Descuentos: object[] } | null = null;
+    await page.route("**/api/transacciones", (r) => r.fulfill({ json: [{ ...tx(7, sueldo, 700, "ABONO HABERES"), Fecha: "2026-11-15T00:00:00.000Z" }] }));
+    await page.route("**/api/boletas", (r) => {
+      if (r.request().method() === "PUT") guardada = r.request().postDataJSON();
+      return r.fulfill({ json: guardada ? [{ ...guardada, Tipo: "M", Neto: 2317.51, TransaccionId: null }] : [] });
+    });
+    await page.goto("/boletas");
+    await page.getByRole("button", { name: "Subir boleta" }).click();
+    await page.getByLabel("Elegir archivo PDF").setInputFiles(pdf(planilla("NOVIEMBRE 2026")));
+    const d = page.getByRole("dialog", { name: "Revise su boleta" });
+    await expect(d).toContainText(/Ingreso neto del mes\s*S\/.2,317\.51/);
+    await expect(d).toContainText(/Pago final, sin lo ya recibido\s*S\/.1,167\.26/);
+    await expect(d.getByLabel("Nombre del adelanto 1")).toHaveValue("Anticipo de sueldo");
+    await expect(d.getByLabel("Nombre del adelanto 2")).toHaveValue("Adelanto de vacaciones");
+    // El anticipo ya esta en sus ingresos; los otros dos se proponen
+    await expect(d.getByLabel(/Registrar S\/.700\.00/)).not.toBeChecked();
+    await expect(d).toContainText("Ya tiene S/ 700.00 como ingreso");
+    await expect(d.getByLabel(/Registrar S\/.450\.25/)).toBeChecked();
+    await expect(d.getByLabel(/Registrar S\/.1,167\.26 del pago final/)).toBeChecked();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `test-results/boleta-anticipos-${ancho}.png` });
+    // Si no suma lo que dice la boleta, no se guarda
+    await d.getByLabel("Monto del adelanto 2").fill("400");
+    await expect(d).toContainText("Su boleta dice S/ 1,167.26 y aquí suma S/ 1,217.51");
+    await expect(d.getByRole("button", { name: "Guardar" })).toBeDisabled();
+    await d.getByLabel("Monto del adelanto 2").fill("450.25");
+    await d.getByRole("button", { name: "Guardar" }).click();
+    await expect(d).toBeHidden();
+    expect(guardada).toEqual({
+      Mes: "2026-11", Ingresos: 2700, FechaIngreso: "2026-11-30",
+      Descuentos: [{ Nombre: "AFP aporte", Monto: 306.99 }, { Nombre: "Tardanzas", Monto: 15.50 }, { Nombre: "Faltas", Monto: 60.00 }, { Nombre: "Anticipo de sueldo", Monto: 700, Adelanto: true }, { Nombre: "Adelanto de vacaciones", Monto: 450.25, Adelanto: true, Fecha: "2026-11-15" }],
+    });
+    const como = page.getByRole("region", { name: "Cómo lo recibió" });
+    await expect(como.getByRole("listitem")).toHaveText([/Anticipo de sueldo.*En sus ingresos el.*700\.00/, /Adelanto de vacaciones.*450\.25/, /Pago final.*1,167\.26/]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `test-results/boleta-anticipos-detalle-${ancho}.png`, fullPage: true });
+  });
+
+for (const ancho of [320, 1280])
+  test(`varias boletas a la vez a ${ancho}: junta repetidas y revisa solo la que no cuadra`, async ({ page }) => {
+    await page.clock.setSystemTime(new Date(2026, 11, 29, 10));
+    await page.setViewportSize({ width: ancho, height: 800 });
+    await conSesion(page);
+    const lista: { Mes: string }[] = [];
+    await page.route("**/api/boletas", (r) => {
+      if (r.request().method() === "PUT") lista.push({ ...r.request().postDataJSON(), Neto: 2317.51, TransaccionId: null });
+      return r.fulfill({ json: [...lista].sort((a, b) => b.Mes.localeCompare(a.Mes)) });
+    });
+    await page.goto("/boletas");
+    await page.getByRole("button", { name: "Subir boleta" }).click();
+    const archivo = (name: string, buffer: Buffer) => ({ name, mimeType: "application/pdf", buffer });
+    await page.getByLabel("Elegir archivo PDF").setInputFiles([
+      archivo("a.pdf", pdf(planilla("SETIEMBRE 2026")).buffer), archivo("b.pdf", pdf(planilla("OCTUBRE 2026")).buffer), archivo("b (1).pdf", pdf(planilla("OCTUBRE 2026")).buffer),
+      archivo("c.pdf", pdf(planilla("NOVIEMBRE 2026", 20)).buffer), archivo("roto.pdf", Buffer.from("no es un pdf")),
+    ]);
+    const v = page.getByRole("dialog", { name: "Revise sus boletas" });
+    await expect(v).toContainText("3 boletas, sin contar 1 repetida");
+    await expect(v.getByRole("listitem")).toHaveText([/Noviembre de 2026.*Revisar.*S\/.40\.00 que no se pudo identificar/, /Octubre de 2026.*Cuadra.*2,317\.51/, /Setiembre de 2026.*Cuadra|Septiembre de 2026.*Cuadra/, /roto\.pdf.*no es un PDF válido/]);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `test-results/boletas-varias-${ancho}.png` });
+    await v.getByRole("button", { name: "Guardar 2 boletas" }).click();
+    await expect(v.getByText("Ya guardada")).toHaveCount(2);
+    expect(lista).toHaveLength(2);
+    await v.getByRole("button", { name: "Revisar Noviembre de 2026" }).click();
+    const d = page.getByRole("dialog", { name: "Revise su boleta" });
+    await expect(d.getByRole("button", { name: "Guardar" })).toBeDisabled();
+    const nombres = d.getByLabel(/^Nombre del descuento/);
+    await nombres.last().fill("Uniforme");
+    await d.getByRole("button", { name: "Guardar" }).click();
+    await expect(d).toBeHidden();
+    await expect(v.getByRole("listitem")).toHaveCount(3);
+    await v.getByRole("button", { name: "Cerrar" }).first().click();
+    await expect(page.getByRole("list", { name: "Boletas de 2026" }).getByRole("heading", { name: /de 2026/ })).toHaveCount(3);
+    expect(lista.every((b) => !("FechaIngreso" in b))).toBe(true); // los meses pasados no crean ingresos solos
+  });
 
 test("la boleta del mes registra el sueldo sola, sin duplicarlo", async ({ page }) => {
   await conSesion(page);

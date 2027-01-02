@@ -10,14 +10,14 @@ export const plano = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").to
 const centimos = (v: number) => Math.round(v * 100) / 100;
 
 /** Tambien ".96": el BCP omite el cero */
-const IMPORTE = /(?<![\d.,])-?(?:\d{1,3}(?:,\d{3})+|\d+|(?<=^|[\s-]))\.\d{2}(?![\d%])(?!\s*%)-?/g;
+export const IMPORTE = /(?<![\d.,])-?(?:\d{1,3}(?:,\d{3})+|\d+|(?<=^|[\s-]))\.\d{2}(?![\d%])(?!\s*%)-?/g;
 const aNumero = (s: string) => Number(s.replace(/[,-]/g, "")) * (s.includes("-") ? -1 : 1);
-const importes = (s: string) => [...s.matchAll(IMPORTE)].map((m) => aNumero(m[0]));
+export const importes = (s: string) => [...s.matchAll(IMPORTE)].map((m) => aNumero(m[0]));
 
 const MESES = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SET", "OCT", "NOV", "DIC"];
-const MES = "JAN|APR|AUG|DEC|ENE(?:RO)?|FEB(?:RERO)?|MAR(?:ZO)?|ABR(?:IL)?|MAY(?:O)?|JUN(?:IO)?|JUL(?:IO)?|AGO(?:STO)?|SET(?:IEMBRE)?|SEP(?:TIEMBRE)?|OCT(?:UBRE)?|NOV(?:IEMBRE)?|DIC(?:IEMBRE)?";
+export const MES = "JAN|APR|AUG|DEC|ENE(?:RO)?|FEB(?:RERO)?|MAR(?:ZO)?|ABR(?:IL)?|MAY(?:O)?|JUN(?:IO)?|JUL(?:IO)?|AGO(?:STO)?|SET(?:IEMBRE)?|SEP(?:TIEMBRE)?|OCT(?:UBRE)?|NOV(?:IEMBRE)?|DIC(?:IEMBRE)?";
 const EN_INGLES: Record<string, string> = { JAN: "ENE", APR: "ABR", AUG: "AGO", DEC: "DIC", SEP: "SET" };
-const numeroMes = (s: string) => MESES.indexOf(EN_INGLES[s.slice(0, 3)] ?? s.slice(0, 3)) + 1;
+export const numeroMes = (s: string) => MESES.indexOf(EN_INGLES[s.slice(0, 3)] ?? s.slice(0, 3)) + 1;
 
 /* ------------------------------ Estado de cuenta ------------------------------ */
 
@@ -698,167 +698,4 @@ export function porCorregir<M extends Registrado & { TarjetaId?: number | null; 
     res.set(i, elegido);
   });
   return res;
-}
-
-/* ------------------------------ Boleta de pago ------------------------------ */
-
-const DESCUENTOS: [RegExp, string][] = [
-  [/(?:AFP |SPP )?(?:-? ?)?(?:APORTE|FONDO|APORTACION) (?:OBLIGATORI[OA]|(?:DE )?PENSION(?:ES)?)(?: AFP)?/, "AFP aporte"],
-  [/COMISION (?:AFP|PORCENTUAL|SOBRE|FLUJO|MIXTA|VARIABLE|%)[A-Z% ]*|AFP COMISION/, "AFP comisión"],
-  [/PRIMA (?:DE )?SEGURO(?: AFP)?|SEGURO (?:DE )?INVALIDEZ|AFP (?:PRIMA|SEGURO)/, "AFP seguro"],
-  [/\bAFP\b(?! (?:INTEGRA|PRIMA|PROFUTURO|HABITAT)\b)/, "AFP"],
-  [/\bONP\b|\bSNP\b|D\.? ?L\.? ?19990/, "ONP"],
-  [/(?:RENTA|IMP(?:UESTO)?\.?)[A-Z. ]*(?:QUINTA|5TA|5A|5°)[A-Z. ]*|RENTA (?:DE )?(?:QUINTA|5TA)/, "Renta de quinta"],
-  [/PRESTAMOS?/, "Préstamo"],
-  [/ADELANTOS?|ANTICIPOS?/, "Adelanto"],
-  [/TARDANZAS?/, "Tardanzas"],
-  [/INASISTENCIAS?|FALTAS?/, "Faltas"],
-  [/ESSALUD ?\+? ?VIDA|\+ ?VIDA|SEGURO (?:DE )?VIDA(?! LEY)/, "Seguro de vida"],
-  [/\bEPS\b/, "EPS"],
-  [/RET(?:ENCION|\.)? JUDICIAL|JUDICIAL|ALIMENTOS JUD/, "Retención judicial"],
-  [/COMEDOR|ALMUERZOS?/, "Comedor"],
-  [/COOPERATIVA/, "Cooperativa"],
-  [/SINDICATO|CUOTA SINDICAL/, "Sindicato"],
-];
-/* Los paga la empresa: no se descuentan del sueldo */
-const EMPLEADOR = /ESSALUD(?! ?\+? ?VIDA)|\bSCTR\b|SENATI|VIDA LEY|APORTES? (?:DEL )?EMPLEADOR/;
-const TOTALES: [RegExp, "ingresos" | "descuentos" | "neto"][] = [
-  [/TOTAL (?:DE )?(?:INGRESOS|REMUNERACION(?:ES)?|HABERES)|TOTAL BRUTO/, "ingresos"],
-  [/TOTAL (?:DE )?(?:DESCUENTOS|DEDUCCIONES|RETENCIONES)/, "descuentos"],
-  [/(?:TOTAL )?NETO(?: (?:A |POR )?(?:PAGAR|RECIBIR|DEPOSITAR|COBRAR|PAGADO))?|TOTAL A (?:PAGAR|RECIBIR|DEPOSITAR)|(?:MONTO|IMPORTE|TOTAL) (?:A )?DEPOSITA(?:R|DO)/, "neto"],
-];
-
-/* Titulos de seccion, sin importes: dicen a quien corresponde lo que sigue */
-const SECCIONES: [RegExp, "ingresos" | "descuentos" | "empresa"][] = [
-  [/^(?:\d+[ .-]*)?(?:INGRESOS|REMUNERACIONES|HABERES)$/, "ingresos"],
-  [/^(?:\d+[ .-]*)?(?:DESCUENTOS|DEDUCCIONES|RETENCIONES|APORTES? DEL TRABAJADOR)$/, "descuentos"],
-  [/^(?:\d+[ .-]*)?APORTES? (?:DEL? )?(?:EMPLEADOR|EMPRESA)$/, "empresa"],
-];
-
-/** M: sueldo del mes, G: gratificacion, C: CTS */
-export type TipoBoleta = "M" | "G" | "C";
-export type BoletaLeida = { Tipo: TipoBoleta; Mes: string | null; Ingresos: number | null; Descuentos: Descuento[]; Neto: number | null };
-
-function mesBoleta(lineas: string[], hoy: Date): string | null {
-  const actual = claveMes(hoy);
-  const buscar = (l: string) => {
-    const t = new RegExp(`(?<![A-Z])(${MES})(?![A-Z])[ /.-]*(?:DEL? )?(20\\d{2})`).exec(l);
-    const n = /(?<![\d/-])(0?[1-9]|1[0-2])[/-](20\d{2})(?!\d)/.exec(l);
-    const clave = t ? `${t[2]}-${String(numeroMes(t[1])).padStart(2, "0")}` : n ? `${n[2]}-${n[1].padStart(2, "0")}` : null;
-    return clave && clave <= actual ? clave : null;
-  };
-  for (const l of lineas) if (/PERIODO|\bMES\b|BOLETA|PLANILLA/.test(l) && buscar(l)) return buscar(l);
-  for (const l of lineas) if (buscar(l)) return buscar(l);
-  return null;
-}
-
-const GRATIFICACION = /\bGRATIF(?:ICACION(?:ES)?)?\b|\bBONIF[A-Z.]* EXTRA[A-Z.]*/;
-const CTS = /\bC\.? ?T\.? ?S\b|COMPENSACION (?:POR )?TIEMPO (?:DE )?SERVICIOS?/;
-
-/**
- * De que es la boleta. Manda el dinero: es de gratificacion o CTS si casi todo lo pagado es eso. Una boleta
- * mensual puede traer la gratificacion junto al sueldo, y casi todas nombran la cuenta CTS. Sin importes, el titulo.
- */
-function tipoBoleta(lineas: string[], pagado: number | null): { tipo: TipoBoleta; monto: number } {
-  const suma = (concepto: RegExp) => {
-    const vistos = new Map<string, number>(); // dos copias en la misma hoja cuentan una vez
-    for (const l of lineas) {
-      const marcas = [...l.matchAll(new RegExp(concepto, "g"))];
-      marcas.forEach((m, k) => {
-        const v = importes(l.slice(m.index + m[0].length, marcas[k + 1]?.index))[0];
-        if (v && v > 0) vistos.set(`${m[0]}|${v}`, v);
-      });
-    }
-    return centimos([...vistos.values()].reduce((s, v) => s + v, 0));
-  };
-  const titulo = (concepto: RegExp) => lineas.some((l) => concepto.test(l) && !importes(l).length && !/CUENTA|\bCTA\b|ENTIDAD|BANCO|PROVISION/.test(l)
-    && (l.search(concepto) === 0 || /^(?:BOLETA|PLANILLA|PERIODO|LIQUIDACION|CONSTANCIA|CERTIFICADO|HOJA|DEPOSITO|PAGO|TIPO)\b/.test(l)));
-  const cts = suma(CTS);
-  const grati = suma(GRATIFICACION);
-  const casiTodo = (v: number) => !!pagado && v >= pagado * 0.9;
-  if (casiTodo(cts) || (titulo(CTS) && !lineas.some((l) => /DIAS (?:TRABAJADOS|LABORADOS)/.test(l)))) return { tipo: "C", monto: cts };
-  if (casiTodo(grati) || (!grati && titulo(GRATIFICACION))) return { tipo: "G", monto: grati };
-  return { tipo: "M", monto: 0 };
-}
-
-/** Mes en que se paga: el periodo que se computa termina ahi. La CTS se deposita al mes siguiente (mayo y noviembre). */
-function mesExtra(lineas: string[], tipo: TipoBoleta, hoy: Date): string | null {
-  const actual = claveMes(hoy);
-  const fin = lineas.filter((l) => /PERIODO|\bMES\b|BOLETA|PLANILLA|SEMESTRE|\bDEL?\b.*\bAL\b/.test(l) || GRATIFICACION.test(l) || CTS.test(l)).flatMap((l) => [
-    ...[...l.matchAll(new RegExp(`(?<![A-Z])(${MES})(?![A-Z])[ /.-]*(?:DEL? )?(20\\d{2})`, "g"))].map((m) => `${m[2]}-${String(numeroMes(m[1])).padStart(2, "0")}`),
-    ...[...l.matchAll(/(?<!\d)(?:\d{1,2}[/-])?(0?[1-9]|1[0-2]) ?[/-] ?(20\d{2})(?!\d)/g)].map((m) => `${m[2]}-${m[1].padStart(2, "0")}`),
-  ]).filter((c) => c <= actual).sort().at(-1);
-  if (!fin) return mesBoleta(lineas, hoy);
-  const siguiente = fin.replace(/-(04|10)$/, (_, m: string) => `-${String(Number(m) + 1).padStart(2, "0")}`);
-  return tipo === "C" && siguiente <= actual ? siguiente : fin;
-}
-
-export function leerBoleta(origen: Linea[], hoy = new Date()): BoletaLeida {
-  const lineas = origen.map((l) => plano(l.texto));
-  const total: Partial<Record<"ingresos" | "descuentos" | "neto", number>> = {};
-  const hallados = new Map<string, number>();
-  let seccion: "ingresos" | "descuentos" | "empresa" | null = null;
-  // Muchas boletas traen dos copias en la misma hoja: el mismo concepto y monto se cuenta una vez
-  const sumar = (nombre: string, v: number) => {
-    if (v && hallados.get(nombre) !== v) hallados.set(nombre, centimos((hallados.get(nombre) ?? 0) + v));
-  };
-
-  lineas.forEach((l, i) => {
-    const titulo = SECCIONES.find(([re]) => re.test(l));
-    if (titulo) {
-      seccion = titulo[1];
-      return;
-    }
-    // "Importe total" con las columnas ingresos, descuentos y, a veces, neto
-    const juntos = /^(?:IMPORTE TOTAL|TOTAL(?:ES)?)[ :]/.test(l) ? importes(l) : [];
-    if (juntos.length >= 2 && !TOTALES.some(([re]) => re.test(l))) {
-      total.ingresos ??= juntos[0];
-      total.descuentos ??= juntos[1];
-      if (juntos[2] !== undefined) total.neto ??= juntos[2];
-      seccion = null;
-      return;
-    }
-    const etiquetas = TOTALES.flatMap(([re, clave]) => {
-      const m = re.exec(l);
-      return m ? [{ clave, en: m.index, fin: m.index + m[0].length }] : [];
-    }).sort((a, b) => a.en - b.en);
-    if (etiquetas.length) {
-      // Los importes van tras cada etiqueta o, en cuadro, en la linea siguiente y en el mismo orden
-      const debajo = importes(l).length === 0 ? importes(lineas[i + 1] ?? "") : [];
-      etiquetas.forEach((e, k) => {
-        const v = debajo.length === etiquetas.length ? debajo[k] : importes(l.slice(e.fin, etiquetas[k + 1]?.en))[0];
-        if (v !== undefined) total[e.clave] ??= Math.abs(v);
-      });
-      seccion = null;
-      return;
-    }
-    if (seccion === "ingresos" || seccion === "empresa") return;
-    const cortes: { nombre: string | null; en: number; fin: number }[] = [];
-    const agregar = (re: RegExp, nombre: string | null) => {
-      const m = re.exec(l);
-      if (m && !cortes.some((c) => m.index < c.fin && c.en < m.index + m[0].length)) cortes.push({ nombre, en: m.index, fin: m.index + m[0].length });
-    };
-    agregar(EMPLEADOR, null);
-    for (const [re, nombre] of DESCUENTOS) agregar(re, nombre);
-    // En la seccion de descuentos cuenta todo, aunque el concepto no sea de los habituales
-    if (seccion === "descuentos" && !cortes.length) {
-      const nombre = origen[i].texto.replace(IMPORTE, " ").replace(/[\s:]+/g, " ").trim().toLowerCase();
-      if (nombre.length >= 2) sumar((nombre.charAt(0).toUpperCase() + nombre.slice(1)).slice(0, 40), Math.abs(importes(l).at(-1) ?? 0));
-      return;
-    }
-    cortes.sort((a, b) => a.en - b.en);
-    cortes.forEach((c, k) => {
-      const v = Math.abs(importes(l.slice(c.fin, cortes[k + 1]?.en)).at(-1) ?? 0);
-      if (c.nombre) sumar(c.nombre, v);
-    });
-  });
-
-  const Descuentos: Descuento[] = [...hallados].map(([Nombre, Monto]) => ({ Nombre, Monto }));
-  const suma = centimos(Descuentos.reduce((s, d) => s + d.Monto, 0));
-  if (total.descuentos && total.descuentos - suma > 0.009) Descuentos.push({ Nombre: "Otros descuentos", Monto: centimos(total.descuentos - suma) });
-  const leidos = total.ingresos ?? (total.neto !== undefined ? centimos(total.neto + (total.descuentos ?? suma)) : null);
-  const { tipo: Tipo, monto } = tipoBoleta(lineas, leidos);
-  // En la CTS, el total de remuneraciones es la base del calculo, no lo depositado
-  const Ingresos = Tipo !== "C" ? leidos : total.neto !== undefined ? centimos(total.neto + suma) : monto || leidos;
-  return { Tipo, Mes: Tipo === "M" ? mesBoleta(lineas, hoy) : mesExtra(lineas, Tipo, hoy), Ingresos, Descuentos, Neto: total.neto ?? null };
 }
