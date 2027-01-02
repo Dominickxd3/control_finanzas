@@ -13,7 +13,7 @@ describe("formato", () => {
     expect(toDateInputValue("2026-12-01T00:00:00.000Z")).toBe("2026-12-01");
     expect(formatDate("2026-12-31")).toContain("31");
   });
-  it("formatea soles", () => expect(formatMoney(1234.5)).toBe("S/ 1,234.50"));
+  it("formatea soles", () => expect(formatMoney(1234.5)).toBe("S/\u00a01,234.50"));
 });
 
 describe("reporte", () => {

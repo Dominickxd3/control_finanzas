@@ -131,13 +131,14 @@ export default function TransaccionesPage() {
   return (
     <div className="flex flex-col gap-4">
       <Encabezado
+        ancha
         titulo="Transacciones"
-        detalle={
+        detalle={loading ? "Cargando…" : !fallo && (
           <>
             {visibles.length} movimiento{visibles.length === 1 ? "" : "s"} ·{" "}
             <span className={`font-medium ${total >= 0 ? "text-positivo" : "text-destructive"}`}>{formatMoney(total)}</span>
           </>
-        }
+        )}
         accion={
           <div className="flex gap-2 max-sm:flex-col-reverse">
             <Button variant="outline" className="h-11 px-5" disabled={loading || !!fallo} onClick={() => setEliminarVarios(true)}>

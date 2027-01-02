@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAvisos } from "@/lib/avisos";
-import { useTransacciones } from "@/lib/data";
+import { mensajeError, useRefrescar, useTransacciones } from "@/lib/data";
 import type { Aviso } from "@/lib/plan";
 import { sonar } from "@/lib/sonido";
 import { useUI } from "@/lib/ui-store";
@@ -15,8 +15,9 @@ import { useUI } from "@/lib/ui-store";
 /* PAGINA: NOTIFICACIONES - se calculan con los datos del usuario; no se guardan en la base. */
 
 export default function NotificacionesPage() {
-  const { nuevos, vistos, marcar } = useAvisos();
+  const { nuevos, vistos, marcar, fallo } = useAvisos();
   const { isLoading } = useTransacciones();
+  const refrescar = useRefrescar();
   const { sonido, setSonido } = useUI();
 
   function alternarSonido() {
@@ -26,10 +27,11 @@ export default function NotificacionesPage() {
   return (
     <div className="flex w-full max-w-3xl flex-col gap-4">
       <Encabezado
+        ancha
         titulo="Notificaciones"
-        detalle={nuevos.length ? `${nuevos.length} sin leer` : "Está al día"}
+        detalle={isLoading ? "Cargando…" : nuevos.length ? `${nuevos.length} sin leer` : fallo ? undefined : "Está al día"}
         accion={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 max-sm:*:flex-1">
             <Button variant="outline" className="h-11 px-4" aria-pressed={sonido} onClick={alternarSonido}>
               {sonido ? <Volume2 /> : <VolumeX />} Sonido {sonido ? "activado" : "apagado"}
             </Button>
@@ -41,9 +43,15 @@ export default function NotificacionesPage() {
           </div>
         }
       />
+      {fallo && (
+        <Card className="items-center gap-3 p-6 text-center">
+          <p role="alert" className="text-destructive">{mensajeError(fallo, "No se pudieron revisar sus avisos")}</p>
+          <Button className="h-11 px-5" onClick={() => void refrescar()}>Reintentar</Button>
+        </Card>
+      )}
       {isLoading ? (
         <Skeleton className="h-40 w-full rounded-xl" />
-      ) : nuevos.length + vistos.length === 0 ? (
+      ) : nuevos.length + vistos.length === 0 ? !fallo && (
         <Card className="entra items-center gap-3 p-10 text-center text-muted-foreground">
           <BellOff className="size-10" aria-hidden="true" />
           Sin avisos. Aquí verá sus pagos por vencer, su límite de gasto y sus metas.

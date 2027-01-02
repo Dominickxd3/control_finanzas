@@ -140,7 +140,7 @@ export default function BoletasPage() {
         titulo="Mis boletas"
         detalle="Sueldo, gratificación y CTS: cuánto le descuentan y cuánto recibe."
         accion={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 max-sm:*:flex-1">
             <Button variant="outline" className="h-11 px-5" onClick={() => setBorrador({})}><Pencil /> Escribir a mano</Button>
             <Button className="h-11 px-5" onClick={() => setSubir(true)}><FileUp /> Subir boleta</Button>
           </div>

@@ -1,5 +1,9 @@
 /* Moneda y fechas: viven en @cf/shared porque la API las usa en los correos. */
-export { formatDate, formatHora, formatMoney, parseDate, toDateInputValue } from "@cf/shared";
+import { formatMoney as conEspacio } from "@cf/shared";
+export { formatDate, formatHora, parseDate, toDateInputValue } from "@cf/shared";
+
+/** 1234.5 -> "S/ 1,234.50", sin que "S/" quede en otra linea que su monto */
+export const formatMoney = (v: number) => conEspacio(v).replace(" ", "\u00a0");
 
 const MENORES = new Set(["de", "del", "la", "las", "el", "los", "y", "en"]);
 /** "MALL AVENTURA SAN JUAN LIMA PE" -> "Mall Aventura San Juan". Solo cambia lo que el banco manda en mayusculas; las siglas y codigos quedan igual. */

@@ -36,7 +36,7 @@ export default function AccesosPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Encabezado titulo="Control de accesos" detalle={pendientes.length ? `${pendientes.length} solicitud${pendientes.length === 1 ? "" : "es"} por revisar` : "Sin solicitudes por revisar"}
+      <Encabezado titulo="Control de accesos" detalle={isLoading ? "Cargando…" : error ? undefined : pendientes.length ? `${pendientes.length} solicitud${pendientes.length === 1 ? "" : "es"} por revisar` : "Sin solicitudes por revisar"}
         accion={<Button className="h-11 px-5" disabled={!data} onClick={() => setFormulario("nueva")}><Plus /> Nueva persona</Button>} />
       <Segmentos etiqueta="Sección" className="sm:self-start" valor={vista} onChange={setElegida}
         opciones={[

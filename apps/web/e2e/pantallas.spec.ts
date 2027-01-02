@@ -1117,10 +1117,10 @@ test("transacciones: cuanto se gasto con cada tarjeta, y al tocarla solo lo suyo
   await expect.poll(sobra).toBeLessThan(2);
   await page.screenshot({ path: "test-results/pocas-tarjetas-1900.png" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(tarjetas.nth(0)).toContainText(/5520.*S\/ 450\.00.*75 %/);
-  await expect(tarjetas.nth(1)).toContainText(/0937.*S\/ 100\.00.*17 %/);
-  await expect(tarjetas.nth(2)).toContainText(/Sin tarjeta.*S\/ 50\.00.*8 %/);
-  await expect(gasto.getByRole("button", { name: /4821/ })).toContainText(/S\/ 0\.00.*0 %/);
+  await expect(tarjetas.nth(0)).toContainText(/5520.*S\/\s450\.00.*75 %/);
+  await expect(tarjetas.nth(1)).toContainText(/0937.*S\/\s100\.00.*17 %/);
+  await expect(tarjetas.nth(2)).toContainText(/Sin tarjeta.*S\/\s50\.00.*8 %/);
+  await expect(gasto.getByRole("button", { name: /4821/ })).toContainText(/S\/\s0\.00.*0 %/);
   await tarjetas.nth(0).click();
   await expect(page.getByText("2 movimientos")).toBeVisible();
   await expect(page.getByText("Internet")).toBeVisible();
@@ -1151,7 +1151,7 @@ test("gasto por tarjeta: con muchas se ven las de mas gasto y el resto al pedirl
   await page.goto("/transacciones");
   const gasto = page.getByRole("region", { name: "Gasto por tarjeta" });
   await expect(gasto.getByRole("listitem")).toHaveCount(5);
-  await expect(gasto.getByRole("listitem").first()).toContainText(/1012.*S\/ 90\.00/);
+  await expect(gasto.getByRole("listitem").first()).toContainText(/1012.*S\/\s90\.00/);
   await page.setViewportSize({ width: 320, height: 800 });
   await expect(gasto.getByRole("listitem")).toHaveCount(3);
   await gasto.getByRole("button", { name: "Ver todas (12)" }).click();
@@ -1302,7 +1302,7 @@ test("mis boletas: lee el PDF, guarda el mes y pasa al plan", async ({ page }) =
   await d.getByRole("button", { name: "Guardar" }).click();
   await expect(d).toBeHidden();
   expect(enviados).toEqual([{ Mes: "2026-02", Ingresos: 1700, Descuentos: [{ Nombre: "AFP aporte", Monto: 170 }, { Nombre: "AFP comisión", Monto: 27.35 }, { Nombre: "AFP seguro", Monto: 23.29 }] }]);
-  await expect(page.getByText(/S\/ 50\.64 menos que en enero/)).toBeVisible();
+  await expect(page.getByText(/S\/\s50\.64 menos que en enero/)).toBeVisible();
   for (const [ancho, alto] of [[320, 700], [1280, 800]]) {
     await page.setViewportSize({ width: ancho, height: alto });
     await page.waitForTimeout(400);
@@ -1636,6 +1636,39 @@ test("si faltan las columnas del plan, la app sigue funcionando", async ({ page 
   await page.goto("/perfil");
   await expect(page.getByText("No disponible por ahora. Intente más tarde.")).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+test("si el servidor falla al guardar, avisa y no se pierde lo escrito", async ({ page }) => {
+  await conSesion(page);
+  let falla = true;
+  await page.route("**/api/metas-ahorro", (r) => (r.request().method() === "POST" && falla ? r.fulfill({ status: 500, json: { message: "Internal server error" } }) : r.fallback()));
+  await page.goto("/ahorros");
+  await page.getByRole("button", { name: "Nueva meta" }).first().click();
+  const d = page.getByRole("dialog");
+  await d.getByLabel("Nombre").fill("Viaje");
+  await d.getByLabel(/Monto objetivo|Cuánto/).first().fill("900");
+  await d.locator("button[type=submit]").click();
+  await expect(page.getByText("El servidor tuvo un problema. Espere un momento e intente otra vez.")).toBeVisible();
+  await expect(d.getByLabel("Nombre")).toHaveValue("Viaje");
+  falla = false;
+  await d.locator("button[type=submit]").click();
+  await expect(d).toBeHidden();
+});
+
+test("si no se pueden leer los movimientos, no dice que esta al dia y se puede reintentar", async ({ page }) => {
+  await conSesion(page);
+  let falla = true;
+  for (const ruta of ["transacciones", "tarjetas"]) await page.route(`**/api/${ruta}`, (r) => (falla ? r.fulfill({ status: 500, json: { message: "Internal server error" } }) : r.fallback()));
+  await page.goto("/notificaciones");
+  const reintentar = page.getByRole("main").getByRole("button", { name: "Reintentar" });
+  await expect(reintentar).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("Está al día")).toHaveCount(0);
+  await page.goto("/reportes");
+  await expect(reintentar).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(/movimientos? en el periodo/)).toHaveCount(0);
+  falla = false;
+  await reintentar.click();
+  await expect(page.getByText(/movimientos? en el periodo/)).toBeVisible();
 });
 
 test("avisos por correo: se activan en Perfil y muestran los fallos", async ({ page }) => {

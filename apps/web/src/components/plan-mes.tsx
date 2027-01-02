@@ -29,7 +29,7 @@ export function PlanMes({ transacciones }: { transacciones: Transaccion[] }) {
           </Button>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3">
+      <div className="grid grid-cols-2 gap-2 md:gap-3 lg:grid-cols-3">
         <Parte indice={0} icono={ArrowUpRight} titulo="Ingresos" valor={ingresos} color="text-positivo"
           pct={plan?.Ingreso ? (ingresos / plan.Ingreso) * 100 : null} barra="meta-cumplida"
           nota={plan?.Ingreso ? `de ${formatMoney(plan.Ingreso)} que espera recibir` : "Recibido este mes"} />
@@ -58,7 +58,7 @@ export function ResumenPeriodo({ transacciones, titulo }: { transacciones: Trans
   return (
     <section aria-label="Resumen del periodo" className="flex flex-col gap-2">
       <h2 className="flex min-h-11 items-center text-sm font-semibold">{titulo}</h2>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3">
+      <div className="grid grid-cols-2 gap-2 md:gap-3 lg:grid-cols-3">
         <Parte indice={0} icono={ArrowUpRight} titulo="Ingresos" valor={ingresos} color="text-positivo" nota={ingresos ? "Recibido en el periodo" : "Sin ingresos registrados"} />
         <Parte indice={1} icono={ArrowDownRight} titulo="Gastos" valor={gastos} color="text-destructive" nota={gastos ? "Gastado en el periodo" : "Sin gastos registrados"} />
         <Parte indice={2} icono={WalletCards} titulo="Balance" valor={balance} color={balance < 0 ? "text-destructive" : ""}
@@ -72,11 +72,11 @@ function Parte({ indice, icono: Icono, titulo, valor, color, nota, pct, barra }:
   indice: number; icono: LucideIcon; titulo: string; valor: number; color: string; nota: ReactNode; pct?: number | null; barra?: string;
 }) {
   return (
-    <div className="entra flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card p-3 last:col-span-2 md:p-4 md:last:col-span-1" style={{ "--i": indice } as CSSProperties}>
+    <div className="entra flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card p-3 last:col-span-2 md:p-4 lg:last:col-span-1" style={{ "--i": indice } as CSSProperties}>
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-accent text-accent-foreground"><Icono className="size-4" aria-hidden="true" /></span>
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground max-[359px]:hidden"><Icono className="size-4" aria-hidden="true" /></span>
         {titulo}
-        {pct != null && <span className="ml-auto font-medium tabular-nums">{Math.round(pct)} %</span>}
+        {pct != null && <span className="ml-auto font-medium tabular-nums">{Math.round(pct)}{"\u00a0"}%</span>}
       </p>
       <p className={`truncate text-lg font-semibold tabular-nums lg:text-2xl ${color}`} title={formatMoney(valor)}>{formatMoney(valor)}</p>
       {pct != null && <Progress value={Math.min(pct, 100)} aria-label={titulo} className={`h-2 ${barra}`} />}

@@ -368,9 +368,9 @@ function Movimientos({ t, mes, cuantos = ULTIMOS }: { t: Tarjeta; mes: string | 
   const creditos = tarjetas?.filter((c) => c.Tipo === "C") ?? [];
   return (
     <Card role="region" aria-label={t.Tipo === "B" ? "Movimientos de la billetera" : "Movimientos de la tarjeta"} className="min-w-0 flex-1 gap-3 p-5 xl:p-6">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
         <h3 className="text-base font-semibold">{mes ? `Movimientos de ${nombreMes(parseDate(`${mes}-01`))}` : "Últimos movimientos"}</h3>
-        {gastos.length > 0 && <Link to="/transacciones" state={mes ? { clave: mes, medio: t.Id } : undefined} className="text-sm font-medium underline-offset-4 hover:underline">{mes ? (gastos.length === 1 ? "Ver en transacciones" : `Ver los ${gastos.length} en transacciones`) : "Ver transacciones"}</Link>}
+        {gastos.length > 0 && <Link to="/transacciones" state={mes ? { clave: mes, medio: t.Id } : undefined} className="inline-flex min-h-11 items-center text-sm font-medium underline-offset-4 hover:underline">{mes ? (gastos.length === 1 ? "Ver en transacciones" : `Ver los ${gastos.length} en transacciones`) : "Ver transacciones"}</Link>}
       </div>
       {lista.length === 0 ? (
         <p className="py-8 text-center text-muted-foreground">{mes ? (t.Tipo === "C" ? `Aún no tiene compras de ${nombreMes(parseDate(`${mes}-01`))} en la app. Si las hizo, importe su estado de cuenta.` : "No hay gastos registrados en ese mes.") : `Aún no registra gastos con esta ${t.Tipo === "B" ? "billetera" : "tarjeta"}. Importe su estado de cuenta para traerlos.`}</p>

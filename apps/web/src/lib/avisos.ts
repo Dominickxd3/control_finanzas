@@ -8,9 +8,9 @@ import { useUI } from "@/lib/ui-store";
 /** Avisos vigentes y cuales ya se leyeron (se recuerda en este navegador, por usuario). */
 export function useAvisos() {
   const usuario = useAuth((s) => s.user?.id);
-  const { data: transacciones } = useTransacciones();
+  const { data: transacciones, error: falloTx } = useTransacciones();
   const { data: metas } = useMetas();
-  const { data: tarjetas } = useTarjetas();
+  const { data: tarjetas, error: falloTarjetas } = useTarjetas();
   const { data: plan } = usePlanMensual();
   const { data: administracion } = useAdministracion();
   const leidos = useUI((s) => s.avisosLeidos);
@@ -34,6 +34,8 @@ export function useAvisos() {
   const nuevos = avisos.filter((a) => !leidos.includes(clave(a.id)));
   return {
     nuevos,
+    /** Sin movimientos o tarjetas no se sabe si hay pagos por vencer: no se dice que esta al dia */
+    fallo: (!transacciones && falloTx) || (!tarjetas && falloTarjetas) || null,
     vistos: avisos.filter((a) => leidos.includes(clave(a.id))),
     /** Claves nuevas que aun no hicieron sonar la campanilla */
     porSonar: nuevos.map((a) => clave(a.id)).filter((c) => !sonados.includes(c)),

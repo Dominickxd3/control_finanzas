@@ -205,7 +205,7 @@
   }
   /* Alto maximo de un dialogo centrado sin quedar bajo el notch ni la barra de gestos */
   .max-h-seguro {
-    max-height: calc(100dvh - 2 * max(env(safe-area-inset-top), env(safe-area-inset-bottom)));
+    max-height: calc(100dvh - 2 * max(0.5rem, env(safe-area-inset-top), env(safe-area-inset-bottom)));
   }
 
   /* Fondo general: blanco plano */

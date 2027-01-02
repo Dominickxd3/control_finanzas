@@ -83,7 +83,7 @@ export default function AhorrosPage() {
       <Encabezado
         titulo="Metas de ahorro"
         detalle={
-          metas.length === 0
+          loading ? "Cargando…" : error ? undefined : metas.length === 0
             ? "Sin metas por ahora"
             : `${metas.length} meta${metas.length === 1 ? "" : "s"} · ${cumplidas} cumplida${cumplidas === 1 ? "" : "s"}`
         }
@@ -102,9 +102,9 @@ export default function AhorrosPage() {
           ))}
         </div>
       ) : error ? (
-        <Card className="p-6 text-center">
-          <p className="text-sm text-destructive">{error}</p>
-          <Button onClick={() => void cargar()} className="mt-4 h-11 px-5">
+        <Card className="items-center gap-3 p-6 text-center">
+          <p role="alert" className="text-destructive">{error}</p>
+          <Button onClick={() => void cargar()} className="h-11 px-5">
             Reintentar
           </Button>
         </Card>
@@ -120,13 +120,13 @@ export default function AhorrosPage() {
         </Card>
       ) : (
         <>
-          <section aria-label="Total ahorrado" className="entra flex items-center gap-4 rounded-xl border border-border bg-card p-5">
+          <section aria-label="Total ahorrado" className="entra flex items-center gap-4 rounded-xl border border-border bg-card p-5 max-[359px]:gap-3 max-[359px]:p-4">
             <span aria-hidden="true" className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-positivo/12 text-positivo">
               <PiggyBank className="size-7" />
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-sm text-muted-foreground">Total ahorrado</p>
-              <p className="truncate text-2xl font-semibold tabular-nums md:text-3xl">{formatMoney(ahorrado)}</p>
+              <p className="truncate text-2xl font-semibold tabular-nums max-[359px]:text-xl md:text-3xl">{formatMoney(ahorrado)}</p>
               <p className="text-sm text-muted-foreground tabular-nums">
                 {falta > 0 ? `Faltan ${formatMoney(falta)} para sus metas` : "Cumplió todas sus metas"}
                 {falta > 0 && segunPlan > 0 && ` · su plan le deja ${formatMoney(segunPlan)} al mes`}

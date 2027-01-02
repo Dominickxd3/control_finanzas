@@ -13,7 +13,7 @@ type CampanaProps = { className?: string; lado: "top" | "right" | "bottom"; sepa
 
 /** Campana con su panel: muestra los avisos ahi mismo, sin salir de la pantalla. Al cerrarlo quedan leidos. */
 export function Campana({ className = "", lado, separacion = 10 }: CampanaProps) {
-  const { nuevos, vistos, marcar } = useAvisos();
+  const { nuevos, vistos, marcar, fallo } = useAvisos();
   const { sonido, setSonido } = useUI();
   const [abierto, setAbierto] = useState(false);
   const n = nuevos.length;
@@ -55,7 +55,7 @@ export function Campana({ className = "", lado, separacion = 10 }: CampanaProps)
         >
           <header className="flex shrink-0 items-center gap-2.5 border-b border-border py-1.5 pr-2 pl-4">
             <strong className="text-sm font-semibold">Notificaciones</strong>
-            <span className="flex-1 text-xs text-muted-foreground">{n ? `${n} sin leer` : "Está al día"}</span>
+            <span className="flex-1 text-xs text-muted-foreground">{n ? `${n} sin leer` : fallo ? "Sin revisar" : "Está al día"}</span>
             <button
               type="button"
               aria-label={sonido ? "Silenciar los avisos" : "Activar el sonido"}
@@ -68,7 +68,7 @@ export function Campana({ className = "", lado, separacion = 10 }: CampanaProps)
           </header>
           {n + vistos.length === 0 ? (
             <p className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">
-              <BellOff className="size-7" aria-hidden="true" /> Aquí verá sus pagos por vencer, su límite de gasto y sus metas.
+              <BellOff className="size-7" aria-hidden="true" /> {fallo ? "No se pudieron revisar sus avisos. Intente más tarde." : "Aquí verá sus pagos por vencer, su límite de gasto y sus metas."}
             </p>
           ) : (
             <ul className="max-h-[min(440px,60dvh)] divide-y divide-border overflow-y-auto">

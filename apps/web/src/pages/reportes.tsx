@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/lib/auth";
 import { colorTarjeta, nombreTarjeta } from "@/lib/bancos";
-import { mensajeError, useTarjetas, useTransacciones } from "@/lib/data";
+import { mensajeError, useRefrescar, useTarjetas, useTransacciones } from "@/lib/data";
 import { useFiltroMes } from "@/lib/filtro-mes";
 import { exportarExcel, exportarPdf } from "@/lib/exportar";
 import { formatDate, formatMoney, toDateInputValue } from "@/lib/format";
@@ -36,6 +36,7 @@ function limites(clave: string): [string, string] {
 export default function ReportesPage() {
   const nombre = useAuth((s) => s.user?.nombre) ?? "";
   const { data: transacciones, error, isLoading } = useTransacciones();
+  const refrescar = useRefrescar();
   const { data: tarjetas } = useTarjetas();
   const filtro = useFiltroMes(transacciones ?? []);
   /** null: el mes o el anio del filtro */
@@ -96,7 +97,7 @@ export default function ReportesPage() {
     <div className="flex flex-col gap-4">
       <Encabezado
         titulo="Reportes"
-        detalle={isLoading ? "Cargando…" : `${reporte.filas.length} movimiento${reporte.filas.length === 1 ? "" : "s"} en el periodo`}
+        detalle={isLoading ? "Cargando…" : error ? undefined : `${reporte.filas.length} movimiento${reporte.filas.length === 1 ? "" : "s"} en el periodo`}
         accion={
           <div data-guia="exportar" className="flex gap-2 max-sm:[&>button]:flex-1">
             <Button variant="outline" className="h-11 px-5" disabled={vacio || !!exportando} onClick={() => void exportar("excel")}>
@@ -131,7 +132,10 @@ export default function ReportesPage() {
       )}
 
       {isLoading ? <Skeleton className="h-64 w-full rounded-xl" /> : error ? (
-        <Card className="p-6 text-center text-destructive">{mensajeError(error, "Error al cargar los movimientos")}</Card>
+        <Card className="items-center gap-3 p-6 text-center">
+          <p role="alert" className="text-destructive">{mensajeError(error, "Error al cargar los movimientos")}</p>
+          <Button className="h-11 px-5" onClick={() => void refrescar("transacciones")}>Reintentar</Button>
+        </Card>
       ) : vacio ? (
         <Card className="items-center p-10 text-center text-muted-foreground">No hay movimientos en estas fechas. Pruebe con otro periodo.</Card>
       ) : (

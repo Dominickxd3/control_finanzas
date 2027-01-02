@@ -130,11 +130,11 @@ test("importar Yape: lo recibido sale como ingreso y se puede cambiar a devoluci
   };
   await abrir();
   await expect(dialogo.getByText("en 3 de 3")).toBeVisible(); // sin tocar nada, todo queda listo
-  await expect(dialogo.getByText(/Gastos S\/ 60\.00.*Ingresos S\/ 540\.00/)).toBeVisible();
+  await expect(dialogo.getByText(/Gastos S\/\s60\.00.*Ingresos S\/\s540\.00/)).toBeVisible();
   await dialogo.getByRole("button", { name: "Ver solo lo recibido" }).click();
   await expect(dialogo.getByRole("listitem")).toHaveCount(2);
   await dialogo.getByLabel("Categoría de TE PAGO ANA RUI").selectOption({ label: "Me devolvieron" });
-  await expect(dialogo.getByText(/Ingresos S\/ 500\.00.*Le devolvieron S\/ 40\.00/)).toBeVisible();
+  await expect(dialogo.getByText(/Ingresos S\/\s500\.00.*Le devolvieron S\/\s40\.00/)).toBeVisible();
   await dialogo.getByRole("button", { name: "Ver todo" }).click();
   for (const ancho of [1280, 320]) {
     await page.setViewportSize({ width: ancho, height: 800 });
@@ -169,10 +169,10 @@ test("importar Yape: lo recibido sale como ingreso y se puede cambiar a devoluci
   await abrir();
   await expect(dialogo.getByText("en 0 de 3")).toBeVisible();
   await page.goto("/transacciones");
-  await expect(page.getByRole("region", { name: "Este mes" }).or(page.getByRole("region", { name: "Plan del mes" }))).toContainText(/Ingresos.*S\/ 500\.00.*Gastos.*S\/ 20\.00/);
+  await expect(page.getByRole("region", { name: "Este mes" }).or(page.getByRole("region", { name: "Plan del mes" }))).toContainText(/Ingresos.*S\/\s500\.00.*Gastos.*S\/\s20\.00/);
   const devuelto = page.getByRole("row").filter({ hasText: "ANA RUI" });
   await expect(devuelto).toContainText("1:10 p. m.");
-  await expect(devuelto).toContainText(/Devolución.*\+S\/ 40\.00/);
+  await expect(devuelto).toContainText(/Devolución.*\+S\/\s40\.00/);
   await page.screenshot({ path: "test-results/devolucion-lista.png" });
   await devuelto.getByRole("button", { name: /Editar/ }).click();
   await expect(dialogo.getByLabel("Monto")).toHaveValue("40");

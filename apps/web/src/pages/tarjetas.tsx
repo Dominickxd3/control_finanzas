@@ -186,7 +186,7 @@ export default function TarjetasPage() {
     <div className="flex flex-col gap-4">
       <Encabezado ancha titulo="Mis tarjetas y billeteras" detalle="Solo los últimos 4 dígitos. Nunca escriba el número completo, el CVV ni la clave."
         accion={
-          <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
+          <div className="grid shrink-0 grid-cols-2 gap-2 max-[359px]:[&_svg]:hidden sm:flex">
             <Button variant="outline" className="h-11 px-3 sm:px-5" disabled={!consulta.data} onClick={() => setBilletera("nueva")}><WalletCards /> Agregar billetera</Button>
             <Button className="h-11 px-3 sm:px-5" onClick={() => agregar()}><Plus /> Agregar tarjeta</Button>
           </div>

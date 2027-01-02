@@ -24,7 +24,7 @@ export function FilaAviso({ aviso: a, leida, onAbrir }: { aviso: Aviso; leida?: 
       </span>
       <span className="min-w-0 flex-1">
         <span className={cn("block text-sm", leida ? "font-medium" : "font-semibold")}>{a.titulo}</span>
-        <span className="block text-sm break-words whitespace-pre-line text-muted-foreground">{a.detalle}</span>
+        <span className="block text-sm break-words whitespace-pre-line text-muted-foreground">{a.detalle.replaceAll("S/ ", "S/\u00a0")}</span>
       </span>
       {!leida && <span className="size-2 shrink-0 rounded-full bg-[#b91c1c]" aria-hidden="true" />}
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
