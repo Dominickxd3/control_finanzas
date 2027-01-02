@@ -13,6 +13,14 @@ import { queryClient } from "@/lib/query";
 
 registerSW({ immediate: true });
 vigilarErrores();
+// Se publico una version nueva con la pagina abierta: sus partes viejas ya no existen y se vuelve a cargar, una vez
+window.addEventListener("vite:preloadError", (e) => {
+  const antes = Number(sessionStorage.getItem("cf_recarga") ?? 0);
+  if (Date.now() - antes < 60_000) return;
+  e.preventDefault();
+  sessionStorage.setItem("cf_recarga", String(Date.now()));
+  location.reload();
+});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

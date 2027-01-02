@@ -8,6 +8,7 @@ import { Estado } from "@/components/comun";
 import { enlaceGoogle, Fuentes, GuiaBuzon } from "@/components/guia-buzon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { soporte } from "@/lib/soporte-activo";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { mensajeError, useBuzon, usePerfil, useRefrescar, useTarjetas } from "@/lib/data";
@@ -67,7 +68,7 @@ export function BuzonCard() {
             </p>
           </div>
         </div>
-        {data?.Disponible ? (
+        {data?.Disponible && soporte ? <Estado tono="neutro">{leidos.length ? "Vinculado" : "Sin vincular"}</Estado> : data?.Disponible ? (
           <div className="flex grow gap-2 *:flex-1">
             {leidos.length > 0 && (
               <Button variant="outline" className="h-11 px-5" disabled={leyendo} onClick={() => void leer()}>
@@ -80,7 +81,7 @@ export function BuzonCard() {
       </div>
 
       {leidos.length > 0 && <Fuentes movimientos={leidos} />}
-      {enlace && (
+      {enlace && !soporte && (
         <Pendiente texto="Gmail pide confirmar el reenvío. Hágalo solo si usted lo pidió.">
           <Button asChild className="h-11 px-5"><a href={enlace} target="_blank" rel="noreferrer">Confirmar en Google</a></Button>
         </Pendiente>

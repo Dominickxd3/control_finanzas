@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { BotonGoogle } from "@/components/auth/google";
 import { Acceso, Campo, CampoClave } from "@/components/auth/acceso";
 import { useAuth } from "@/lib/auth";
+import { cerradaPorInactividad } from "@/lib/inactividad";
 
 /* ============================================================================
    PAGINA: LOGIN (/login)
@@ -16,7 +17,8 @@ import { useAuth } from "@/lib/auth";
 
 export default function LoginPage() {
   const { login, loginGoogle } = useAuth();
-  const aviso = (useLocation().state as { aviso?: string } | null)?.aviso;
+  const aviso = (useLocation().state as { aviso?: string } | null)?.aviso
+    ?? (cerradaPorInactividad() ? "Cerramos su sesión por 5 minutos sin uso. Al ingresar sigue donde se quedó." : undefined);
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");

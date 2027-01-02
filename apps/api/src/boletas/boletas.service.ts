@@ -5,6 +5,7 @@ import { pagoFinal, sueldoNeto, textoIngreso, type BoletaInput, type Descuento, 
 import { Categoria } from '../categorias/entities/categoria.entity';
 import { exigirScript, faltaColumna } from '../common/columna';
 import { diaLocal } from '../common/fecha';
+import { Turnos } from '../common/turno';
 import { Transaccion } from '../transacciones/entities/transaccion.entity';
 import { Boleta, BoletaExtra } from './entities/boleta.entity';
 
@@ -22,6 +23,9 @@ const claveDe = (UsuarioId: number, Mes: string, Tipo: TipoBoleta) => (Tipo === 
 /** Todas las consultas filtran por UsuarioId (aislamiento por usuario). */
 @Injectable()
 export class BoletasService {
+  /** La misma boleta guardada desde dos ventanas creaba su ingreso dos veces */
+  private readonly turnos = new Turnos();
+
   constructor(@InjectRepository(Boleta) private readonly repository: Repository<Boleta>) {}
 
   async listar(UsuarioId: number) {
@@ -71,7 +75,11 @@ export class BoletasService {
    * ingreso en la categoria de su tipo (uno solo, que se corrige junto con la boleta); sin ella, se retira.
    * Cada adelanto con Fecha es otro ingreso, aparte, que se reconoce por su descripcion.
    */
-  async guardar(UsuarioId: number, { Tipo = 'M', Mes, Ingresos, Descuentos, FechaIngreso }: BoletaInput): Promise<{ mensaje: string; pendiente?: boolean }> {
+  guardar(UsuarioId: number, dto: BoletaInput): Promise<{ mensaje: string; pendiente?: boolean }> {
+    return this.turnos.hacer(String(UsuarioId), () => this.guardarUna(UsuarioId, dto));
+  }
+
+  private async guardarUna(UsuarioId: number, { Tipo = 'M', Mes, Ingresos, Descuentos, FechaIngreso }: BoletaInput): Promise<{ mensaje: string; pendiente?: boolean }> {
     const clave = claveDe(UsuarioId, Mes, Tipo);
     const Tabla = tabla(Tipo);
     const datos = { Ingresos, Descuentos: JSON.stringify(Descuentos.map(({ Fecha: _, ...d }) => d)) };
@@ -120,7 +128,11 @@ export class BoletasService {
   }
 
   /** Quita la boleta y los ingresos que ella creo. */
-  async eliminar(UsuarioId: number, Mes: string, Tipo: TipoBoleta = 'M'): Promise<{ mensaje: string }> {
+  eliminar(UsuarioId: number, Mes: string, Tipo: TipoBoleta = 'M'): Promise<{ mensaje: string }> {
+    return this.turnos.hacer(String(UsuarioId), () => this.eliminarUna(UsuarioId, Mes, Tipo));
+  }
+
+  private async eliminarUna(UsuarioId: number, Mes: string, Tipo: TipoBoleta): Promise<{ mensaje: string }> {
     const { ingreso, adelantos } = await this.anteriorDe(UsuarioId, Mes, Tipo);
     await this.repository.manager.transaction(async (m) => {
       const { affected } = await m.delete(tabla(Tipo), claveDe(UsuarioId, Mes, Tipo));

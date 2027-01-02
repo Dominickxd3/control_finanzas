@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { mensajeError, useCorreoAvisos, useRefrescar } from "@/lib/data";
+import { soporte } from "@/lib/soporte-activo";
 import type { CorreoAvisos } from "@/lib/types";
 
 /** Interruptor de los avisos por correo. Al activarlo, la API manda un correo de prueba. */
@@ -46,7 +47,7 @@ export function CorreoAvisosCard() {
           </p>
         </div>
       </div>
-      {porConfigurar && !activo ? <Estado tono="neutro">No disponible</Estado> : <button
+      {porConfigurar && !activo ? <Estado tono="neutro">No disponible</Estado> : soporte ? data && <Estado tono="neutro">{activo ? "Activado" : "Apagado"}</Estado> : <button
         type="button"
         role="switch"
         aria-checked={activo}

@@ -8,6 +8,7 @@ import { billeteraYape, coincidencias, conOtroMedio, cuotaDeCompra, esOtroEnvio,
 import { CategoriasService } from '../categorias/categorias.service';
 import { exigirScript, faltaColumna, faltaScript, NO_DISPONIBLE } from '../common/columna';
 import { diaLocal } from '../common/fecha';
+import { Turnos } from '../common/turno';
 import { EventsService } from '../events/events.service';
 import { TarjetasService } from '../tarjetas/tarjetas.service';
 import { Transaccion } from '../transacciones/entities/transaccion.entity';
@@ -51,6 +52,7 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
   private readonly vistos = new Set<string>();
   /** Por usuario: lo que se muestra pero no hace falta guardar. Se vuelve a armar al releer el buzon */
   private readonly propios = new Map<number, Propio>();
+  private readonly turnos = new Turnos();
   private enCurso: Promise<void> | null = null;
   private otraVez = false;
   /** Horas leidas que aun no se guardan, por correo. Esperan si falta 018_hora.sql */
@@ -122,7 +124,11 @@ export class BuzonService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   /** Si ya hay uno igual, anotado o avisado por el banco, no lo repite: lo dice, y solo con `Otro` se anota. Vale para la web y el bot. */
-  async anotarPago(UsuarioId: number, { TarjetaId, CuentaId, Fecha, Monto, Otro }: PagoTarjetaInput): Promise<{ mensaje: string; Id?: number; Repetido?: { Fecha: string; DelBanco: boolean } }> {
+  anotarPago(UsuarioId: number, dto: PagoTarjetaInput): Promise<{ mensaje: string; Id?: number; Repetido?: { Fecha: string; DelBanco: boolean } }> {
+    return this.turnos.hacer(String(UsuarioId), () => this.anotarUno(UsuarioId, dto));
+  }
+
+  private async anotarUno(UsuarioId: number, { TarjetaId, CuentaId, Fecha, Monto, Otro }: PagoTarjetaInput): Promise<{ mensaje: string; Id?: number; Repetido?: { Fecha: string; DelBanco: boolean } }> {
     const suyas = await this.tarjetas.listar(UsuarioId);
     if (!suyas.some((t) => t.Id === TarjetaId && t.Tipo === 'C')) throw new NotFoundException('Tarjeta no encontrada');
     if (CuentaId && !suyas.some((t) => t.Id === CuentaId && t.Tipo === 'D')) throw new NotFoundException('Cuenta no encontrada');

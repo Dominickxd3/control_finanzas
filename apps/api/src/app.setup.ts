@@ -6,7 +6,7 @@ const INGRESO = /^\/api\/auth\/(?:login|google|registro|clave)$/;
 /** Hacen mucho trabajo en cada llamada: leen el correo, envian mensajes o guardan cientos de filas */
 const PESADAS = /^\/api\/(?:buzon\/leer|telegram\/enlace|correo-avisos|transacciones\/(?:importar|retirar|mover|clasificar|horas))$/;
 
-/** Que puede cargar la pagina. Lo de Google es solo su boton de ingreso; los estilos en linea los usan los graficos y ventanas. */
+/** Que puede cargar la pagina. Lo de Google es solo su boton de ingreso y YouTube, los videos de ayuda; los estilos en linea los usan los graficos y ventanas. */
 const CSP = [
   "default-src 'self'",
   "script-src 'self' https://accounts.google.com/gsi/client",
@@ -14,7 +14,7 @@ const CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "connect-src 'self' https://accounts.google.com/gsi/",
-  'frame-src https://accounts.google.com/gsi/',
+  'frame-src https://accounts.google.com/gsi/ https://www.youtube-nocookie.com/embed/',
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",

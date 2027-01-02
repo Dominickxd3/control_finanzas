@@ -16,7 +16,8 @@ async function bootstrap() {
 
   const port = app.get(ConfigService).get<number>('API_PORT', 3001);
   // Publicada solo atiende a IIS, que esta en el mismo equipo: nadie llega a la API sin pasar por el
-  await app.listen(port, process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0');
+  // backlog: las que llegan juntas esperan su turno en vez de ser rechazadas (Windows solo amplia la fila con el maximo)
+  await app.listen({ port, host: process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0', backlog: 2_147_483_647 });
   new Logger('Bootstrap').log(`API ControlFinanzas escuchando en http://localhost:${port}/api`);
 }
 

@@ -7,6 +7,7 @@ import { Registro } from "@/components/accesos/configuracion";
 import { cuando, equipo } from "@/components/accesos/piezas";
 import { Estado } from "@/components/comun";
 import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
+import { VideosAyuda } from "@/components/videos";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,6 +17,7 @@ import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { confirmar } from "@/lib/confirmar";
 import { mensajeError, usePerfil, useRefrescar, useSesiones, useSoporte, useTarjetas } from "@/lib/data";
+import { soporte } from "@/lib/soporte-activo";
 import { verRecorrido } from "@/lib/recorrido";
 import { sonar } from "@/lib/sonido";
 import type { Sesion } from "@/lib/types";
@@ -174,14 +176,15 @@ export function SeguridadCard({ email }: { email: string }) {
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="font-medium">Contraseña</p>
-          {conGoogle && <p className="text-sm text-muted-foreground">Entró con Google: no la necesita para ingresar.</p>}
+          {soporte ? <p className="text-sm text-muted-foreground">Solo la cambia esa persona.</p> : conGoogle && <p className="text-sm text-muted-foreground">Entra con Google: su contraseña es la de Google.</p>}
         </div>
-        <CambiarClave email={email} />
+        {/* Mientras no se sepa como entro, el boton no aparece para no quitarlo despues */}
+        {!soporte && sesiones && !conGoogle && <CambiarClave email={email} />}
       </div>
       <div className="border-t border-border pt-4">
         <div className="flex min-h-11 items-center justify-between gap-3">
           <h3 className="font-medium">Dónde está abierta su cuenta</h3>
-          {otras.length > 1 && <Button variant="outline" className="h-11 shrink-0 px-4" disabled={cerrando} onClick={() => void cerrar()}>Cerrar las demás</Button>}
+          {!soporte && otras.length > 1 && <Button variant="outline" className="h-11 shrink-0 px-4" disabled={cerrando} onClick={() => void cerrar()}>Cerrar las demás</Button>}
         </div>
         {isError ? <p className="text-sm text-muted-foreground">No se pudo consultar.</p> : (
           <ul className="divide-y divide-border">
@@ -195,7 +198,7 @@ export function SeguridadCard({ email }: { email: string }) {
                     <p className="text-sm text-muted-foreground tabular-nums">{cuando(s.Fecha)}</p>
                   </div>
                   {s.Actual ? <Estado tono="neutro">Este equipo</Estado>
-                    : <Button variant="outline" className="h-11 shrink-0 px-4" disabled={cerrando} aria-label={`Cerrar ${equipo(s.Navegador)}, ${cuando(s.Fecha)}`} onClick={() => void cerrar(s)}>Cerrar</Button>}
+                    : !soporte && <Button variant="outline" className="h-11 shrink-0 px-4" disabled={cerrando} aria-label={`Cerrar ${equipo(s.Navegador)}, ${cuando(s.Fecha)}`} onClick={() => void cerrar(s)}>Cerrar</Button>}
                 </li>
               );
             })}
@@ -242,6 +245,7 @@ export function PreferenciasCard() {
           <span>Recorrido por la app</span>
           <Button variant="outline" className="h-11 shrink-0 px-5" aria-label="Ver recorrido por la app" onClick={verRecorrido}>Ver</Button>
         </div>
+        <VideosAyuda />
       </div>
     </Card>
   );

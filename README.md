@@ -42,8 +42,10 @@ administrador: la cuenta mas antigua o la del correo que se escriba en `@Correo`
 - El administrador bloquea personas, les quita modulos, ve los ingresos (fecha, equipo, IP y ubicacion) y cierra sesiones.
 - La ubicacion la entrega el navegador solo si la persona acepta, y unicamente en `localhost` o con `https`.
 - En cada persona se ve su configuracion (conexiones y medios de pago con sus 4 ultimos digitos), nunca sus montos ni claves.
-- "Ver su cuenta" abre la cuenta de otra persona solo si ella lo permitio en Mi perfil: solo lectura, 30 minutos como maximo, y queda
-  anotado quien entro y cuando. La API rechaza cualquier cambio con esa sesion.
+- "Entrar a su cuenta" abre la cuenta de otra persona para registrar, editar y eliminar por ella. Queda anotado quien entro, cuando y que cambio.
+  La API rechaza con esa sesion cambiar su contrasena, sus conexiones y los permisos.
+- A los 5 minutos sin uso se cierra la sesion, tambien con la pagina cerrada o el celular bloqueado (el servidor, a los 7 sin señales).
+- "Video de ayuda" publica un video de YouTube: a cada persona le llega como notificacion y debe verlo para continuar (027_videos_ayuda.sql).
 
 ## Ingreso con Google (opcional)
 
@@ -119,6 +121,7 @@ Cada adjunto debe conservar la comprobacion (DKIM) de cuando llego del banco, y 
 
 Un solo bot sirve a todos los usuarios; cada chat solo ve y registra lo de su cuenta.
 
+0. En su equipo el bot queda apagado. Para probarlo ahí ponga `TELEGRAM_LOCAL=si` en `.env` y detenga antes el servicio del servidor (Telegram solo admite uno encendido): atiende únicamente al administrador y a los demás les dice que está en mantenimiento, sin anotar nada.
 1. Cree el bot con @BotFather y ponga su llave en `.env`: `TELEGRAM_BOT_TOKEN=`. No la comparta ni la suba al repositorio.
 2. Ejecute `database/019_telegram.sql` y reinicie la app.
 3. Cada usuario entra a Mi perfil, Conexiones, Telegram, Conectar. Se hace una sola vez: el chat queda conectado. Solo el enlace vence, a los 10 minutos si no se abre.

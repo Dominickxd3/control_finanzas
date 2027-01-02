@@ -5,7 +5,7 @@
    Son propuestas: la persona siempre puede corregirlas antes de guardar. */
 import { z } from "zod";
 
-import { IMPORTE, importes, MES, numeroMes, plano, type Linea, type Motivo } from "./documentos.js";
+import { conPunto, IMPORTE, importes, MES, numeroMes, plano, type Linea, type Motivo } from "./documentos.js";
 import { parseDate, toDateInputValue } from "./formato.js";
 import { claveMes, pagoFinal, type Descuento } from "./neto.js";
 
@@ -25,7 +25,7 @@ const DESCUENTOS: Concepto[] = [
   { busca: /COMISION (?:AFP|PORCENTUAL|SOBRE|FLUJO|MIXTA|VARIABLE|%)[A-Z% ]*|AFP (?:- )?COMISION/, nombre: "AFP comisión" },
   { busca: /PRIMA (?:DE )?SEGURO(?: AFP)?|SEGURO (?:DE )?INVALIDEZ|AFP (?:- )?(?:PRIMA|SEGURO)|SEGURO AFP/, nombre: "AFP seguro" },
   { busca: /\bAFP\b(?! (?:INTEGRA|PRIMA|PROFUTURO|HABITAT)\b)/, nombre: "AFP" },
-  { busca: /\bONP\b|\bSNP\b|D\.? ?L\.? ?19990/, nombre: "ONP" },
+  { busca: /\bONP\b|\bSNP\b|SISTEMA NACIONAL DE PENSIONES|D\.? ?L\.? ?19990/, nombre: "ONP" },
   { busca: /(?:RENTA|IMP(?:UESTO)?\.?)[A-Z. ]*(?:QUINTA|5TA|5A|5°)[A-Z. ]*|RENTA (?:DE )?(?:QUINTA|5TA)|(?:QUINTA|5TA\.?) CAT[A-Z.]*/, nombre: "Renta de quinta" },
   { busca: /PRESTAMOS?/, nombre: "Préstamo" },
   { busca: /(?:ADELANTO|ANTICIPO)S?[A-Z. ]{0,20}VACACION(?:ES)?|VACACION(?:ES)? (?:ADELANTAD|ANTICIPAD|YA PAGAD)AS/, nombre: VACACIONES, adelanto: true },
@@ -75,7 +75,7 @@ const TOTALES: [RegExp, "ingresos" | "descuentos" | "aportes" | "neto"][] = [
   [/TOTAL (?:DE )?(?:INGRESOS|REMUNERACION(?:ES)?|HABERES|PAGOS)|TOTAL BRUTO/, "ingresos"],
   [/TOTAL (?:DE )?(?:DESCUENTOS?|DE?SCTOS?\b|DCTOS?\b|DEDUCCIONES|RETENCIONES|EGRESOS)\.?/, "descuentos"],
   [/TOTAL (?:DE )?(?:APORTES|APORTACIONES|CONTRIBUCIONES)(?: (?:DEL? )?(?:EMPLEADOR|EMPRESA|TRABAJADOR))?/, "aportes"],
-  [/(?:TOTAL )?NETO(?: (?:A |POR )?(?:PAGAR|RECIBIR|DEPOSITAR|COBRAR|PAGADO))?|TOTAL A (?:PAGAR|RECIBIR|DEPOSITAR)|(?:MONTO|IMPORTE|TOTAL) (?:A )?DEPOSITA(?:R|DO)/, "neto"],
+  [/(?:TOTAL )?(?:NETO|LIQUIDO)(?: (?:A |POR )?(?:PAGAR|RECIBIR|PERCIBIR|DEPOSITAR|COBRAR|PAGADO))?|TOTAL (?:CTS )?A (?:PAGAR|RECIBIR|DEPOSITAR)|(?:MONTO|IMPORTE|TOTAL) (?:A )?DEPOSITA(?:R|DO)/, "neto"],
 ];
 
 type Lado = "ingresos" | "descuentos" | "empresa";
@@ -149,14 +149,16 @@ function ladoDe({ lados, unConcepto }: Columnas, p: Parte): Lado {
 }
 
 const limpio = (nombre: string) => {
-  const s = nombre.replace(/(?:^|\s)[\d.,:%°()/-]+(?=\s|$)/g, " ").replace(/[\s:*]+/g, " ").trim().toLowerCase();
-  return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 40);
+  const s = nombre.replace(/\s*[–-]\s*ley\b.*$|\(.*$/i, "").replace(/(?:^|\s)[\d.,:%°()/-]+(?=\s|$)/g, " ").replace(/[\s:*]+/g, " ").trim().toLowerCase();
+  if (s.length < 4 && /\d-\d/.test(nombre)) return nombre.replace(/^\s*\d{2,4}\s+/, "").trim().slice(0, 40); // "D.U 037-94": el numero es el nombre
+  const corto = s.length > 40 ? s.slice(0, 41).replace(/\s\S*$/, "").replace(/ (?:y|de|del|la|por|con)$/, "").slice(0, 40) : s;
+  return corto.charAt(0).toUpperCase() + corto.slice(1);
 };
 
 type Fila = { lado: Lado; Nombre: string; Monto: number; Adelanto?: true };
 type Lectura = { filas: Fila[]; /** Importes con nombre que no se sabe de que lado van */ sueltos: { Nombre: string; Monto: number }[] };
 
-function leerFilas(origen: Linea[], plantilla: Plantilla | undefined, porPosicion: boolean): Lectura {
+function leerFilas(origen: Linea[], plantilla: Plantilla | undefined, porPosicion: boolean, /** Dos conceptos por linea dentro de cada seccion, como en las boletas del Estado */ dobles = false): Lectura {
   const propios: Concepto[] = (plantilla?.Conceptos ?? []).map((c) => ({ busca: textual(c.Busca), nombre: c.Nombre, adelanto: c.Adelanto }));
   const filas: Fila[] = [];
   const sueltos: Lectura["sueltos"] = [];
@@ -198,7 +200,8 @@ function leerFilas(origen: Linea[], plantilla: Plantilla | undefined, porPosicio
       // El ultimo importe de la linea es el del concepto
       const v = partes(l);
       const nombre = v.map((p) => p.nombre).join(" ").trim();
-      if (v.length && nombre) anotar(seccion, nombre, v.at(-1)!.monto);
+      if (dobles && v.length > 1 && v.every((p) => p.nombre)) for (const p of v) anotar(seccion, p.nombre, p.monto);
+      else if (v.length && nombre) anotar(seccion, nombre, v.at(-1)!.monto);
       continue;
     }
     // Sin columnas ni secciones: por el nombre de cada concepto
@@ -283,7 +286,21 @@ function mesBoleta(lineas: string[], hoy: Date): string | null {
     const clave = t ? `${t[2]}-${String(numeroMes(t[1])).padStart(2, "0")}` : n ? `${n[2]}-${n[1].padStart(2, "0")}` : null;
     return clave && clave <= actual ? clave : null;
   };
-  for (const l of lineas) if (/PERIODO|\bMES\b|BOLETA|PLANILLA/.test(l) && buscar(l)) return buscar(l);
+  const titulo = (l: string) => /PERIODO|\bMES\b|BOLETA|PLANILLA/.test(l);
+  for (const l of lineas) if (titulo(l) && buscar(l)) return buscar(l);
+  // "Del 01/11/2026 al 30/11/2026" o "Nov-26"
+  for (const l of lineas) {
+    const d = /\d{1,2}[/.-]\d{1,2}[/.-]20\d{2} ?(?:AL?|HASTA(?: EL)?|-) ?\d{1,2}[/.-](\d{1,2})[/.-](20\d{2})/.exec(l);
+    const c = d ? null : titulo(l) ? new RegExp(`(?<![A-Z])(${MES})[/.' -]+(\\d{2})(?![\\d/.,])`).exec(l) : null;
+    const clave = d ? `${d[2]}-${d[1].padStart(2, "0")}` : c ? `20${c[2]}-${String(numeroMes(c[1])).padStart(2, "0")}` : null;
+    if (clave && clave <= actual) return clave;
+  }
+  // "Mes: Noviembre   Año: 2026"
+  for (const l of lineas) {
+    const s = new RegExp(`\\bMES[ :]+(${MES})(?![A-Z]).*\\bA(?:N|NI)O[ :]+(20\\d{2})`).exec(l);
+    const clave = s && `${s[2]}-${String(numeroMes(s[1])).padStart(2, "0")}`;
+    if (clave && clave <= actual) return clave;
+  }
   for (const l of lineas) if (buscar(l)) return buscar(l);
   return null;
 }
@@ -329,7 +346,17 @@ function mesExtra(lineas: string[], tipo: TipoBoleta, hoy: Date): string | null 
   return tipo === "C" && siguiente <= actual ? siguiente : fin;
 }
 
-export function leerBoleta(origen: Linea[], hoy = new Date(), plantillas = PLANTILLAS): BoletaLeida {
+/** Sin un solo decimal en toda la boleta: los enteros sueltos son los montos. Los codigos (0121) y el DNI no */
+function conDecimales(lineas: Linea[]): Linea[] {
+  if (lineas.some((l) => importes(l.texto).length)) return lineas;
+  return lineas.map((l) => {
+    const trozos = l.trozos.map((t, i) => (i && /^(?:S\/\.? ?)?(?:[1-9]\d{0,2}(?:,\d{3})|[1-9]\d{1,4})$/.test(t.texto.trim()) ? { ...t, texto: `${t.texto.trim()}.00` } : t));
+    return { ...l, trozos, texto: trozos.map((t) => t.texto).join(" ") };
+  });
+}
+
+export function leerBoleta(original: Linea[], hoy = new Date(), plantillas = PLANTILLAS): BoletaLeida {
+  const origen = conDecimales(conPunto(original));
   const lineas = origen.map((l) => plano(l.texto));
   const plantilla = plantillas.find((p) => lineas.some((l) => textual(p.Detecta).test(l)));
   const total: Partial<Record<(typeof TOTALES)[number][1], number>> = {};
@@ -358,7 +385,7 @@ export function leerBoleta(origen: Linea[], hoy = new Date(), plantillas = PLANT
   // Lo que deben sumar los descuentos, segun la propia boleta
   const esCts = tipoBoleta(lineas, total.ingresos ?? total.neto ?? null).tipo === "C";
   const esperado = total.ingresos !== undefined && total.neto !== undefined && !esCts ? centimos(total.ingresos - total.neto) : total.descuentos;
-  const lecturas = [leerFilas(origen, plantilla, true), leerFilas(origen, plantilla, false)];
+  const lecturas = [leerFilas(origen, plantilla, true), leerFilas(origen, plantilla, false), leerFilas(origen, plantilla, true, true)];
   const opciones = lecturas.flatMap(({ filas, sueltos }) => copias(filas.filter((f) => f.lado === "descuentos")).map((d) => ({ d, sueltos })));
   let elegidas = opciones[0].d;
   if (esperado !== undefined) {
@@ -384,7 +411,7 @@ export function leerBoleta(origen: Linea[], hoy = new Date(), plantillas = PLANT
   // En la CTS, el total de remuneraciones es la base del calculo, no lo depositado
   const Ingresos = Tipo !== "C" ? leidos : total.neto !== undefined ? centimos(total.neto + suma(Descuentos)) : monto || leidos;
   // El detalle se muestra solo si esta completo
-  const Pagos = copias(lecturas[0].filas.filter((f) => f.lado === "ingresos")).find((p) => p.length && Ingresos !== null && Math.abs(suma(p) - Ingresos) <= REDONDEO);
+  const Pagos = [lecturas[0], lecturas[2]].flatMap((x) => copias(x.filas.filter((f) => f.lado === "ingresos"))).find((p) => p.length && Ingresos !== null && Math.abs(suma(p) - Ingresos) <= REDONDEO);
   const Aportes = copias(lecturas[0].filas.filter((f) => f.lado === "empresa"))[0];
   return {
     Tipo, Mes: Tipo === "M" ? mesBoleta(lineas, hoy) : mesExtra(lineas, Tipo, hoy), Ingresos, Descuentos, Neto: total.neto ?? null,

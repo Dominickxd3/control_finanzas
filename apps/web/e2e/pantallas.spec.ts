@@ -558,6 +558,7 @@ test("por pagar: cada tarjeta dice cuanto pagar, sus cuotas, y avisa en la campa
   await expect(pago).toContainText("S/ 100.20");
   await page.reload(); // se recuerda
   await expect(pago).toContainText(/Ya pagó\s*-S\/.90\.80/);
+  await page.evaluate(() => localStorage.removeItem("cf_actividad")); // pasa una semana: no se prueba aqui el cierre por falta de uso
   await page.clock.setSystemTime(new Date(2027, 0, 12, 10));
   await page.reload();
   await campana.click();
@@ -1983,10 +1984,10 @@ test("wallet: con cuotas tambien se ve lo gastado en los meses pasados", async (
   await page.goto("/tarjetas?tarjeta=3");
   const meses = page.getByRole("region", { name: "Gasto por mes" });
   await expect(page.getByRole("region", { name: "Compras en cuotas" })).toBeVisible();
-  await expect(meses.getByRole("listitem")).toHaveText([/500May/i, /1.?000Jun/i, /2.?900Jul/i, /2.?800Ago/i, /^0Set|^0Sep/i, /150Oct/i, /1.?281Nov/i, /^139Dic/i]); // 58 + la cuota 6/12 por cargar
+  await expect(meses.getByRole("listitem")).toHaveText([/^500\.00May/i, /^1,000\.00Jun/i, /^2,900\.00Jul/i, /^2,800\.00Ago/i, /^0\.00Se[tp]/i, /^150\.00Oct/i, /^1,280\.90Nov/i, /^138\.50Dic/i]); // 58 + la cuota 6/12 por cargar
   await expect(meses.getByRole("button").last()).toHaveAttribute("title", /incluye S\/.80\.50 en cuotas por cargar/);
   await expect(meses).toContainText(/desde el 10.may/);
-  for (const [ancho, alto] of [[320, 800], [1280, 800], [1920, 945]]) {
+  for (const [ancho, alto] of [[320, 800], [768, 1024], [1280, 800], [1920, 945]]) {
     await page.setViewportSize({ width: ancho, height: alto });
     await page.waitForTimeout(500);
     if (ancho === 1920) { // las cuotas, a la derecha de los movimientos
@@ -2027,13 +2028,13 @@ test("wallet: con cuotas tambien se ve lo gastado en los meses pasados", async (
   await page.unroute("**/api/transacciones");
   await page.route("**/api/transacciones", (r) => r.fulfill({ json: lista.slice(5, 8) }));
   await page.reload();
-  await expect(meses.getByRole("listitem")).toHaveText([/1.?281Nov/i, /^139Dic/i]);
+  await expect(meses.getByRole("listitem")).toHaveText([/^1,280\.90Nov/i, /^138\.50Dic/i]);
   await expect(meses).toContainText(/desde el 20.nov/);
   // Al importar la cuota real, no se cuenta dos veces
   await page.unroute("**/api/transacciones");
   await page.route("**/api/transacciones", (r) => r.fulfill({ json: [...lista.slice(5, 8), gasto(10, "2026-12-13", 80.5, "TIENDA A 06/12")] }));
   await page.reload();
-  await expect(meses.getByRole("listitem")).toHaveText([/1.?281Nov/i, /^139Dic/i]);
+  await expect(meses.getByRole("listitem")).toHaveText([/^1,280\.90Nov/i, /^138\.50Dic/i]);
   await expect(meses.getByRole("button").last()).not.toHaveAttribute("title", /por cargar/);
 });
 

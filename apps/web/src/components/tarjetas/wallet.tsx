@@ -445,22 +445,15 @@ export function WalletDetalle({ tarjetas, inicial = null, onGasto, onImportar, o
           </div>
         </div>
         {esBilletera ? <SaldoBilletera key={actual.Id} t={actual} tarjetas={tarjetas} onEdit={onEdit} /> : <PagoTarjeta t={actual} tarjetas={tarjetas} />}
-        {/* Una al lado de la otra solo si hay ancho para leerlas; la ultima llena el alto que quede */}
+        {/* En todas las tarjetas igual: el grafico a todo el ancho y debajo sus movimientos, que llenan el alto que quede */}
+        {gasto}
         {pago?.cuotas.length ? (
-          <>
-            {gasto}
-            {/* En pantallas angostas las cuotas van antes que los movimientos; a lo ancho, a su derecha */}
-            <div className="flex flex-1 flex-col gap-4 2xl:flex-row-reverse 2xl:gap-5 2xl:*:basis-0 2xl:*:first:grow-2 2xl:*:last:grow-3">
-              <Cuotas lista={delMes?.cuotas ?? pago.cuotas} mes={mes ? nombreMes(parseDate(`${mes}-01`)) : undefined} pagadas={!mes && pago.listo ? pago.siguiente?.vence : undefined} adelanto={mes ? undefined : pago.adelanto} />
-              <Movimientos t={actual} mes={mes} cuantos={5} />
-            </div>
-          </>
-        ) : (
-          <div className="flex flex-1 flex-col gap-4 2xl:flex-row 2xl:gap-5 2xl:*:flex-1 2xl:*:basis-0">
-            {gasto}
-            <Movimientos t={actual} mes={mes} />
+          // En pantallas angostas las cuotas van antes que los movimientos; a lo ancho, a su derecha
+          <div className="flex flex-1 flex-col gap-4 2xl:flex-row-reverse 2xl:gap-5 2xl:*:basis-0 2xl:*:first:grow-2 2xl:*:last:grow-3">
+            <Cuotas lista={delMes?.cuotas ?? pago.cuotas} mes={mes ? nombreMes(parseDate(`${mes}-01`)) : undefined} pagadas={!mes && pago.listo ? pago.siguiente?.vence : undefined} adelanto={mes ? undefined : pago.adelanto} />
+            <Movimientos t={actual} mes={mes} cuantos={5} />
           </div>
-        )}
+        ) : <Movimientos t={actual} mes={mes} />}
       </motion.div>
 
       <Card className="gap-4 p-5 max-2xl:self-start lg:max-2xl:sticky lg:max-2xl:top-4 lg:col-start-1">

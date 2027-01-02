@@ -1,6 +1,6 @@
 /* Ayuda del administrador. Ejecutar en la base ControlFinanzas, con sa, despues de 023.
    Solo crea la tabla Soportes, vacia. No modifica gastos, tarjetas ni cuentas. Se puede ejecutar mas de una vez.
-   Soportes: que administrador entro a mirar que cuenta y cuando. La persona lo ve en su perfil. La app no borra estas filas. */
+   Soportes: que administrador entro a mirar que cuenta y cuando. Lo ve el administrador en Control de accesos. La app no borra estas filas. */
 SET XACT_ABORT ON;
 SET NOCOUNT ON;
 GO

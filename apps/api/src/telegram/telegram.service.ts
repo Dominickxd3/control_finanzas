@@ -109,6 +109,8 @@ const haceRato = (t: { Fecha: string; Hora?: string | null }, cuando: Date) => {
   return horas >= 0 && horas <= 6;
 };
 const TIPOS = { C: 'Crédito', D: 'Débito', B: 'Billetera' };
+const MANTENIMIENTO = '🛠️ <b>Estamos en mantenimiento</b>\n\nPor ahora no puedo anotar nada, tampoco lo que acaba de escribir. Vuelva a enviármelo en unos minutos, por favor.';
+const chatDe = (a: Actualizacion) => a.message?.chat ?? a.edited_message?.chat ?? a.callback_query?.message?.chat;
 const pausa = (ms: number) => new Promise<void>((r) => void setTimeout(r, ms).unref());
 
 @Injectable()
@@ -124,6 +126,8 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
   private readonly dudas = new Map<number, Duda>();
   private readonly relojes: NodeJS.Timeout[] = [];
   private readonly corte = new AbortController();
+  /** Encendido en el equipo de desarrollo para probarlo: solo atiende al administrador */
+  private local = false;
   private bot: string | null = null;
   private error: string | null = null;
 
@@ -142,9 +146,11 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
 
   onApplicationBootstrap() {
     if (!this.api.disponible) return this.log.log('Bot sin configurar (TELEGRAM_BOT_TOKEN en .env)');
-    // Con `pnpm dev` no: Telegram solo admite uno encendido y le quitaria los mensajes al del servidor
-    if (process.env.npm_lifecycle_event === 'dev') return this.log.log('Bot apagado en desarrollo: atiende el del servidor');
+    // Fuera del servidor no: Telegram solo admite uno encendido y le quitaria los mensajes al de produccion
+    this.local = process.env.NODE_ENV !== 'production';
+    if (this.local && process.env.TELEGRAM_LOCAL?.trim().toLowerCase() !== 'si') return this.log.log('Bot apagado en desarrollo: atiende el del servidor. Para probarlo aqui, TELEGRAM_LOCAL=si en .env');
     void this.escuchar();
+    if (this.local) return this.log.log('Bot en modo de prueba: solo atiende al administrador'); // y no avisa pagos a nadie
     const revisar = () => void this.revisar(new Date());
     this.relojes.push(setTimeout(revisar, 60_000).unref(), setInterval(revisar, HORA).unref());
   }
@@ -212,10 +218,14 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
         const nuevas = await this.api.llamar<Actualizacion[]>('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'edited_message', 'callback_query'] }, this.corte.signal);
         this.error = null;
         espera = 2_000;
+        if (nuevas.length) offset = nuevas.at(-1)!.update_id + 1;
+        // Cada chat en su orden, y todos a la vez: el reporte de uno no hace esperar a los demas
+        const porChat = new Map<number, Actualizacion[]>();
         for (const a of nuevas) {
-          offset = a.update_id + 1;
-          await this.atender(a);
+          const id = chatDe(a)?.id ?? 0;
+          porChat.set(id, [...(porChat.get(id) ?? []), a]);
         }
+        await Promise.all([...porChat.values()].map(async (suyas) => { for (const a of suyas) await this.atender(a); }));
       } catch (e) {
         if (this.corte.signal.aborted) return;
         const { codigo, espera: pedida } = e instanceof ErrorTelegram ? e : new ErrorTelegram(0);
@@ -230,13 +240,14 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
 
   /** Un mensaje con problemas no detiene los demas. */
   async atender(a: Actualizacion): Promise<void> {
-    const chat = a.message?.chat ?? a.edited_message?.chat ?? a.callback_query?.message?.chat;
+    const chat = chatDe(a);
     if (!chat || chat.type !== 'private') return; // en un grupo lo verian otros
     try {
       const inicio = /^\/start (\S+)$/.exec(a.message?.text ?? '');
-      if (inicio) return await this.conectar(chat.id, inicio[1]);
+      if (inicio && (!this.local || (await this.usuarios.findById(this.codigos.get(inicio[1])?.UsuarioId ?? 0))?.Rol === 'A')) return await this.conectar(chat.id, inicio[1]);
       const suyo = await this.chats.findOneBy({ ChatId: chat.id });
       const usuario = suyo && (await this.usuarios.findById(suyo.UsuarioId));
+      if (this.local && usuario?.Rol !== 'A') return await this.enviar(chat.id, MANTENIMIENTO); // no se anota nada
       if (!usuario || (usuario.Estado ?? 'A') !== 'A') return await this.enviar(chat.id, '👋 ¡Hola! Soy el asistente de <b>FinanzasDon</b> 🤖\n\nEste chat no está conectado a ninguna cuenta. Conéctelo una sola vez en la app: <b>Mi perfil → Conexiones → Telegram</b>.');
       if (a.edited_message) await this.enviar(chat.id, 'Vi que editó su mensaje, pero eso no cambia lo anotado. Escríbame, por ejemplo: <b>era 18</b>');
       else if (a.callback_query) await this.alTocar(usuario, chat.id, a.callback_query);

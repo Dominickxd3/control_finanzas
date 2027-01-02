@@ -4,6 +4,7 @@ import { apiRequest } from "@/lib/api";
 import { SESION_NUEVA } from "@/lib/borrador";
 import { cerrarSoporte, soporte } from "@/lib/soporte-activo";
 import { esteEquipo } from "@/lib/equipo";
+import { cerrarPorInactividad, restante, sesionIniciada } from "@/lib/inactividad";
 import { queryClient } from "@/lib/query";
 import type { AuthResponse, Usuario } from "@/lib/types";
 
@@ -20,11 +21,18 @@ type AuthState = {
   /** Tras cambiarlo en Mi perfil */
   renombrar: (nombre: string) => void;
   logout: () => void;
+  /** La sesion ya se cerro: solo se quita de la pantalla */
+  olvidar: () => void;
 };
 
 function leerSesion(): { token: string | null; user: Usuario | null } {
-  if (soporte) return { token: soporte.token, user: soporte.user };
   try {
+    // La pagina estuvo cerrada o dormida mas del limite: no llega a mostrar nada
+    if ((soporte || window.localStorage.getItem(TOKEN_KEY)) && restante() <= 0) {
+      cerrarPorInactividad();
+      return { token: null, user: null };
+    }
+    if (soporte) return { token: soporte.token, user: soporte.user };
     const userRaw = window.localStorage.getItem(USER_KEY);
     return {
       token: window.localStorage.getItem(TOKEN_KEY),
@@ -37,6 +45,7 @@ function leerSesion(): { token: string | null; user: Usuario | null } {
 
 export const useAuth = create<AuthState>()((set, get) => {
   const guardar = (data: AuthResponse) => {
+    sesionIniciada();
     sessionStorage.removeItem(SESION_NUEVA); // vuelve a la pantalla donde se quedo
     queryClient.clear(); // nunca mezclar datos de dos usuarios
     window.localStorage.setItem(TOKEN_KEY, data.accessToken);
@@ -63,6 +72,9 @@ export const useAuth = create<AuthState>()((set, get) => {
       if (token) void apiRequest("/auth/salir", { method: "POST", token }).catch(() => undefined); // aqui se cierra igual
       window.localStorage.removeItem(TOKEN_KEY);
       window.localStorage.removeItem(USER_KEY);
+      get().olvidar();
+    },
+    olvidar: () => {
       queryClient.clear();
       set({ token: null, user: null });
     },

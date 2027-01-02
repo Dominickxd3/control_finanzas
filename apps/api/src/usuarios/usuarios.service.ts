@@ -1,7 +1,7 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { claveMes, sueldoNeto, type AccesoUsuarioInput, type Descuento, type PlanMensualInput } from '@cf/shared';
+import { Between, Repository } from 'typeorm';
+import { claveMes, planDeBoletas, sueldoNeto, type AccesoUsuarioInput, type Descuento, type PlanMensualInput } from '@cf/shared';
 import { exigirScript, faltaColumna, tieneDependientes } from '../common/columna';
 import { Boleta } from '../boletas/entities/boleta.entity';
 import { Usuario } from './entities/usuario.entity';
@@ -22,6 +22,8 @@ export type PlanMensual = {
   Boleta: number | null;
   Ingreso: number | null;
   Gasto: number | null;
+  /** No fijo un plan: es el promedio de estas boletas */
+  DeBoletas?: number;
 };
 
 const BASICO = { Id: true, Nombre: true, Email: true, FechaCreacion: true, Estado: true, Rol: true, Bloqueados: true } as const;
@@ -101,6 +103,18 @@ export class UsuariosService {
     return boleta ? sueldoNeto(boleta.Ingresos, JSON.parse(boleta.Descuentos)) : null;
   }
 
+  /** Quien no fijo un plan tiene el promedio de sus boletas de sueldo del ultimo año; con ninguna en seis meses ya no dice cuanto recibe. */
+  private async planPorBoletas(UsuarioId: number, hoy: Date) {
+    const mes = (atras: number) => claveMes(new Date(hoy.getFullYear(), hoy.getMonth() - atras, 1));
+    const boletas = await this.boletasRepository.find({ where: { UsuarioId, Mes: Between(mes(11), mes(0)) }, order: { Mes: 'DESC' } }).catch((e): Boleta[] => {
+      if (!faltaColumna(e)) throw e;
+      return [];
+    });
+    if (!boletas.length || boletas[0].Mes < mes(6)) return null;
+    const plan = planDeBoletas(boletas.map((b) => ({ Ingresos: b.Ingresos, Descuentos: JSON.parse(b.Descuentos) })));
+    return plan && { ...plan, DeBoletas: boletas.length };
+  }
+
   async planMensual(id: number, hoy = new Date()): Promise<PlanMensual> {
     const where = { Id: id };
     const usuario = await this.usuariosRepository
@@ -109,8 +123,9 @@ export class UsuariosService {
         if (!faltaColumna(e)) throw e;
         return this.usuariosRepository.findOne({ select: PLAN, where }); // sin 007 sigue funcionando lo basico
       });
-    const Sueldo = usuario?.IngresoMensual ?? null;
-    const Descuentos: Descuento[] = usuario?.Descuentos ? JSON.parse(usuario.Descuentos) : [];
+    const leido = usuario?.IngresoMensual == null ? await this.planPorBoletas(id, hoy) : null;
+    const Sueldo = leido?.Sueldo ?? usuario?.IngresoMensual ?? null;
+    const Descuentos: Descuento[] = leido?.Descuentos ?? (usuario?.Descuentos ? JSON.parse(usuario.Descuentos) : []);
     const Boleta = await this.netoBoleta(id, claveMes(hoy));
     const IngresoMes = usuario?.MesIngreso === claveMes(hoy) ? usuario.IngresoMes : null;
     return {
@@ -120,6 +135,7 @@ export class UsuariosService {
       Boleta,
       Ingreso: Boleta ?? IngresoMes ?? (Sueldo === null ? null : sueldoNeto(Sueldo, Descuentos)),
       Gasto: usuario?.GastoMensual ?? null,
+      ...(leido ? { DeBoletas: leido.DeBoletas } : {}),
     };
   }
 

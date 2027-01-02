@@ -18,6 +18,7 @@ import { Usuario } from '../usuarios/entities/usuario.entity';
    - POST /auth/google    : lo mismo con el boton de Google
    - POST /auth/ubicacion : desde donde ingreso
    - POST /auth/salir     : cerrar la sesion
+   - GET  /auth/actividad : sigue usando la pagina
    - GET  /auth/perfil    : datos del usuario autenticado (JWT)
    - PATCH /auth/perfil   : cambiar su nombre
    - POST /auth/clave     : cambiar su contrasena
@@ -66,6 +67,12 @@ export class AuthController {
   async salir(@CurrentUser() usuario: Usuario) {
     if (usuario.Sesion) await this.authService.accesos.cerrar({ Id: usuario.Sesion });
     return { mensaje: 'Sesión cerrada' };
+  }
+
+  /** La persona sigue usando la pagina aunque no consulte nada: la guardia ya renovo su sesion. */
+  @Get('actividad')
+  actividad() {
+    return { activa: true };
   }
 
   @Get('perfil')

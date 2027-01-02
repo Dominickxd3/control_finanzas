@@ -7,6 +7,7 @@ import { PersonaForm } from "@/components/accesos/persona-form";
 import { Personas } from "@/components/accesos/personas";
 import { Solicitudes } from "@/components/accesos/solicitudes";
 import { Encabezado, Segmentos } from "@/components/comun";
+import { PublicarVideo } from "@/components/videos";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,7 +38,7 @@ export default function AccesosPage() {
   return (
     <div className="flex flex-col gap-4">
       <Encabezado titulo="Control de accesos" detalle={isLoading ? "Cargando…" : error ? undefined : pendientes.length ? `${pendientes.length} solicitud${pendientes.length === 1 ? "" : "es"} por revisar` : "Sin solicitudes por revisar"}
-        accion={<Button className="h-11 px-5" disabled={!data} onClick={() => setFormulario("nueva")}><Plus /> Nueva persona</Button>} />
+        accion={<div className="flex flex-wrap gap-2 max-sm:*:flex-1"><PublicarVideo personas={usuarios} /><Button className="h-11 px-5" disabled={!data} onClick={() => setFormulario("nueva")}><Plus /> Nueva persona</Button></div>} />
       <Segmentos etiqueta="Sección" className="sm:self-start" valor={vista} onChange={setElegida}
         opciones={[
           { valor: "solicitudes", etiqueta: pendientes.length ? `Solicitudes (${pendientes.length})` : "Solicitudes", icono: UserPlus },

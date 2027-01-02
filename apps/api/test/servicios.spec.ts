@@ -26,6 +26,7 @@ describe('transacciones', () => {
     manager: { transaction: (f: (m: typeof manager) => unknown) => Promise.resolve(f(manager)) },
     create: vi.fn((x) => x),
     save: vi.fn(async (x) => x),
+    countBy: vi.fn(async (w: { Id: { value: number[] } }) => w.Id.value.length),
     findOne: vi.fn(async () => ({ Id: 1 })),
     update: vi.fn(async (_donde: object, _datos: object) => ({ affected: 1 })),
   };
@@ -50,6 +51,17 @@ describe('transacciones', () => {
     await expect(servicio.crear(1, gasto)).rejects.toThrow(NO_DISPONIBLE);
     await servicio.actualizar(1, 1, { TarjetaId: null });
     expect(repo.update.mock.lastCall![1]).toEqual({ TarjetaId: null });
+  });
+
+  it('el mismo estado de cuenta enviado varias veces a la vez se guarda una vez; otro distinto, tambien', async () => {
+    manager.save.mockClear();
+    const lote = (Monto: number) => ({ TarjetaId: 4, Movimientos: [{ CategoriaId: 1, Monto, Fecha: '2026-12-03' }] });
+    manager.save.mockResolvedValueOnce([{ Id: 31 }] as never).mockResolvedValueOnce([{ Id: 32 }] as never).mockResolvedValueOnce([{ Id: 33 }] as never);
+    const r = await Promise.all([lote(41), lote(41), lote(41), lote(42)].map((l) => servicio.importar(1, l)));
+    expect(r.map((x) => x.Ids)).toEqual([[31], [31], [31], [32]]);
+    repo.countBy.mockResolvedValueOnce(0); // los elimino y los sube de nuevo
+    expect((await servicio.importar(1, lote(41))).Ids).toEqual([33]);
+    expect(manager.save).toHaveBeenCalledTimes(3);
   });
 
   it('importa los gastos en una sola transaccion y solo a una tarjeta propia', async () => {
@@ -179,7 +191,7 @@ describe('plan del mes', () => {
   const hoy = new Date(2026, 11, 28);
   const fila = { IngresoMensual: 1700, GastoMensual: 1000, Descuentos: '[{"Nombre":"AFP","Monto":221}]', IngresoMes: 1600, MesIngreso: '2026-12' };
   const repo = { findOne: vi.fn(async (): Promise<object> => fila), update: vi.fn(async (_d: object, _x: object) => {}) };
-  const boletas = { findOneBy: vi.fn(async (): Promise<object | null> => null) };
+  const boletas = { findOneBy: vi.fn(async (): Promise<object | null> => null), find: vi.fn(async (_o: object): Promise<object[]> => []) };
   const servicio = new UsuariosService(repo as unknown as Repository<Usuario>, boletas as unknown as Repository<Boleta>);
 
   it('la boleta del mes manda sobre el ajuste y el sueldo del plan', async () => {
@@ -188,6 +200,20 @@ describe('plan del mes', () => {
     expect(boletas.findOneBy).toHaveBeenLastCalledWith({ UsuarioId: 1, Mes: '2026-12' });
     boletas.findOneBy.mockRejectedValueOnce(sinColumna());
     expect((await servicio.planMensual(1, hoy)).Ingreso).toBe(1600);
+  });
+
+  it('quien no fijo un plan tiene el promedio de sus boletas; lo que fijo la persona manda', async () => {
+    const ultima = { Mes: '2026-11', Ingresos: 2000, Descuentos: '[{"Nombre":"AFP aporte","Monto":200},{"Nombre":"Tardanzas","Monto":15},{"Nombre":"Anticipo","Monto":500,"Adelanto":true}]' };
+    const sinPlan = { IngresoMensual: null, GastoMensual: null, Descuentos: null, IngresoMes: null, MesIngreso: null };
+    const antes = { Mes: '2026-10', Ingresos: 1600, Descuentos: '[{"Nombre":"AFP aporte","Monto":160}]' };
+    boletas.find.mockResolvedValue([ultima, antes]);
+    expect(await servicio.planMensual(1, hoy)).not.toHaveProperty('DeBoleta');
+    expect(boletas.find).not.toHaveBeenCalled();
+    repo.findOne.mockResolvedValueOnce(sinPlan);
+    expect(await servicio.planMensual(1, hoy)).toEqual({ Sueldo: 1800, Descuentos: [{ Nombre: 'AFP aporte', Monto: 180 }, { Nombre: 'Otros descuentos', Monto: 7.5 }], IngresoMes: null, Boleta: null, Ingreso: 1612.5, Gasto: null, DeBoletas: 2 });
+    repo.findOne.mockResolvedValueOnce(sinPlan);
+    expect((await servicio.planMensual(1, new Date(2027, 7, 1))).Ingreso).toBeNull(); // ya es muy antigua
+    boletas.find.mockResolvedValue([]);
   });
 
   it('usa el ajuste solo en su mes; despues vuelve al neto', async () => {
@@ -240,6 +266,16 @@ describe('boletas', () => {
     await servicio.guardar(1, { ...dto, Ingresos: 1800, FechaIngreso: '2026-12-30' });
     expect(m.save).toHaveBeenCalledTimes(1); // no crea otro
     expect(m.update.mock.lastCall!.slice(1)).toEqual([{ Id: 50, UsuarioId: 1 }, { Monto: 1579, Fecha: new Date(2026, 11, 30) }]);
+  });
+
+  it('la misma boleta desde varias ventanas a la vez crea un solo ingreso', async () => {
+    let guardada: object | null = null;
+    repo.findOne.mockImplementation(async () => guardada);
+    m.update.mockImplementation(async (..._a: unknown[]) => { const d = _a[2] as { TransaccionId?: number }; if (d.TransaccionId) guardada = d; return { affected: 1 }; });
+    await Promise.all([1, 2, 3, 4].map(() => servicio.guardar(1, { ...dto, FechaIngreso: '2026-12-29' })));
+    expect(m.save).toHaveBeenCalledTimes(1);
+    repo.findOne.mockImplementation(async () => null);
+    m.update.mockImplementation(async () => ({ affected: 1 }));
   });
 
   it('sin fecha retira su ingreso; al eliminarla tambien, siempre del usuario', async () => {

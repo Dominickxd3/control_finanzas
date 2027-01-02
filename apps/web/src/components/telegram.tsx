@@ -9,6 +9,7 @@ import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { confirmar } from "@/lib/confirmar";
 import { mensajeError, useRefrescar, useTelegram } from "@/lib/data";
+import { soporte } from "@/lib/soporte-activo";
 
 const PEDIDOS = [
   ["Anotar un gasto", "gasté 15 en almuerzo"],
@@ -67,6 +68,7 @@ export function TelegramCard() {
           </div>
         </div>
         {data && !data.Disponible ? <Estado tono="neutro">No disponible</Estado>
+          : soporte ? data && <Estado tono="neutro">{conectado ? "Conectado" : "Sin conectar"}</Estado>
           : conectado ? (
             <div className="flex grow gap-2 *:flex-1">
               {data?.Bot && <Button asChild variant="outline" className="h-11 px-5"><a href={`https://t.me/${data.Bot}`} target="_blank" rel="noreferrer">Abrir chat</a></Button>}

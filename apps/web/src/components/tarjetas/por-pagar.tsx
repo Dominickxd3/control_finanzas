@@ -11,6 +11,7 @@ import { Estado } from "@/components/comun";
 import { IconoCategoria } from "@/components/icono-categoria";
 import { MiniTarjeta } from "@/components/tarjetas/cara";
 import { ElegirTarjeta } from "@/components/tarjetas/elegir-tarjeta";
+import { ALTO_BARRA, MontoBarra, parte } from "@/components/barra-mes";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -304,7 +305,7 @@ function PagosAnotados({ t, p, tarjetas }: { t: Tarjeta; p: PeriodoPago; tarjeta
   );
 }
 
-/** Una barra por mes, con su monto en soles enteros; el exacto sale al pasar el mouse. Tocar una elige ese mes. */
+/** Una barra por mes, con su monto exacto. Tocar una elige ese mes. */
 export function BarrasMes({ meses, resaltado, elegido, onElegir }: {
   meses: { mes: Date; total: number; detalle?: string }[]; /** Indice del mes que se paga o corre ahora */ resaltado: number;
   /** Indice del mes que toco la persona */ elegido: number | null; onElegir: (i: number | null) => void;
@@ -312,14 +313,14 @@ export function BarrasMes({ meses, resaltado, elegido, onElegir }: {
   const mayor = Math.max(...meses.map((m) => m.total), 1);
   const fuerte = elegido ?? resaltado;
   return (
-    <ol className="flex min-h-36 flex-1 gap-1 sm:gap-3">
+    <ol className="flex min-h-44 flex-1 gap-1 sm:gap-3">
       {meses.map(({ mes, total, detalle }, i) => (
-        <li key={mes.getTime()} className="flex min-w-0 flex-1 text-xs tabular-nums">
+        <li key={mes.getTime()} className="@container flex min-w-0 flex-1 text-xs tabular-nums">
           <button type="button" title={detalle ?? formatMoney(total)} aria-pressed={i === elegido} onClick={() => onElegir(i === elegido ? null : i)}
             className="group flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-1.5 rounded-lg pt-1 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring">
             <span className="flex w-full flex-1 flex-col items-center justify-end gap-1">
-              <span className={`${meses.length > 6 ? "max-[399px]:text-[10px] max-[399px]:tracking-tight" : ""} ${i === fuerte ? "font-semibold" : "text-muted-foreground"}`}>{Math.round(total).toLocaleString("es-PE")}</span>
-              <span className="relative block min-h-0 w-full max-w-14" style={{ height: `${(Math.max(0, total) / mayor) * 80}%` }}>
+              <MontoBarra total={total} fuerte={i === fuerte} />
+              <span className={`relative block min-h-0 w-full max-w-14 ${ALTO_BARRA}`} style={parte(total, mayor)}>
                 <motion.span initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.35, delay: i * 0.04 }} className={`absolute inset-0 origin-bottom rounded-t-md transition-colors duration-200 ${i === fuerte ? "bg-(--tarjeta)" : "bg-(--tarjeta)/35 group-hover:bg-(--tarjeta)/60"}`} />
               </span>
             </span>

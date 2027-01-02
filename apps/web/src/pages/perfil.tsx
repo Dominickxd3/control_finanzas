@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/lib/auth";
+import { soporte } from "@/lib/soporte-activo";
 import { cerrarSesion } from "@/lib/cerrar-sesion";
 import { mensajeError, useBoletas, useMetas, usePerfil, usePlanMensual, useTarjetas, useRegistradas } from "@/lib/data";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -60,7 +61,7 @@ export default function PerfilPage() {
                 <p className="break-words text-muted-foreground">{email}</p>
                 {consulta.data?.desde && <p className="text-sm text-muted-foreground">Cuenta creada el {formatDate(consulta.data.desde)}{consulta.data.admin && " · Administrador"}</p>}
               </div>
-              <EditarNombre nombre={nombre} />
+              {!soporte && <EditarNombre nombre={nombre} />}
             </div>
             <ul className="divide-y divide-border border-y border-border">
               <Acceso a="/transacciones" icono={ArrowRightLeft} texto="Movimientos" cantidad={movimientos?.length} />
@@ -82,6 +83,7 @@ export default function PerfilPage() {
           <SeguridadCard email={email} />
         </div>
       </div>}
+      {parte === "conexiones" && soporte && <p className="text-sm text-muted-foreground">Estas las conecta {nombre.split(" ")[0]}: al entrar con su cuenta le salen los botones para hacerlo. Aquí solo ve si ya lo hizo.</p>}
       {parte === "conexiones" && (
         <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2 *:min-w-0">
           <BuzonCard />
@@ -126,6 +128,7 @@ function PlanCard() {
                 : plan?.Ingreso ? `Recibe ${formatMoney(plan.Ingreso)} · Gasto máximo ${formatMoney(plan.Gasto ?? plan.Ingreso)}`
                 : "Fije cuánto recibe y cuánto quiere gastar al mes."}
             </p>
+            {plan?.DeBoletas && <p className="text-sm text-muted-foreground">{plan.DeBoletas === 1 ? "Según su boleta" : `Promedio de sus ${plan.DeBoletas} boletas`}</p>}
           </div>
         </div>
         <Button variant={fijado ? "outline" : "default"} className="h-11 px-5" disabled={!plan} onClick={() => setEditar(true)}>

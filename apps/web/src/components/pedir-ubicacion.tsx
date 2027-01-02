@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { usePerfil, useRefrescar } from "@/lib/data";
 import { useRecorridoPendiente } from "@/lib/recorrido";
+import { useVideoPendiente } from "@/lib/videos";
 
 type Motivo = Extract<UbicacionInput, { Motivo: string }>["Motivo"];
 
@@ -25,7 +26,8 @@ export function PedirUbicacion() {
   const token = useAuth((s) => s.token);
   const refrescar = useRefrescar();
   const recorrido = useRecorridoPendiente();
-  const falta = !!usePerfil().data?.pedirUbicacion && !recorrido;
+  const video = useVideoPendiente();
+  const falta = !!usePerfil().data?.pedirUbicacion && !recorrido && video === null;
   const [abierto, setAbierto] = useState(false);
   const [buscando, setBuscando] = useState(false);
   const enviado = useRef<string | null>(null);

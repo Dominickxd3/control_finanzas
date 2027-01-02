@@ -1,10 +1,10 @@
-import { Banknote, ChevronRight, CreditCard, Gauge, PiggyBank, SlidersHorizontal, Trophy, UserPlus, type LucideIcon } from "lucide-react";
+import { Banknote, ChevronRight, CirclePlay, CreditCard, Gauge, PiggyBank, SlidersHorizontal, Trophy, UserPlus, type LucideIcon } from "lucide-react";
 import { Link } from "react-router";
 import type { Aviso } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 
 const ICONOS: Record<Aviso["tipo"], LucideIcon> = {
-  gasto: Gauge, pago: CreditCard, ingreso: Banknote, plan: SlidersHorizontal, meta: PiggyBank, logro: Trophy, acceso: UserPlus,
+  gasto: Gauge, pago: CreditCard, ingreso: Banknote, plan: SlidersHorizontal, meta: PiggyBank, logro: Trophy, acceso: UserPlus, video: CirclePlay,
 };
 const TONOS: Record<Aviso["tono"], string> = {
   mal: "bg-destructive/10 text-destructive",

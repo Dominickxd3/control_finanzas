@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository } from 'typeorm';
 import { toDateInputValue, type CambioTarjetaInput, type TarjetaInput } from '@cf/shared';
+import { Turnos } from '../common/turno';
 import { exigirScript, faltaColumna, faltaScript, tieneDependientes } from '../common/columna';
 import { EstadoTarjeta } from './entities/estado-tarjeta.entity';
 import { cierresDe } from './estados-tarjeta.service';
@@ -26,6 +27,8 @@ function exigir011(e: unknown): never {
 /** Todas las consultas filtran por UsuarioId (aislamiento por usuario). */
 @Injectable()
 export class TarjetasService {
+  private readonly turnos = new Turnos();
+
   constructor(
     @InjectRepository(Tarjeta)
     private readonly repository: Repository<Tarjeta>,
@@ -78,10 +81,15 @@ export class TarjetasService {
   }
 
   /** El banco la cambio por otra: es la misma fila, asi conserva sus gastos, cuotas y pagos, y guarda como era. */
-  async cambiar(usuarioId: number, id: number, { Fecha, ...nueva }: CambioTarjetaInput): Promise<{ mensaje: string }> {
+  cambiar(usuarioId: number, id: number, dto: CambioTarjetaInput): Promise<{ mensaje: string }> {
+    return this.turnos.hacer(String(usuarioId), () => this.cambiarUna(usuarioId, id, dto));
+  }
+
+  private async cambiarUna(usuarioId: number, id: number, { Fecha, ...nueva }: CambioTarjetaInput): Promise<{ mensaje: string }> {
     const suyas = await this.listar(usuarioId);
     const t = suyas.find((x) => x.Id === id && x.Tipo !== 'B') as (Tarjeta & { Cambios: TarjetaCambio[] }) | undefined;
     if (!t) throw new NotFoundException('Tarjeta no encontrada');
+    if (t.Ultimos4 === nueva.Ultimos4 && t.Cambios[0]?.Hasta === Fecha) return { mensaje: 'Tarjeta cambiada' }; // el mismo cambio, enviado dos veces
     if (suyas.some((x) => x.Id !== id && x.Banco === t.Banco && x.Ultimos4 === nueva.Ultimos4)) throw new ConflictException(`La •• ${nueva.Ultimos4} ya está en su Wallet como otra tarjeta`);
     if (Fecha > toDateInputValue(new Date())) throw new BadRequestException('El día del cambio no puede ser futuro');
     if (t.Cambios[0] && Fecha < t.Cambios[0].Hasta) throw new BadRequestException('El día del cambio no puede ser anterior al cambio que ya anotó');

@@ -121,7 +121,7 @@ function montar() {
   const servicio = new TelegramService(...([repo, api, { findById: async (id: number) => personas[id] ?? null, planMensual: async () => plan }, transacciones, { listar: async (t?: string) => cats.filter((c) => !t || c.Tipo === t), obtener: async (id: number) => { const c = cat(id); if (!c) throw new NotFoundException('Categoria no encontrada'); return c; } }, { listar: async (u: number) => (u === 1 ? medios.map((x) => ({ ...x, Tipo: x.Id === 2 ? 'C' : 'D', DiaCorte: 25, DiaPago: 20 })) : []) }, { emitir: vi.fn() }, buzon, avisados, { listar: async () => ({ Disponible: true, Tarjetas: {} }) }] as unknown as ConstructorParameters<typeof TelegramService>));
   const escribir = async (id: number, text: string, type = 'private') => { await servicio.atender({ update_id: 1, message: { date: ahora.getTime() / 1000, text, chat: { id, type } } }); return enviados.at(-1)?.text; };
   const tocar = async (id: number, data: string) => { await servicio.atender({ update_id: 1, callback_query: { id: 'q', data, message: { message_id: 7, chat: { id, type: 'private' } } } }); return enviados.filter((e) => e.text).at(-1)?.text; };
-  return { api, plan, pagos, correos, servicio, chats, filas, enviados, transacciones, escribir, tocar };
+  return { personas, api, plan, pagos, correos, servicio, chats, filas, enviados, transacciones, escribir, tocar };
 }
 
 describe('bot de Telegram', () => {
@@ -564,6 +564,24 @@ describe('bot de Telegram', () => {
     await escribir(100, '5 pan', 'group');
     expect(enviados).toHaveLength(antes);
     expect(transacciones.crear).not.toHaveBeenCalled();
+  });
+  it('encendido en el equipo de desarrollo solo atiende al administrador y no anota nada de los demas', async () => {
+    const { servicio, escribir, tocar, chats, transacciones, personas } = montar();
+    Object.assign(servicio, { local: true, bot: 'pruebabot' });
+    Object.assign(personas[1], { Rol: 'A' });
+    chats.push({ UsuarioId: 4, ChatId: 400 });
+    personas[4] = { Id: 4, Nombre: 'Rosa Demo', Estado: 'A', Rol: 'U' };
+    const codigo = (await servicio.enlace(4)).Enlace.split('start=')[1];
+    for (const texto of ['5 pan', 'hola', 'ultimos', '/desconectar', '/start', `/start ${codigo}`, '/start otro']) expect(await escribir(400, texto)).toMatch(/mantenimiento/);
+    expect(await tocar(400, 'x:60')).toMatch(/mantenimiento/);
+    expect(await escribir(999, '5 pan')).toMatch(/mantenimiento/);
+    expect(transacciones.crear).not.toHaveBeenCalled();
+    expect(chats).toHaveLength(3);
+    await escribir(100, '5 pan');
+    expect(transacciones.crear).toHaveBeenCalledTimes(1);
+    Object.assign(servicio, { local: false });
+    await escribir(400, '5 pan');
+    expect(transacciones.crear).toHaveBeenCalledTimes(2); // en produccion, todos
   });
   it('el enlace conecta una sola vez y vence', async () => {
     const { servicio, chats, escribir } = montar();

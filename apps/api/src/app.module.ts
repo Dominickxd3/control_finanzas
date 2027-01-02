@@ -20,6 +20,7 @@ import { ErroresModule } from './errores/errores.module';
 import { ImportacionesModule } from './importaciones/importaciones.module';
 import { EventsModule } from './events/events.module';
 import { SoporteModule } from './soporte/soporte.module';
+import { VideosModule } from './videos/videos.module';
 import { TelegramModule } from './telegram/telegram.module';
 
 /* ============================================================================
@@ -66,6 +67,7 @@ import { TelegramModule } from './telegram/telegram.module';
               config.get<string>('DB_TRUST_SERVER_CERTIFICATE', 'true') === 'true',
             port: dbPort, // repetido aqui por compatibilidad con tedious
           },
+          pool: { max: 15, min: 5, idleTimeoutMillis: 60_000 }, // conexiones listas: abrir una cuesta mas que consultar
           autoLoadEntities: true,
           synchronize: false, // el esquema ya existe via database/schema.sql
           logging: false,
@@ -90,6 +92,7 @@ import { TelegramModule } from './telegram/telegram.module';
     BuzonModule,
     TelegramModule,
     SoporteModule,
+    VideosModule,
   ],
   providers: [
     // Guard global de JWT (las rutas @Public() quedan exentas)

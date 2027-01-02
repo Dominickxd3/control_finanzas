@@ -1,0 +1,505 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > CONSTRUCCION 1`] = `
+{
+  "Aportes": [
+    {
+      "Monto": 76.5,
+      "Nombre": "Essalud",
+    },
+    {
+      "Monto": 15,
+      "Nombre": "Sctr",
+    },
+  ],
+  "Descuentos": [
+    {
+      "Monto": 110.5,
+      "Nombre": "ONP",
+    },
+    {
+      "Monto": 12.15,
+      "Nombre": "Conafovicer",
+    },
+    {
+      "Monto": 10,
+      "Nombre": "Sindicato",
+    },
+  ],
+  "Ingresos": 850,
+  "Mes": "2026-11",
+  "Neto": 717.35,
+  "Pagos": [
+    {
+      "Monto": 520.8,
+      "Nombre": "Jornal básico",
+    },
+    {
+      "Monto": 86.8,
+      "Nombre": "Dominical",
+    },
+    {
+      "Monto": 166.66,
+      "Nombre": "Buc",
+    },
+    {
+      "Monto": 75.74,
+      "Nombre": "Movilidad",
+    },
+  ],
+  "Tipo": "M",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > CTS 1`] = `
+{
+  "Descuentos": [],
+  "Ingresos": 1232.59,
+  "Mes": "2026-11",
+  "Neto": 1232.59,
+  "Tipo": "C",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > CTS 2 1`] = `
+{
+  "Descuentos": [],
+  "Ingresos": 1232.59,
+  "Mes": "2026-11",
+  "Neto": 1232.59,
+  "Tipo": "C",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > EUROPEA 1`] = `
+{
+  "Descuentos": [
+    {
+      "Monto": 175.89,
+      "Nombre": "ONP",
+    },
+  ],
+  "Ingresos": 1353,
+  "Mes": "2026-10",
+  "Neto": 1177.11,
+  "Pagos": [
+    {
+      "Monto": 1230,
+      "Nombre": "Remuneración básica",
+    },
+    {
+      "Monto": 123,
+      "Nombre": "Asignación familiar",
+    },
+  ],
+  "Tipo": "M",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > GRATI CUADRO 1`] = `
+{
+  "Descuentos": [
+    {
+      "Adelanto": true,
+      "Monto": 500,
+      "Nombre": "Adelanto de gratificación",
+    },
+  ],
+  "Ingresos": 2725,
+  "Mes": "2026-07",
+  "Neto": 2225,
+  "Pagos": [
+    {
+      "Monto": 2500,
+      "Nombre": "Gratificación ley",
+    },
+    {
+      "Monto": 225,
+      "Nombre": "Bonif. extraordinaria ley",
+    },
+  ],
+  "Tipo": "G",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > HOGAR 1`] = `
+{
+  "Descuentos": [
+    {
+      "Monto": 166.4,
+      "Nombre": "ONP",
+    },
+  ],
+  "Ingresos": 1280,
+  "Mes": "2026-11",
+  "Neto": 1113.6,
+  "Tipo": "M",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > LIQUIDO 1`] = `
+{
+  "Descuentos": [
+    {
+      "Monto": 180,
+      "Nombre": "AFP aporte",
+    },
+    {
+      "Monto": 27.9,
+      "Nombre": "AFP comisión",
+    },
+    {
+      "Monto": 24.6,
+      "Nombre": "AFP seguro",
+    },
+    {
+      "Monto": 12,
+      "Nombre": "Renta de quinta",
+    },
+  ],
+  "Ingresos": 2240,
+  "Mes": "2026-11",
+  "Neto": 1995.5,
+  "Pagos": [
+    {
+      "Monto": 1800,
+      "Nombre": "Haber basico",
+    },
+    {
+      "Monto": 350,
+      "Nombre": "Comision por ventas",
+    },
+    {
+      "Monto": 90,
+      "Nombre": "Horas extras",
+    },
+  ],
+  "Tipo": "M",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > LIQUIDO A PAGAR enteros 1`] = `
+{
+  "Aportes": [
+    {
+      "Monto": 135,
+      "Nombre": "Essalud",
+    },
+  ],
+  "Descuentos": [
+    {
+      "Monto": 195,
+      "Nombre": "ONP",
+    },
+  ],
+  "Ingresos": 1500,
+  "Mes": "2026-11",
+  "Neto": 1305,
+  "Pagos": [
+    {
+      "Monto": 1500,
+      "Nombre": "Sueldo",
+    },
+  ],
+  "Tipo": "M",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > MEF 1`] = `
+{
+  "Descuentos": [
+    {
+      "Monto": 15.7,
+      "Nombre": "Tardanzas",
+    },
+    {
+      "Monto": 37,
+      "Nombre": "Empresa de seguros",
+    },
+    {
+      "Monto": 129.51,
+      "Nombre": "AFP aporte",
+    },
+    {
+      "Monto": 130,
+      "Nombre": "Impuesto a la renta",
+    },
+    {
+      "Monto": 20.07,
+      "Nombre": "AFP comisión",
+    },
+    {
+      "Monto": 17.48,
+      "Nombre": "AFP seguro",
+    },
+  ],
+  "Ingresos": 1295.05,
+  "Mes": "2026-05",
+  "Neto": 945.29,
+  "Pagos": [
+    {
+      "Monto": 900.04,
+      "Nombre": "Rem. básica",
+    },
+    {
+      "Monto": 5.01,
+      "Nombre": "Refrigerio y movilidad",
+    },
+    {
+      "Monto": 390,
+      "Nombre": "D.U 037-94",
+    },
+  ],
+  "Tipo": "M",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > SUNAT AFP 1`] = `
+{
+  "Aportes": [
+    {
+      "Monto": 110.7,
+      "Nombre": "Essalud",
+    },
+  ],
+  "Descuentos": [
+    {
+      "Monto": 46.5,
+      "Nombre": "AFP comisión",
+    },
+    {
+      "Monto": 35,
+      "Nombre": "Renta de quinta",
+    },
+    {
+      "Monto": 41.1,
+      "Nombre": "AFP seguro",
+    },
+    {
+      "Monto": 300,
+      "Nombre": "AFP aporte",
+    },
+  ],
+  "Ingresos": 3000,
+  "Mes": "2026-11",
+  "Neto": 2577.4,
+  "Pagos": [
+    {
+      "Monto": 3000,
+      "Nombre": "Remuneración o jornal básico",
+    },
+  ],
+  "Tipo": "M",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > SUNAT GRATI 1`] = `
+{
+  "Aportes": [
+    {
+      "Monto": 110.7,
+      "Nombre": "Essalud",
+    },
+  ],
+  "Descuentos": [
+    {
+      "Monto": 40,
+      "Nombre": "Renta de quinta",
+    },
+  ],
+  "Ingresos": 3270,
+  "Mes": "2026-12",
+  "Neto": 3230,
+  "Pagos": [
+    {
+      "Monto": 3000,
+      "Nombre": "Gratificaciones de fiestas patrias",
+    },
+    {
+      "Monto": 270,
+      "Nombre": "Bonificación extraordinaria temporal",
+    },
+  ],
+  "Tipo": "G",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > SUNAT ONP 1`] = `
+{
+  "Aportes": [
+    {
+      "Monto": 110.7,
+      "Nombre": "Essalud",
+    },
+  ],
+  "Descuentos": [
+    {
+      "Adelanto": true,
+      "Monto": 200,
+      "Nombre": "Anticipo de sueldo",
+    },
+    {
+      "Monto": 175.89,
+      "Nombre": "ONP",
+    },
+  ],
+  "Ingresos": 1353,
+  "Mes": "2026-11",
+  "Neto": 977.11,
+  "Pagos": [
+    {
+      "Monto": 1230,
+      "Nombre": "Remuneración o jornal básico",
+    },
+    {
+      "Monto": 123,
+      "Nombre": "Asignación familiar",
+    },
+  ],
+  "Tipo": "M",
+  "motivo": null,
+}
+`;
+
+exports[`lee boletas, gratificaciones y CTS de distintas empresas > UTILIDADES 1`] = `
+{
+  "Descuentos": [
+    {
+      "Monto": 144,
+      "Nombre": "Renta de quinta",
+    },
+  ],
+  "Ingresos": 1800,
+  "Mes": "2026-03",
+  "Neto": 1656,
+  "Pagos": [
+    {
+      "Monto": 1800,
+      "Nombre": "Participación en utilidades",
+    },
+  ],
+  "Tipo": "M",
+  "motivo": null,
+}
+`;
+
+exports[`lee los estados de cuenta de cada banco > BANBIF 3 lineas 1`] = `
+"banco=BanBif ult4=null signos=normal total=null saldo=null periodo=2026-11-09 anio=false
+  2026-11-08 cargo PEN 310.15  | INTERESES
+  2026-10-28 compra PEN 471.8  | SODIMAC LIMA PE"
+`;
+
+exports[`lee los estados de cuenta de cada banco > BANBIF TC 1`] = `
+"banco=BanBif ult4=1234 signos=normal total={"banco":1093.37,"leido":1045.45,"coincide":true} saldo=null periodo=2026-11-09 anio=false
+  2026-11-08 cargo USD 6.5  | SEGURO DESGRAVAMEN
+  2026-11-08 cargo PEN 310.15  | INTERESES
+  2026-11-08 cargo USD 0.73  | INTERESES
+  2026-10-10 compra USD 4.12  | GOOGLE ONE 650-2530000 CA
+  2026-10-26 compra PEN 54.5  | OTTO GRILL - MARSANO SAN ISIDRO PE
+  2026-10-28 compra PEN 209  | PAGO MOVISTAR 2267376 LIMA PER
+  2026-10-28 compra PEN 471.8  | SODIMAC LIMA PE
+  2026-10-24 abono PEN 888.9  | LIMA PAGO BIFNET 80157244 LIMA PER
+  2026-10-24 abono USD 17.08  | LIMA PAGO BIFNET 80157244 LIMA PER"
+`;
+
+exports[`lee los estados de cuenta de cada banco > BBVA EXCEL 1`] = `
+"banco=BBVA ult4=null signos=normal total=null saldo={"coincide":true,"final":{"monto":950,"hasta":"2026-11-30"}} periodo=2026-11-30 anio=false
+  2026-11-30 compra PEN 50  | COMPRA WONG
+  2026-11-28 abono PEN 1000  | ABONO HABERES"
+`;
+
+exports[`lee los estados de cuenta de cada banco > BBVA cuenta menosFinal=false 1`] = `
+"banco=BBVA ult4=null signos=normal total=null saldo={"coincide":true,"final":{"monto":5434.45,"hasta":"2026-11-30"}} periodo=2026-11-30 anio=false
+  2026-11-05 abono PEN 2000  | ABONO HABERES EMPRESA X
+  2026-11-06 compra PEN 1500  | TRANSF.INTERBANCARIA.CCE 445566
+  2026-11-06 cargo PEN 0.05  | ITF
+  2026-11-07 compra PEN 20.5  | COMPRA TAMBO LIMA
+  2026-11-08 compra PEN 38  | COMPRA AMAZON
+  2026-11-30 cargo PEN 7  | COMISION DE MANTENIMIENTO"
+`;
+
+exports[`lee los estados de cuenta de cada banco > BBVA cuenta menosFinal=true 1`] = `
+"banco=BBVA ult4=null signos=normal total=null saldo={"coincide":true,"final":{"monto":5434.45,"hasta":"2026-11-30"}} periodo=2026-11-30 anio=false
+  2026-11-05 abono PEN 2000  | ABONO HABERES EMPRESA X
+  2026-11-06 compra PEN 1500  | TRANSF.INTERBANCARIA.CCE 445566
+  2026-11-06 cargo PEN 0.05  | ITF
+  2026-11-07 compra PEN 20.5  | COMPRA TAMBO LIMA
+  2026-11-08 compra PEN 38  | COMPRA AMAZON
+  2026-11-30 cargo PEN 7  | COMISION DE MANTENIMIENTO"
+`;
+
+exports[`lee los estados de cuenta de cada banco > FALABELLA CMR 1`] = `
+"banco=Falabella ult4=4455 signos=normal total={"banco":195.3,"leido":195.3,"coincide":true} saldo=null periodo=2026-11-10 anio=false
+  2026-10-15 compra PEN 85.3  | TOTTUS ANGAMOS 01/01
+  2026-11-01 compra PEN 110 2/6 | SAGA FALABELLA 02/06
+  2026-10-20 abono PEN 300  | PAGO EN CAJA"
+`;
+
+exports[`lee los estados de cuenta de cada banco > INTERBANK EXCEL 1`] = `
+"banco=null ult4=null signos=normal total=null saldo={"coincide":true,"final":{"monto":1184.5,"hasta":"2026-11-04"}} periodo=2026-11-04 anio=false
+  2026-11-03 compra PEN 15.5  | COMPRA POS TAMBO
+  2026-11-04 abono PEN 200  | TRANSFERENCIA LUIS SOTO"
+`;
+
+exports[`lee los estados de cuenta de cada banco > INTERBANK TC 1`] = `
+"banco=Interbank ult4=null signos=normal total={"banco":450,"leido":450,"coincide":true} saldo=null periodo=2026-11-18 anio=false
+  2026-10-19 compra PEN 150  | WONG MIRAFLORES LIMA
+  2026-10-24 compra USD 12.9  | NETFLIX.COM
+  2026-11-10 compra PEN 100 4/12 | HIRAOKA SAN MIGUEL 04/12
+  2026-11-18 cargo PEN 195  | INTERESES
+  2026-11-18 cargo PEN 5  | SEGURO DE DESGRAVAMEN
+  2026-11-05 abono PEN 500  | PAGO INTERBANK APP"
+`;
+
+exports[`lee los estados de cuenta de cada banco > INTERBANK cuenta 1`] = `
+"banco=Interbank ult4=null signos=normal total=null saldo={"coincide":true,"final":{"monto":1454.96,"hasta":"2026-11-04"}} periodo=2026-11-30 anio=false
+  2026-11-02 abono PEN 800  | TRANSFERENCIA RECIBIDA LUIS SOTO 0012345
+  2026-11-02 cargo PEN 0.04  | ITF
+  2026-11-03 compra PEN 45  | PLIN A ROSA DIAZ 0012346
+  2026-11-04 abono PEN 300  | PAGO TARJETA DE CREDITO"
+`;
+
+exports[`lee los estados de cuenta de cada banco > NACION 1`] = `
+"banco=Banco de la Nación ult4=null signos=normal total=null saldo={"coincide":true,"final":{"monto":1099.95,"hasta":"2026-11-03"}} periodo=2026-11-03 anio=false
+  2026-11-02 abono PEN 1500  | ABONO PLANILLA 55512
+  2026-11-03 compra PEN 400  | RET.CAJERO 55513
+  2026-11-03 cargo PEN 0.05  | ITF"
+`;
+
+exports[`lee los estados de cuenta de cada banco > RIPLEY coma 1`] = `
+"banco=Ripley ult4=null signos=normal total={"banco":1150.5,"leido":1150.5,"coincide":true} saldo=null periodo=2026-11-15 anio=false
+  2026-11-02 compra PEN 1150.5 1/3 | RIPLEY JOCKEY 1/3
+  2026-11-05 abono PEN 200  | PAGO RIPLEY"
+`;
+
+exports[`lee los estados de cuenta de cada banco > SCOTIABANK EXCEL 1`] = `
+"banco=null ult4=null signos=normal total=null saldo=null periodo=2026-11-05 anio=false
+  2026-11-03 compra PEN 35.9  | COMPRA TOTTUS
+  2026-11-05 abono PEN 500  | DEPOSITO EFECTIVO"
+`;
+
+exports[`lee los estados de cuenta de cada banco > SCOTIABANK TC 1`] = `
+"banco=Scotiabank ult4=7788 signos=normal total={"banco":400,"leido":400,"coincide":true} saldo=null periodo=2026-11-20 anio=false
+  2026-10-25 compra PEN 200  | PLAZA VEA SAN BORJA
+  2026-11-01 compra USD 5.99  | SPOTIFY P2F
+  2026-11-10 abono PEN 600  | PAGO APP SCOTIABANK
+  2026-11-20 cargo PEN 50  | INTERES COMPENSATORIO
+  2026-11-15 compra PEN 150 3/12 | LA CURACAO 03 DE 12"
+`;
+
+exports[`lee los estados de cuenta de cada banco > SCOTIABANK cuenta 1`] = `
+"banco=Scotiabank ult4=null signos=normal total=null saldo={"coincide":true,"final":{"monto":270,"hasta":"2026-11-06"}} periodo=2026-11-30 anio=false
+  2026-11-05 abono PEN 250  | TRANSFERENCIA DE TERCEROS
+  2026-11-06 compra PEN 80  | RETIRO CAJERO"
+`;

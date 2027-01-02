@@ -21,7 +21,7 @@ export const claveMes = (f: Date) => `${f.getFullYear()}-${String(f.getMonth() +
 
 /** "PAGO DE TARJETA", "PAGO RECIBIDO GRACIAS"...: paga la deuda, no es una compra. "Pago de luz" si es un gasto comun. */
 export const esPagoTarjeta = (descripcion?: string | null) =>
-  /\bPAGO (?:(?:DE |CON |A )?(?:SU |LA |TU )?TARJETA|RECIBIDO|AUTOMATICO|EFECTUADO|DIRIG(?:IDO|\b)|BANCA (?:MOVIL|INTERNET|POR INTERNET)|DEUDA PENDIENTE TC)|\bPAG\.(?:DIR\.)?T\.PROP\.|\bSU PAGO\b|^PAGO\b.*GRACIAS/.test((descripcion ?? "").normalize("NFD").replace(/\p{M}/gu, "").toUpperCase());
+  /\bPAGO (?:(?:DE |CON |A )?(?:SU |LA |TU )?TARJETA|RECIBIDO|AUTOMATICO|EFECTUADO|DIRIG(?:IDO|\b)|BANCA (?:MOVIL|INTERNET|POR INTERNET)|DEUDA PENDIENTE TC)|\bPAG\.(?:DIR\.)?T\.PROP\.|\bSU PAGO\b|^(?:PAGO|PAG) (?:BIFNET|(?:APP |BANCA )?(?:SCOTIABANK|INTERBANK|BBVA|BANBIF|FALABELLA|RIPLEY)(?: APP)?)\b|^PAGO\b.*GRACIAS/.test((descripcion ?? "").normalize("NFD").replace(/\p{M}/gu, "").toUpperCase());
 
 /** Le devolvieron algo que usted pago: se guarda como un gasto con monto negativo, y asi se resta solo de todos los totales. */
 export const esDevolucion = (t: { Monto: number; categoria?: { Tipo: string } | null }) => t.categoria?.Tipo === "G" && t.Monto < 0;

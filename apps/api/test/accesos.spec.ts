@@ -395,6 +395,29 @@ describe('control de accesos', () => {
     expect([r.status, r.json.message]).toEqual([429, 'Demasiados intentos. Espere 15 minutos e intente otra vez.']);
   });
 
+  it('sin señales por mas de 7 minutos la sesion se cierra, aunque la pagina ya no exista', async () => {
+    const servicio = app.get(AccesosService);
+    const { Id: UsuarioId } = usuarios.filas[0];
+    const abrir = async () => (await servicio.registrar(UsuarioId, 'INGRESO', 'C', {}))!;
+    const [usada, olvidada, otra] = [await abrir(), await abrir(), await abrir()];
+    let ahora = Date.now();
+    const reloj = vi.spyOn(Date, 'now').mockImplementation(() => ahora);
+    try {
+      for (const Id of [usada, olvidada, otra]) expect(await servicio.abierta(Id, UsuarioId)).not.toBeNull();
+      ahora += 5 * 60_000;
+      expect(await servicio.abierta(usada, UsuarioId)).not.toBeNull(); // cada peticion la renueva
+      ahora += 3 * 60_000;
+      expect(await servicio.abierta(otra, UsuarioId)).toBeNull(); // su token ya no sirve
+      await servicio.cerrarInactivas();
+      const cerrada = (Id: number) => !!accesos.filas.find((f) => f.Id === Id)!.CerradaEn;
+      expect([usada, olvidada, otra].map(cerrada)).toEqual([false, true, true]);
+      expect(await servicio.abierta(olvidada, UsuarioId)).toBeNull();
+      expect(await servicio.abierta(usada, UsuarioId)).not.toBeNull();
+    } finally {
+      reloj.mockRestore();
+    }
+  });
+
   it('sin el script 010 no crea cuentas', async () => {
     vi.spyOn(usuarios, 'find').mockRejectedValueOnce(Object.assign(new Error('Invalid column'), { number: 207 }));
     const r = await pedir('/auth/registro', { body: cuenta('Eva') });

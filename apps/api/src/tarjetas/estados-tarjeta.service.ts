@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import type { CierreLeido, EstadoTarjetaInput } from '@cf/shared';
 import { exigirScript, faltaColumna } from '../common/columna';
+import { Turnos } from '../common/turno';
 import { EstadoTarjeta, PagoTarjeta } from './entities/estado-tarjeta.entity';
 import { Tarjeta } from './entities/tarjeta.entity';
 
@@ -24,6 +25,8 @@ export async function cierresDe(estados: Repository<EstadoTarjeta>, ids: number[
 /** Lo leido de los estados de cuenta: en credito, lo que habia que pagar en cada cierre; en debito, el saldo que quedo ese dia. Antes vivia solo en el navegador donde se importo. */
 @Injectable()
 export class EstadosTarjetaService {
+  private readonly turnos = new Turnos();
+
   constructor(
     @InjectRepository(Tarjeta) private readonly tarjetas: Repository<Tarjeta>,
     @InjectRepository(EstadoTarjeta) private readonly estados: Repository<EstadoTarjeta>,
@@ -51,12 +54,12 @@ export class EstadosTarjetaService {
   /** Reemplaza lo de esa tarjeta: todo o nada */
   async guardar(UsuarioId: number, TarjetaId: number, { cierres, pagos }: EstadoTarjetaInput): Promise<{ mensaje: string }> {
     if (!(await this.tarjetas.existsBy({ Id: TarjetaId, UsuarioId, Tipo: In(['C', 'D']) }))) throw new NotFoundException('Tarjeta no encontrada');
-    await this.estados.manager.transaction(async (m) => {
+    await this.turnos.hacer(String(TarjetaId), () => this.estados.manager.transaction(async (m) => {
       await m.delete(EstadoTarjeta, { TarjetaId });
       await m.delete(PagoTarjeta, { TarjetaId });
       if (cierres.length) await m.save(EstadoTarjeta, cierres.map((c) => m.create(EstadoTarjeta, { TarjetaId, Hasta: c.hasta, Total: c.total, Utilizada: c.utilizada ?? null, Descontados: c.utilizada == null ? null : JSON.stringify(c.descontados ?? []) })), { chunk: 200 });
       if (pagos.length) await m.save(PagoTarjeta, pagos.map((p) => m.create(PagoTarjeta, { TarjetaId, ...p })), { chunk: 200 });
-    }).catch((e) => exigirScript(e, SCRIPT));
+    })).catch((e) => exigirScript(e, SCRIPT));
     return { mensaje: 'Estados de cuenta guardados' };
   }
 }

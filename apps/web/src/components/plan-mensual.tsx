@@ -12,6 +12,7 @@ import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { mensajeError, usePlanMensual, useRefrescar } from "@/lib/data";
 import { useRecorridoPendiente } from "@/lib/recorrido";
+import { useVideoPendiente } from "@/lib/videos";
 import { formatMoney } from "@/lib/format";
 import type { PlanMensual } from "@/lib/types";
 import { validar } from "@/lib/validar";
@@ -79,7 +80,7 @@ export function PlanDialog({ open, onOpenChange, actual }: Props) {
           </span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <DialogTitle>{fijado ? "Editar plan del mes" : "Arme su plan del mes"}</DialogTitle>
-            <DialogDescription>Verá cuánto le queda y le avisaremos antes de pasarse.</DialogDescription>
+            <DialogDescription>{actual?.DeBoletas ? `${actual.DeBoletas === 1 ? "Según su boleta" : `Promedio de sus ${actual.DeBoletas} boletas`}. Cambie lo que necesite.` : "Verá cuánto le queda y le avisaremos antes de pasarse."}</DialogDescription>
           </div>
         </DialogHeader>
         <form onSubmit={guardar} className="mt-1 flex flex-col gap-5">
@@ -192,11 +193,12 @@ const LUEGO = "cf_plan_luego";
 export function PedirPlan() {
   const { data } = usePlanMensual();
   const recorrido = useRecorridoPendiente();
+  const video = useVideoPendiente();
   const sesion = useAuth((s) => s.token)?.slice(-12) ?? "";
   const [luego, setLuego] = useState(() => sessionStorage.getItem(LUEGO));
   return (
     <PlanDialog
-      open={!recorrido && data?.Ingreso === null && luego !== sesion}
+      open={!recorrido && video === null && data?.Ingreso === null && luego !== sesion}
       onOpenChange={() => {
         sessionStorage.setItem(LUEGO, sesion);
         setLuego(sesion);

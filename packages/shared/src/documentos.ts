@@ -43,7 +43,7 @@ function fechaInicial(s: string, hoy: Date): { fecha: string; resto: string; con
 
 const FECHA_COMPLETA = new RegExp(`(?<!\\d)(\\d{1,2})(?:[/.-](\\d{1,2})[/.-](20\\d{2}|\\d{2})(?![\\d/-])|[ /.-]*(?:DE )?(${MES})(?![A-Z])(?:[ /.,-]*(?:DEL? )?(20\\d{2})(?!\\d)|[/.-](\\d{2})(?![\\d.,])))`, "g");
 const CORTE = /CORTE|CIERRE|PERIODO|FACTURACION/;
-const PAGO = /DIA DE PAGO|FECHA (?:LIMITE )?DE PAGO|VENCIMIENTO/;
+const PAGO = /(?:DIA|FECHA) (?:MAXIM[OA] |LIMITE )?DE PAGO|FECHA (?:LIMITE )?DE PAGO|VENCIMIENTO/;
 
 const fechasCompletas = (s = "") =>
   [...s.matchAll(FECHA_COMPLETA)].flatMap((m) => {
@@ -53,25 +53,33 @@ const fechasCompletas = (s = "") =>
     return f.getMonth() === mes - 1 ? [f.getTime()] : [];
   });
 
-/** Fecha de corte (o, si no aparece, la de pago) escrita con anio: ubica en su anio los consumos que no lo traen. */
-function fechaDelEstado(lineas: string[], hoy: Date): Date | null {
+/** Fecha de corte (`CORTE`) o de pago (`PAGO`) escrita con anio: ubica en su anio los consumos que no lo traen. */
+function fechaDelEstado(lineas: string[], hoy: Date, re: RegExp): Date | null {
   const fechas = fechasCompletas;
-  for (const re of [CORTE, PAGO]) {
-    for (const [i, l] of lineas.entries()) {
-      if (!re.test(l) || /PROXIM|MEMBRESIA/.test(l) || fechaInicial(l, hoy)) continue;
-      const aqui = fechas(l);
-      // en cuadro, la fecha va debajo; el BCP deja una linea entre el titulo y las fechas
-      const debajo = fechas(lineas[i + 1]);
-      const halladas = aqui.length ? aqui : debajo.length || re === PAGO ? debajo : fechas(lineas[i + 2]);
-      if (halladas.length) return new Date(Math.min(Math.max(...halladas), hoy.getTime()));
-    }
+  for (const [i, l] of lineas.entries()) {
+    if (!re.test(l) || /PROXIM|MEMBRESIA/.test(l) || fechaInicial(l, hoy)) continue;
+    // "Facturacion: 20/11 Ultimo dia de pago: 15/12" en la misma linea: cada fecha sigue a su titulo
+    const [corte, pago] = [l.search(CORTE), l.search(PAGO)];
+    const suya = re === CORTE && pago > corte ? fechas(l.slice(corte, pago)) : re === CORTE && pago >= 0 ? fechas(l.slice(corte)) : [];
+    const aqui = suya.length ? suya : fechas(l);
+    // en cuadro, la fecha va debajo; el BCP deja una linea entre el titulo y las fechas
+    const debajo = fechas(lineas[i + 1]);
+    const halladas = aqui.length ? aqui : debajo.length || re === PAGO ? debajo : fechas(lineas[i + 2]);
+    if (halladas.length) return new Date(Math.min(Math.max(...halladas), hoy.getTime()));
   }
   return null;
 }
 
+/** Dia en que se imprimio, suelto en su linea: basta para saber el anio */
+function fechaImpresa(lineas: string[], hoy: Date): Date | null {
+  const dias = lineas.flatMap((l) => (/^(?:FECHA(?: DE (?:EMISION|IMPRESION|CONSULTA|GENERACION))?[ :]*|EMITIDO (?:EL )?|IMPRESO (?:EL )?)?\d{1,2}[/.-]\d{1,2}[/.-](?:20)?\d{2}(?: \d{1,2}:\d{2}.*)?$/.test(l) ? fechasCompletas(l) : [])).filter((f) => f <= hoy.getTime());
+  return dias.length ? new Date(Math.max(...dias)) : null;
+}
+
 /** "01/06/25 AL 30/06/25": periodo de un estado, en milisegundos */
 function rango(texto: string, hoy: Date): { desde: number; hasta: number } | null {
-  if (/PROXIM|MEMBRESIA/.test(texto) || importes(texto).length || fechaInicial(texto, hoy)) return null;
+  const solo = /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4} ?(?:AL?|HASTA(?: EL)?|-) ?\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$/.test(texto);
+  if (/PROXIM|MEMBRESIA/.test(texto) || importes(texto).length || (!solo && fechaInicial(texto, hoy))) return null;
   const f = fechasCompletas(texto);
   const dias = f.length === 2 ? (f[1] - f[0]) / 86_400_000 : 0;
   return dias >= 20 && dias <= 100 ? { desde: f[0], hasta: Math.min(f[1], hoy.getTime()) } : null;
@@ -94,26 +102,47 @@ function separarEstados(lineas: Linea[], hoy: Date): { lineas: Linea[]; hasta: D
   return tramos;
 }
 
-type Columna = "soles" | "dolares" | "cargo" | "abono" | "saldo";
+/** importe: una sola columna, el signo dice si entra o sale; otra: cifras que no son el monto (capital, interes, compra original) */
+type Columna = "soles" | "dolares" | "cargo" | "abono" | "saldo" | "importe" | "itf" | "otra";
+const DOLARES = /DOLARES|US\$|USD/;
+/* Primero que es y despues en que moneda: "Saldo S/" es el saldo, no un monto en soles */
 const COLUMNAS: [RegExp, Columna][] = [
-  [/DOLARES|US\$|USD/, "dolares"],
-  [/SOLES|S\//, "soles"],
+  [/SALDO/, "saldo"],
+  [/^(?:CARGOS?|DEBE) ?[/-] ?(?:ABONOS?|HABER)/, "importe"],
   [/CARGO|DEBE|RETIRO/, "cargo"],
   [/ABONO|HABER|DEPOSITO/, "abono"],
-  [/SALDO/, "saldo"],
+  [/^I\.?T\.?F\.?$/, "itf"],
+  [/^(?:CAPITAL|INTERES(?:ES)?|AMORTIZACION|(?:MONTO|IMPORTE|VALOR) (?:ORIGINAL|(?:DE (?:LA )?)?(?:COMPRA|CONSUMO|TOTAL)))(?: (?:S\/|US\$).*)?$/, "otra"],
+  [DOLARES, "dolares"],
+  [/SOLES|S\//, "soles"],
+  [/^(?:(?:VALOR|MONTO|IMPORTE)(?: (?:DE )?(?:LA )?CUOTA)?|CUOTA (?:DEL MES|MENSUAL)|TOTAL)$/, "importe"],
 ];
+type Titulo = { tipo: Columna; fin: number; dolares: boolean };
+/* Columnas que no describen el movimiento: su tipo, el lugar, la oficina o el numero de operacion */
+const SOBRANTE = /^(?:TIPO|LUGAR|CAN(?:AL)?\b|OFICINA|(?:N[°ºRO.]*|NUMERO|COD[A-Z.]*) ?(?:DE )?(?:OPER|MOV|DOC|REF)|T\.?E\.?A|TASA)/;
 
 /** Encabezado con dos o mas columnas de importes, sin cifras. */
-function encabezado(l: Linea): { tipo: Columna; fin: number }[] | null {
+function encabezado(l: Linea): { columnas: Titulo[]; sobran: Linea["trozos"] } | null {
   if (importes(l.texto).length) return null;
   const halladas = l.trozos.flatMap((t) => {
-    const c = COLUMNAS.find(([re]) => re.test(plano(t.texto)));
-    return c ? [{ tipo: c[1], fin: t.fin }] : [];
+    const titulo = plano(t.texto);
+    const c = COLUMNAS.find(([re]) => re.test(titulo));
+    return c ? [{ tipo: c[1], fin: t.fin, dolares: DOLARES.test(titulo) }] : [];
   });
-  return new Set(halladas.map((h) => h.tipo)).size >= 2 ? halladas : null;
+  if (!halladas.some((h) => h.tipo !== "otra" && h.tipo !== "itf") || new Set(halladas.map((h) => `${h.tipo}${h.dolares}`)).size < 2) return null;
+  return { columnas: halladas, sobran: l.trozos.filter((t) => SOBRANTE.test(plano(t.texto))) };
 }
 
-const columnaDe = (columnas: { tipo: Columna; fin: number }[], fin: number): Columna => columnas.reduce((a, b) => (Math.abs(b.fin - fin) < Math.abs(a.fin - fin) ? b : a)).tipo;
+const columnaDe = (columnas: Titulo[], fin: number): Titulo => columnas.reduce((a, b) => (Math.abs(b.fin - fin) < Math.abs(a.fin - fin) ? b : a));
+
+/** El texto del movimiento sin esas columnas. Si no quedara descripcion, se deja completo */
+function sinSobrantes(l: Linea, sobran: Linea["trozos"]): string {
+  const completo = plano(l.texto);
+  if (!sobran.length || l.trozos.length < 3) return completo;
+  const quedan = l.trozos.filter((t) => importes(t.texto).length || !sobran.some((s) => t.x < s.fin && t.fin > s.x && t.x >= s.x - 25));
+  const texto = plano(quedan.map((t) => t.texto).join(" "));
+  return quedan.length < l.trozos.length && completo === plano(l.trozos.map((t) => t.texto).join(" ")) && /[A-Z]{3}/.test(texto.replace(new RegExp(`\\b(?:${MES})\\b`, "g"), "")) ? texto : completo;
+}
 
 export type Celda = string | number | boolean | Date | null | undefined;
 const TITULOS = { fecha: /FECHA/, monto: /MONTO|IMPORTE|CARGO|ABONO|DEBE|HABER|RETIRO|DEPOSITO/, saldo: /SALDO/, tipo: /TIPO|OPERACION|MOVIMIENTO/, origen: /ORIGEN|REMITENTE/, destino: /DESTINO|BENEFICIARIO/ };
@@ -136,7 +165,7 @@ export function lineasDeTabla(filas: Celda[][]): Linea[] {
   const titulos = filas[t];
   const fecha = titulos.findIndex((v) => es(v, TITULOS.fecha));
   const montos = titulos.flatMap((v, i) => (i !== fecha && es(v, TITULOS.monto) && !es(v, TITULOS.fecha) ? [i] : []));
-  const otras = titulos.map((_, i) => i).filter((i) => i !== fecha && !montos.includes(i) && !es(titulos[i], TITULOS.saldo) && !es(titulos[i], TITULOS.fecha));
+  const otras = titulos.map((_, i) => i).filter((i) => i !== fecha && !montos.includes(i) && !es(titulos[i], TITULOS.saldo) && !es(titulos[i], TITULOS.fecha) && !es(titulos[i], /^(?:LUGAR|CANAL|OFICINA|SUCURSAL)\b/));
   const origen = otras.find((i) => es(titulos[i], TITULOS.origen));
   const destino = otras.find((i) => es(titulos[i], TITULOS.destino));
   // Un solo monto no es "columna de cargos": quien decide es el signo o el texto
@@ -221,6 +250,13 @@ function fechaDeCuota(fecha: string, fin: Date): string {
   return cobro > fecha ? cobro : fecha;
 }
 
+/** "1.234,56" en todo el archivo: se pasa a "1,234.56" */
+export function conPunto(lineas: Linea[]): Linea[] {
+  if (lineas.some((l) => importes(l.texto).length) || !lineas.some((l) => l.texto.match(CON_COMA))) return lineas;
+  const punto = (s: string) => s.replace(CON_COMA, (v) => v.replaceAll(".", "").replace(",", "."));
+  return lineas.map((l) => ({ ...l, texto: punto(l.texto), trozos: l.trozos.map((t) => ({ ...t, texto: punto(t.texto) })) }));
+}
+
 const TOTAL_BANCO = /TOTAL FACTURADO|PAGO TOTAL|TOTAL A PAGAR|DEUDA TOTAL|TOTAL DEL (?:MES|PERIODO)|PAGO DEL MES/;
 const RESUMEN = /TOTAL|MINIMO|LIMITE|VENCIM|CORTE|CIERRE|PERIODO|PROXIM|LINEA DE|SALDO/;
 const CON_COMA = /(?<![\d.,])-?\d{1,3}(?:\.?\d{3})*,\d{2}(?![\d.,])/g;
@@ -238,12 +274,13 @@ function comprobar(consumos: Consumo[], textos: string[], saldoAnterior: number)
   // El total puede ser solo lo del periodo o arrastrar el saldo anterior menos los pagos
   const posibles = [leido, centimos(saldoAnterior + leido - suma(true))];
   let declarado = 0;
+  const dosMonedas = textos.some((t) => /SOLES.*DOLARES|S\/.*US\$/.test(t) && !importes(t).length);
   for (const [i, t] of textos.entries()) {
-    if (!TOTAL_BANCO.test(t)) continue;
+    if (!TOTAL_BANCO.test(t) || /ANTERIOR/.test(t)) continue;
     const aqui = importes(t);
     const banco = (aqui.length ? aqui : importes(textos[i + 1] ?? "")).find((v) => posibles.some((p) => Math.abs(p - v) < 0.015));
     if (banco !== undefined && banco > 0) return { banco, leido, coincide: true };
-    if (aqui.length && !/US\$|DOLAR|USD/.test(t)) declarado ||= aqui.at(-1)!;
+    if (aqui.length && !/US\$|DOLAR|USD/.test(t)) declarado ||= dosMonedas && aqui.length === 2 ? aqui[0] : aqui.at(-1)!;
   }
   return declarado > 0 ? { banco: declarado, leido, coincide: false } : null;
 }
@@ -354,10 +391,7 @@ type Estado = { consumos: Consumo[]; signos: Signos; /** Solo en cuentas y bille
  * la busca en cualquier parte de la linea.
  */
 export function leerEstado(originales: Linea[], hoy = new Date(), /** Debito o billetera: ahi el signo menos es dinero que sale */ cuenta = false, /** Solo en credito */ alReves?: ComprasSon): Estado {
-  // 1.234,56 en todo el archivo: se pasa a 1,234.56
-  const conComa = !originales.some((l) => importes(l.texto).length) && originales.some((l) => l.texto.match(CON_COMA));
-  const punto = (s: string) => s.replace(CON_COMA, (v) => v.replaceAll(".", "").replace(",", "."));
-  const lineas = conComa ? originales.map((l) => ({ texto: punto(l.texto), trozos: l.trozos.map((t) => ({ ...t, texto: punto(t.texto) })) })) : originales;
+  const lineas = conPunto(originales);
   const directo = leerTramos(lineas, hoy, cuenta, alReves);
   if (directo.consumos.length) return directo;
   const suelta = /(?<![\d/.-])(?:\d{1,2}[/-]\d{1,2}[/-](?:20)?\d{2}|20\d{2}-\d{2}-\d{2})(?![\d/-])/;
@@ -375,7 +409,7 @@ function leerTramos(lineas: Linea[], hoy: Date, cuenta: boolean, alReves?: Compr
   const inicio = textos.findIndex((t) => fechaInicial(t, hoy));
   const titulares = textos.slice(0, Math.max(0, inicio)).filter((t) => /^[A-Z ]+$/.test(t)).map((t) => t.split(" ")).filter((t) => t.length >= 2);
   const tramos = separarEstados(lineas, hoy);
-  if (tramos.length < 2) return leerLineas(lineas, hoy, cuenta, titulares, fechaDelEstado(textos, hoy) ?? tramos[0]?.hasta ?? null, alReves);
+  if (tramos.length < 2) return leerLineas(lineas, hoy, cuenta, titulares, fechaDelEstado(textos, hoy, CORTE) ?? tramos[0]?.hasta ?? fechaDelEstado(textos, hoy, PAGO), alReves);
 
   const leidos = tramos.map((t) => ({ ...leerLineas(t.lineas, hoy, cuenta, titulares, t.hasta, alReves), hasta: enTexto(t.hasta) })).sort((a, b) => b.hasta.localeCompare(a.hasta));
   const totales = leidos.flatMap((e) => e.total ?? []);
@@ -392,11 +426,14 @@ function leerTramos(lineas: Linea[], hoy: Date, cuenta: boolean, alReves?: Compr
 }
 
 function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: string[][], corte: Date | null, alReves?: ComprasSon): Estado {
-  const referencia = corte ?? hoy;
+  const impresa = corte ? null : fechaImpresa(lineas.map((l) => plano(l.texto)), hoy);
+  const referencia = corte ?? impresa ?? hoy;
   let anioSupuesto = false;
   const consumos: Consumo[] = [];
   let ultimos4: string | null = null;
-  let columnas: { tipo: Columna; fin: number }[] | null = null;
+  let columnas: Titulo[] | null = null;
+  let sobran: Linea["trozos"] = [];
+  let previa: Linea | null = null;
   let saldoAnterior = 0;
   let saldoInicial: number | null = null;
   /** Lo que el banco pasa de saldo a favor a cuotas: no es un gasto, pero entra en su total */
@@ -405,19 +442,22 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
   /** Por cada consumo, si vino con signo menos y si lo dice su columna */
   const signos: { menos: boolean; columna: Columna | null; saldo: number | null }[] = [];
   for (const l of lineas) {
-    const texto = plano(l.texto);
-    ultimos4 ??= /(?:\*{2,}|X{2,}|•{2,})[ -]*(\d{4})(?!\d)/.exec(texto)?.[1] ?? null;
-    columnas = encabezado(l) ?? columnas;
+    const titulos = encabezado(l);
+    // "Tipo de" puede ir una linea mas arriba que los demas titulos
+    if (titulos) ({ columnas, sobran } = { ...titulos, sobran: [...titulos.sobran, ...(previa && !importes(previa.texto).length ? previa.trozos.filter((t) => /^TIPO\b/.test(plano(t.texto))) : [])] });
+    previa = l;
+    const texto = sinSobrantes(l, sobran);
+    ultimos4 ??= /(?:\*{2,}|X{2,}|•{2,})[ -]*(\d{4})(?!\d)/.exec(plano(l.texto))?.[1] ?? null;
 
     const primera = fechaInicial(texto, referencia);
     if (!primera) {
       const [valor] = importes(texto);
-      if (/^(?:SALDO|DEUDA) (?:DEL MES )?ANTERIOR\b/.test(texto) && valor) saldoAnterior = valor;
+      if (/^(?:(?:SALDO|DEUDA) (?:DEL MES )?|PAGO TOTAL DEL MES (?:DEL )?PERIODO (?:DE FACTURACION )?)ANTERIOR\b/.test(texto) && valor) saldoAnterior = valor;
       if (cuenta && /^SALDO (?:ANTERIOR|INICIAL)\b/.test(texto) && valor !== undefined) saldoInicial ??= valor;
       if (corte && valor > 0 && CARGO_SIN_FECHA.test(texto) && !/%/.test(texto)) {
         const Descripcion = texto.replace(IMPORTE, " ").replace(/\s+/g, " ").trim().slice(0, 255);
         // Puede traer uno en soles y otro en dolares: lo dice la columna
-        const cargos = l.trozos.flatMap((t) => { const v = importes(t.texto); return v.length === 1 && v[0] > 0 ? [{ v: v[0], dolares: !!columnas && columnaDe(columnas, t.fin) === "dolares" }] : []; });
+        const cargos = l.trozos.flatMap((t) => { const v = importes(t.texto); return v.length === 1 && v[0] > 0 ? [{ v: v[0], dolares: !!columnas && columnaDe(columnas, t.fin).dolares }] : []; });
         if (!cargos.length && importes(texto).length === 1) cargos.push({ v: valor, dolares: false });
         for (const { v, dolares } of cargos) sinFecha.push({ Fecha: enTexto(corte), Descripcion, Monto: v, Moneda: dolares ? "USD" : "PEN", tipo: "cargo", cuota: null });
       }
@@ -431,30 +471,34 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
 
     let monto = 0;
     let columna: Columna | null = null;
+    let itf = 0;
+    let enDolares = false;
     let saldo: number | null = l.saldo ?? null;
     if (columnas) {
       for (const t of l.trozos) {
         const [v] = importes(t.texto);
         if (v === undefined || importes(t.texto).length > 1) continue;
         const cerca = columnaDe(columnas, t.fin);
-        if (cerca === "saldo") { saldo = v; continue; }
-        if (!v) continue;
+        if (cerca.tipo === "saldo") { saldo = v; continue; }
+        if (cerca.tipo === "itf") itf = Math.abs(v);
+        if (!v || cerca.tipo === "itf" || cerca.tipo === "otra") continue;
         monto = v;
-        columna = cerca;
+        columna = cerca.tipo;
+        enDolares = cerca.dolares;
       }
     }
     if (!monto) monto = importes(resto).filter((v) => v !== 0).at(-1) ?? 0;
     if (!monto) continue;
 
-    const dolares = columna === "dolares" || (columna !== "soles" && /US\$|\bUSD\b/.test(resto));
+    const dolares = enDolares || (columna !== "soles" && /US\$|\bUSD\b/.test(resto));
     // 50.00 CR, (50.00), - 50.00 o + 50.00: dinero a favor
     const aFavor = /\.\d{2} ?CR\b|\((?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}\)|(?:^| )[-+] ?(?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}(?!\d)/.test(resto);
     const Descripcion = resto.replace(/(\.\d{2}) ?CR\b/g, "$1").replace(IMPORTE, " ").replace(/(?:US\$|S\/\.?|\bUSD\b|\bPEN\b)/g, " ").replace(/\d+(?:\.\d+)? ?%/g, " ").replace(/\s+/g, " ")
       .replace(/\( *\)/g, " ").replace(/^[\s\-.*]+|[\s\-+*]+$/g, "").replace(/ PE CONSUMO$| (?:CONSUMO|CARGO)$/, "").slice(0, 255);
     if (/^SALDO A FAVOR\b/.test(Descripcion) && columna !== "dolares") traspaso += monto;
     if (!Descripcion || OMITIR.test(Descripcion)) continue;
-    if (!corte && !(segunda ?? primera).conAnio) anioSupuesto = true;
-    signos.push({ menos: monto < 0 || /(?:^| )- ?(?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}(?!\d)|\((?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}\)/.test(resto), columna, saldo });
+    if (!corte && !impresa && !(segunda ?? primera).conAnio) anioSupuesto = true;
+    signos.push({ menos: monto < 0 || /(?:^| )- ?(?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}(?!\d)|\((?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}\)/.test(resto), columna, saldo: itf && saldo !== null ? centimos(saldo + itf) : saldo });
     consumos.push({
       Fecha,
       Descripcion,
@@ -464,6 +508,11 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
       cuota: leerCuota(Descripcion),
       ...(Hora && Hora !== "00:00" ? { Hora } : {}), // a las 0:00 el banco solo puso el dia
     });
+    // El impuesto en su propia columna es otro cargo, y el saldo impreso ya lo desconto
+    if (itf) {
+      signos.push({ menos: true, columna: "cargo", saldo });
+      consumos.push({ Fecha, Descripcion: "ITF", Monto: itf, Moneda: dolares ? "USD" : "PEN", tipo: "cargo", cuota: null });
+    }
   }
   let orden: Signos = "normal";
   if (!cuenta) {
@@ -511,7 +560,7 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
     // El saldo final puede estar en su linea o, en un cuadro, en la de arriba o la de abajo
     const solo = (t = "") => (/^(?:S\/\.? ?)?-?[\d,]*\.\d{2}$/.test(t) ? importes(t) : []);
     const finales = textos.flatMap((t, i) => (/^SALDO(?! (?:ANTERIOR|INICIAL)\b)/.test(t) ? [...importes(t), ...solo(textos[i - 1]), ...solo(textos[i + 1])] : []));
-    const explicito = textos.flatMap((t) => (/^(?:NUEVO SALDO|SALDO (?:FINAL|ACTUAL|AL CIERRE))\b/.test(t) ? importes(t).slice(-1) : [])).at(-1) ?? null;
+    const explicito = textos.flatMap((t) => (/^(?:NUEVO SALDO|SALDO (?:FINAL|ACTUAL|AL CIERRE|A SU FAVOR))\b/.test(t) ? importes(t).slice(-1) : [])).at(-1) ?? null;
     saldo = comprobarSaldos(filas, saldoInicial, finales, explicito);
     // Con los totales del banco ya comprobados, un saldo suelto no es motivo de duda
     if (totalCuenta?.coincide && saldo && !saldo.coincide) saldo = null;

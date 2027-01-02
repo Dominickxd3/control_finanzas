@@ -5,7 +5,7 @@ import { conBilleteras, separarPropios, type EstadosGuardados } from "@cf/shared
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { Boleta, Buzon, Categoria, Configuracion, CorreoAvisos, ErrorRegistrado, Importacion, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, PlantillaBoleta, Sesion, Soporte, Tarjeta, Telegram, Transaccion, Usuario } from "@/lib/types";
+import type { Boleta, Buzon, Categoria, Configuracion, CorreoAvisos, ErrorRegistrado, Importacion, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, PlantillaBoleta, Sesion, Soporte, Tarjeta, Telegram, Transaccion, Usuario, VideoAyuda } from "@/lib/types";
 
 function useRecurso<T>(clave: string, ruta = `/${clave}`, activo = true) {
   const token = useAuth((s) => s.token);
@@ -60,6 +60,7 @@ export const useConfiguracionDe = (id: number) => useRecurso<Configuracion>(`con
 export const useImportaciones = () => useRecurso<{ Disponible: boolean; Importaciones: Importacion[] }>("importaciones");
 /** Empresas con nombres propios en su boleta */
 export const usePlantillas = () => useRecurso<PlantillaBoleta[]>("plantillas", "/importaciones/plantillas");
+export const useVideos = () => useRecurso<{ Disponible: boolean; Videos: VideoAyuda[] }>("videos");
 export const useSoporte = () => useRecurso<Soporte>("soporte");
 
 /** Vuelve a pedir los recursos indicados (o todos). */

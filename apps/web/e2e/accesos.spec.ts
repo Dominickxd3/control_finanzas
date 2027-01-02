@@ -399,7 +399,7 @@ test("soporte: entra sin pedir permiso y registra en esa cuenta, no guarda nada 
   await page.route("**/api/auth/perfil", normal);
   await page.route("**/api/estados-tarjeta", (r) => r.fulfill({ json: { Disponible: true, Tarjetas: { 1: { cierres: [{ hasta: "2026-12-27", total: 4321.09 }], pagos: [] } } } }));
   await page.route("**/api/plan-mensual", (r) => (r.request().headers().authorization === "Bearer token-soporte" ? r.fulfill({ json: { Ingreso: null, Gasto: null } }) : r.fallback())); // no debe pedirle su plan
-  const antes = await page.evaluate(() => JSON.stringify(localStorage));
+  const antes = await page.evaluate(() => JSON.stringify({ ...localStorage, cf_actividad: "" }));
   await entrada.getByRole("button", { name: "Entrar a su cuenta" }).click();
   const aviso = page.getByRole("status", { name: "Modo soporte" });
   await expect(aviso).toContainText(/Está en la cuenta.*de Ana María Torres.*Puede registrar, editar y eliminar/);
@@ -429,7 +429,7 @@ test("soporte: entra sin pedir permiso y registra en esa cuenta, no guarda nada 
   expect(libre[1]).toContain("no puede cambiar su contraseña");
   expect(enviados.map((e) => e.slice(0, 3))).toEqual([["POST", "/api/transacciones", "Bearer token-soporte"]]);
   enviados.length = 0;
-  expect(await page.evaluate(() => JSON.stringify(localStorage))).toBe(antes); // ni queda en el equipo
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage, cf_actividad: "" }))).toBe(antes); // ni queda en el equipo
   await page.reload();
   await expect(aviso).toBeVisible();
   await aviso.getByRole("button", { name: "Volver al administrador" }).click();
@@ -504,4 +504,204 @@ test("archivos: que tan bien se leen, que fallo y una plantilla nueva probada co
   await dialogo.getByRole("button", { name: "Guardar" }).click();
   await expect(dialogo).toBeHidden();
   expect(guardadas).toEqual([["/api/importaciones/plantillas", { Empresa: "Otra Empresa", Detecta: "otra empresa s.a.c.", Conceptos: [{ Busca: "Vale", Nombre: "Anticipo de sueldo", Adelanto: true }] }]]); // la prueba no se anota
+});
+
+test("sesion: cinco minutos sin uso la cierran, con la pagina abierta, cerrada o en el celular", async ({ page, context }) => {
+  test.slow();
+  await page.clock.install();
+  await preparar(page);
+  const llamadas: string[] = [];
+  page.on("request", (r) => { if (r.method() !== "OPTIONS") llamadas.push(new URL(r.url()).pathname.replace("/api", "")); });
+  const aviso = page.getByRole("alertdialog", { name: "¿Sigue ahí?" });
+  const cerrada = page.getByText("Cerramos su sesión por 5 minutos sin uso");
+  const sueldo = page.getByText("3 movimientos ·");
+  await page.goto("/transacciones");
+  await expect(sueldo).toBeVisible();
+
+  // Usandola no se cierra, y el servidor se entera
+  for (let i = 0; i < 3; i++) { await page.clock.runFor("03:00"); await page.mouse.move(200 + i * 20, 300); await page.mouse.wheel(0, 10); }
+  await expect(aviso).toBeHidden();
+  await expect.poll(() => llamadas.filter((l) => l === "/auth/actividad").length).toBeGreaterThanOrEqual(3);
+
+  // Sin tocar nada avisa un minuto antes; el mouse solo no cuenta como respuesta
+  await page.getByRole("button", { name: "Nueva transacción" }).click();
+  await page.getByLabel("Monto").fill("37.5");
+  await page.clock.runFor("04:10");
+  await expect(aviso).toBeVisible();
+  for (const [ancho, alto] of [[320, 640], [390, 844], [1280, 800]]) {
+    await page.setViewportSize({ width: ancho, height: alto });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/inactividad-${ancho}.png` });
+  }
+  await aviso.getByRole("button", { name: "Seguir conectado" }).click();
+  await expect(aviso).toBeHidden();
+  await expect(page.getByLabel("Monto")).toHaveValue("37.5");
+
+  await page.clock.runFor("05:05");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(cerrada).toBeVisible();
+  await page.screenshot({ path: "test-results/inactividad-login.png" });
+  expect(llamadas).toContain("/auth/salir");
+  expect(await page.evaluate(() => [localStorage.getItem("cf_token"), localStorage.getItem("cf_user")])).toEqual([null, null]);
+
+  // Vuelve a ingresar: sigue en la misma pantalla y con lo que escribia
+  await page.route("**/api/auth/login", (r) => r.fulfill({ json: { accessToken: "prueba", user: { id: 1, nombre: "Usuario Demo", email: "demo@ejemplo.test" } } }));
+  await page.getByLabel("Correo").fill("demo@ejemplo.test");
+  await page.getByLabel("Contraseña", { exact: true }).fill("no-es-real");
+  await page.getByRole("button", { name: "Ingresar", exact: true }).click();
+  await expect(page).toHaveURL(/\/transacciones$/);
+  await expect(page.getByLabel("Monto")).toHaveValue("37.5");
+
+  // Cierra la pagina y vuelve antes: sigue. Vuelve despues: pide ingresar sin mostrar nada
+  const reabrir = async (hace: number) => {
+    const otra = await context.newPage();
+    await preparar(otra);
+    await otra.addInitScript((ms) => localStorage.setItem("cf_actividad", String(Date.now() - ms)), hace);
+    const pedidos: string[] = [];
+    otra.on("request", (r) => pedidos.push(new URL(r.url()).pathname));
+    await otra.goto("/transacciones");
+    return { otra, pedidos };
+  };
+  await page.close();
+  const pronto = await reabrir(3 * 60_000);
+  await expect(pronto.otra.getByText("3 movimientos ·")).toBeVisible();
+  await pronto.otra.close();
+  const tarde = await reabrir(6 * 60_000);
+  await expect(tarde.otra).toHaveURL(/\/login$/);
+  await expect(tarde.otra.getByText("Cerramos su sesión por 5 minutos sin uso")).toBeVisible();
+  expect(tarde.pedidos).not.toContain("/api/transacciones");
+});
+
+test("sesion: en el celular, al volver a la app vencida el primer toque no la revive", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  await page.clock.install();
+  await preparar(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Resumen financiero" })).toBeVisible();
+  // El telefono duerme la pagina: ningun reloj corre, solo cambia la hora
+  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.setFixedTime(Date.now() + 6 * 60_000);
+  await page.touchscreen.tap(200, 400);
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByText("Cerramos su sesión por 5 minutos sin uso")).toBeVisible();
+  await ctx.close();
+});
+
+test("sesion: dentro de otra cuenta tambien se cierra, junto con la del administrador", async ({ page }) => {
+  await page.clock.install();
+  await preparar(page);
+  await page.addInitScript(() => { if (!localStorage.getItem("cf_inactivo")) sessionStorage.setItem("cf_soporte", JSON.stringify({ token: "token-soporte", user: { id: 2, nombre: "Ana María Torres", email: "ana@ejemplo.test" } })); });
+  const salidas: string[] = [];
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/salir")) salidas.push(`${new URL(r.url()).pathname} ${r.headers().authorization}`); });
+  await page.goto("/");
+  await expect(page.getByRole("status", { name: "Modo soporte" })).toBeVisible();
+  await page.clock.runFor("05:05");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByText("Cerramos su sesión por 5 minutos sin uso")).toBeVisible();
+  expect(salidas.sort()).toEqual(["/api/auth/salir Bearer prueba", "/api/soporte/salir Bearer token-soporte"]);
+  expect(await page.evaluate(() => sessionStorage.getItem("cf_soporte"))).toBeNull();
+});
+
+/** Reproductor de mentira con el mismo protocolo de YouTube: 10 segundos de video */
+const REPRODUCTOR = `<body style="margin:0;background:#222;color:#fff"><button onclick="ver()">Reproducir</button><button onclick="saltar()">Saltar al final</button><script>
+let t = 0; const decir = () => parent.postMessage(JSON.stringify({ event: "infoDelivery", info: { currentTime: t, duration: 10 } }), "*");
+addEventListener("message", decir);
+function ver() { const r = setInterval(() => { t += 0.5; decir(); if (t >= 10) clearInterval(r); }, 20); }
+function saltar() { t = 9.9; decir(); }
+</script>`;
+const videoDe = (Id: number, Titulo: string, Visto: boolean, extra = {}) => ({ Id, Youtube: "abcDEF12_-3", Titulo, Fecha: new Date().toISOString(), Visto, ...extra });
+
+test("video de ayuda: llega como notificacion, hay que verlo completo y queda en Preferencias", async ({ page }) => {
+  let visto = false;
+  await preparar(page);
+  await page.route("**/api/videos", (r) => r.fulfill({ json: { Disponible: true, Videos: [videoDe(4, "Cómo registrar sus gastos", visto)] } }));
+  await page.route("**/api/videos/4/visto", (r) => { visto = true; return r.fulfill({ json: {} }); });
+  await page.route("https://www.youtube-nocookie.com/**", (r) => r.fulfill({ contentType: "text/html", body: REPRODUCTOR }));
+  await page.goto("/");
+  const ventana = page.getByRole("dialog", { name: "Cómo registrar sus gastos" });
+  const continuar = ventana.getByRole("button", { name: "Continuar" });
+  await expect(ventana).toContainText("Véalo completo para continuar");
+  await page.keyboard.press("Escape");
+  await expect(continuar).toBeDisabled();
+  await sinDesborde(page, "video");
+  const marco = ventana.frameLocator("iframe");
+  await marco.getByText("Saltar al final").click();
+  await page.waitForTimeout(300);
+  await expect(continuar).toBeDisabled(); // adelantar no cuenta
+  await page.reload();
+  await marco.getByText("Reproducir").click();
+  await expect(continuar).toBeEnabled();
+  await continuar.click();
+  await expect(ventana).toBeHidden();
+  await page.getByRole("button", { name: /Notificaciones: \d+ sin leer/ }).first().click();
+  await page.getByRole("link", { name: /Nuevo video de ayuda.*Cómo registrar sus gastos/s }).click();
+  await expect(page).toHaveURL(/ver=preferencias/);
+  await page.getByRole("button", { name: "Ver video: Cómo registrar sus gastos" }).click();
+  await expect(ventana.frameLocator("iframe").getByText("Reproducir")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(ventana).toBeHidden();
+});
+
+test("video de ayuda: si YouTube no carga, nadie queda fuera de su cuenta", async ({ page }) => {
+  await page.clock.install();
+  await preparar(page, { videos: { Disponible: true, Videos: [videoDe(4, "Cómo registrar sus gastos", false)] } });
+  await page.route("https://www.youtube-nocookie.com/**", (r) => r.abort());
+  await page.goto("/");
+  const ventana = page.getByRole("dialog", { name: "Cómo registrar sus gastos" });
+  await expect(ventana.getByRole("button", { name: "Continuar" })).toBeDisabled();
+  await page.clock.runFor(13_000);
+  await expect(ventana).toContainText("no se pudo mostrar aquí");
+  await expect(ventana.getByRole("link", { name: "Abrir en YouTube" })).toHaveAttribute("href", "https://www.youtube.com/watch?v=abcDEF12_-3");
+  await expect(ventana.getByRole("button", { name: "Continuar" })).toBeEnabled();
+  await page.screenshot({ path: "test-results/video-fallo.png" });
+});
+
+test("video de ayuda: el administrador lo publica y ve quien falta", async ({ page }) => {
+  let lista: object[] = [];
+  let enviado: unknown;
+  await preparar(page, { "auth/perfil": { ...perfil, admin: true }, administracion: { sesionActual: 10, usuarios: [persona(2, "Ana María Torres", "A"), persona(1, "Usuario Demo", "A", { Rol: "A" })], accesos: [ingreso(10, 1)] } });
+  await page.route("**/api/videos", (r) => {
+    if (r.request().method() !== "POST") return r.fulfill({ json: { Disponible: true, Videos: lista } });
+    enviado = r.request().postDataJSON();
+    lista = [videoDe(4, "Cómo registrar sus gastos", true, { VistoPor: [1] })];
+    return r.fulfill({ status: 201, json: {} });
+  });
+  await page.route("**/api/administracion/personas/*", (r) => r.fulfill({ json: configuracion() }));
+  await page.route("**/api/errores/*", (r) => r.fulfill({ json: { Disponible: true, Errores: [] } }));
+  await page.goto("/accesos");
+  await page.getByRole("button", { name: "Video de ayuda" }).click();
+  const ventana = page.getByRole("dialog", { name: "Video de ayuda" });
+  await ventana.getByLabel("Enlace de YouTube").fill("https://vimeo.com/1");
+  await expect(ventana).toContainText("No es un enlace de un video de YouTube");
+  await expect(ventana.getByRole("button", { name: "Publicar" })).toBeDisabled();
+  await ventana.getByLabel("Enlace de YouTube").fill("https://youtu.be/abcDEF12_-3");
+  await ventana.getByLabel("Título").fill("Cómo registrar sus gastos");
+  await ventana.getByRole("button", { name: "Publicar" }).click();
+  await expect(ventana.getByRole("list", { name: "Videos publicados" })).toContainText(/Cómo registrar sus gastos.*Falta: Ana/);
+  expect(enviado).toEqual({ Titulo: "Cómo registrar sus gastos", Enlace: "https://youtu.be/abcDEF12_-3" });
+  await sinDesborde(page, "video-publicar");
+});
+
+test("perfil: con Google no se ofrece cambiar la contrasena; el plan sale de la boleta y en otra cuenta no hay botones que fallen", async ({ page }) => {
+  await preparar(page, {
+    "auth/sesiones": [{ Id: 10, Fecha: new Date().toISOString(), Metodo: "G", Navegador: "", Actual: true }],
+    "plan-mensual": { Sueldo: 2000, Descuentos: [{ Nombre: "AFP aporte", Monto: 200 }], IngresoMes: null, Boleta: null, Ingreso: 1800, Gasto: null, DeBoletas: 7 },
+    telegram: { Disponible: true, Conectado: false }, "correo-avisos": { Disponible: true, Activo: false }, buzon: { Disponible: true, Movimientos: [], SinLeer: [] },
+  });
+  await page.goto("/perfil");
+  await expect(page.getByRole("region", { name: "Seguridad" })).toContainText("su contraseña es la de Google");
+  await expect(page.getByRole("button", { name: "Cambiar contraseña" })).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0); // ya no le pide armar su plan
+  await expect(page.getByText("Promedio de sus 7 boletas")).toBeVisible();
+  await page.getByRole("button", { name: "Cambiar", exact: true }).click();
+  await expect(page.getByLabel(/Sueldo mensual/)).toHaveValue("2000");
+  await expect(page.getByLabel("Nombre del descuento 1")).toHaveValue("AFP aporte");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => sessionStorage.setItem("cf_soporte", JSON.stringify({ token: "token-soporte", user: { id: 2, nombre: "Ana María Torres", email: "ana@ejemplo.test" } })));
+  await page.goto("/perfil?ver=conexiones");
+  await expect(page.getByText("al entrar con su cuenta le salen los botones")).toBeVisible();
+  for (const name of ["Conectar", "Vincular mi correo"]) await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "Avisos por correo" })).toHaveCount(0);
+  await sinDesborde(page, "conexiones-soporte");
 });

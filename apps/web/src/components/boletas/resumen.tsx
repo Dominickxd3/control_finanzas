@@ -1,5 +1,6 @@
 import type { TipoBoleta } from "@cf/shared";
 import { motion } from "motion/react";
+import { ALTO_BARRA, MontoBarra, parte } from "@/components/barra-mes";
 import { formatMoney } from "@/lib/format";
 import { claveBoleta, nombreMes, sumaNeto, tipoDe, TIPOS } from "@/lib/boletas";
 import type { Boleta } from "@/lib/types";
@@ -40,15 +41,15 @@ export function ResumenAnual({ anio, boletas, abierta, onVer }: { anio: string; 
             </ul>
           )}
         </div>
-        <ol className="flex h-44 gap-1 sm:gap-2">
+        <ol className="flex h-48 gap-1 sm:gap-2">
           {meses.map(({ mes, suyas, total, corto }, i) => {
             const elegido = suyas.some((b) => claveBoleta(b) === abierta);
             const barra = (
               <>
                 <span className="flex w-full min-h-0 flex-1 flex-col items-center justify-end gap-1">
-                  {total > 0 && <span className={`hidden sm:block ${elegido ? "font-semibold text-foreground" : ""}`}>{Math.round(total).toLocaleString("es-PE")}</span>}
+                  {total > 0 && <MontoBarra total={total} fuerte={elegido} />}
                   <motion.span initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.35, delay: i * 0.03 }}
-                    className={`flex w-full max-w-9 origin-bottom flex-col-reverse gap-0.5 overflow-hidden rounded-t-sm ${total ? "" : "border-t border-dashed border-border"}`} style={{ height: total ? `${(total / mayor) * 84}%` : 1 }}>
+                    className={`flex w-full max-w-9 origin-bottom flex-col-reverse gap-0.5 overflow-hidden rounded-t-sm ${total ? ALTO_BARRA : "border-t border-dashed border-border"}`} style={total ? parte(total, mayor) : { height: 1 }}>
                     {suyas.map((b) => <span key={claveBoleta(b)} className={TIPOS[tipoDe(b)].relleno} style={{ flex: b.Neto }} />)}
                   </motion.span>
                 </span>
@@ -57,7 +58,7 @@ export function ResumenAnual({ anio, boletas, abierta, onVer }: { anio: string; 
             );
             const clase = "flex h-full w-full flex-col items-center gap-1.5 rounded-md text-xs text-muted-foreground tabular-nums";
             return (
-              <li key={mes} className="min-w-0 flex-1">
+              <li key={mes} className="@container min-w-0 flex-1">
                 {suyas.length ? (
                   <button type="button" onClick={() => onVer(claveBoleta(suyas[0]))} title={suyas.map((b) => `${TIPOS[tipoDe(b)].nombre}: ${formatMoney(b.Neto)}`).join("\n")}
                     aria-label={`${nombreMes(mes)}, ${formatMoney(total)}. Ver detalle`} aria-pressed={elegido} className={`${clase} outline-none transition-colors ${elegido ? "bg-muted" : "hover:bg-muted/60"} focus-visible:ring-2 focus-visible:ring-ring`}>{barra}</button>

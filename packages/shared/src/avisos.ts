@@ -36,7 +36,7 @@ export const limiteGasto = (plan?: PlanMensual | null) => plan?.Gasto ?? plan?.I
 export type Aviso = {
   /** Estable mientras dure el motivo: permite recordar cuales ya se leyeron. */
   id: string;
-  tipo: "gasto" | "pago" | "ingreso" | "plan" | "meta" | "logro" | "acceso";
+  tipo: "gasto" | "pago" | "ingreso" | "plan" | "meta" | "logro" | "acceso" | "video";
   tono: "mal" | "alerta" | "bien" | "neutro";
   titulo: string;
   detalle: string;

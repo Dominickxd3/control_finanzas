@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { MOTIVOS, NOMBRES_BANCOS, type Motivo } from "./documentos.js";
 import { pagoFinal, totalDescuentos } from "./neto.js";
+import { idYoutube } from "./youtube.js";
 
 export * from "./avisos.js";
 export * from "./clasificar.js";
@@ -160,6 +161,17 @@ export const planMensualSchema = z
   })
   .refine((p) => totalDescuentos(p.Descuentos) < p.Sueldo, "Los descuentos deben ser menores que el sueldo");
 
+/* Video de ayuda: del enlace se guarda solo su codigo */
+export const videoSchema = z.object({
+  Titulo: texto(3, 80, "El título"),
+  Enlace: texto(1, 300, "El enlace").transform((v, ctx) => {
+    const id = idYoutube(v);
+    if (!id) ctx.addIssue({ code: "custom", message: "Pegue el enlace de un video de YouTube" });
+    return id ?? "";
+  }),
+});
+export type VideoInput = z.infer<typeof videoSchema>;
+
 /* Una boleta de cada tipo por mes; el neto se calcula */
 export const boletaSchema = z
   .object({
@@ -288,3 +300,5 @@ export * from "./propios.js";
 export * from "./reporte.js";
 export * from "./saldos.js";
 export * from "./soporte.js";
+export * from "./plan-boleta.js";
+export * from "./youtube.js";

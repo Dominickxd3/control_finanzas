@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Not, Repository, type EntityManager } from 'typeorm';
@@ -6,6 +7,7 @@ import { exigirScript, faltaColumna, faltaScript, tieneDependientes } from '../c
 import { Categoria } from '../categorias/entities/categoria.entity';
 import { Tarjeta } from '../tarjetas/entities/tarjeta.entity';
 import { diaLocal } from '../common/fecha';
+import { Turnos } from '../common/turno';
 import { Transaccion } from './entities/transaccion.entity';
 
 /* ============================================================================
@@ -26,8 +28,15 @@ function exigirDevoluciones(e: unknown, devolucion: boolean): never {
   return exigirScript(e, SCRIPT);
 }
 
+/** El mismo envio repetido en este tiempo es un doble toque, otra ventana o un reintento de la red */
+const REPETIDO = 30_000;
+
 @Injectable()
 export class TransaccionesService {
+  private readonly turnos = new Turnos();
+  /** Lo que se acaba de importar: que se envio y que filas quedaron */
+  private readonly importados = new Map<string, { hasta: number; Ids: number[] }>();
+
   constructor(
     @InjectRepository(Transaccion)
     private readonly transaccionesRepository: Repository<Transaccion>,
@@ -108,7 +117,21 @@ export class TransaccionesService {
   }
 
   /** Guarda todo lo elegido del estado de cuenta (gastos, ingresos y devoluciones) o nada. */
-  async importar(usuarioId: number, { TarjetaId, Movimientos }: ImportarInput): Promise<{ guardados: number; Ids: number[] }> {
+  importar(usuarioId: number, dto: ImportarInput): Promise<{ guardados: number; Ids: number[] }> {
+    return this.turnos.hacer(String(usuarioId), async () => {
+      const ahora = Date.now();
+      for (const [k, v] of this.importados) if (v.hasta < ahora) this.importados.delete(k);
+      const clave = `${usuarioId}:${createHash('sha256').update(JSON.stringify(dto)).digest('base64')}`;
+      const previo = this.importados.get(clave);
+      // Si ya los retiro o elimino, los quiere de nuevo
+      if (previo && (await this.transaccionesRepository.countBy({ Id: In(previo.Ids), UsuarioId: usuarioId })) === previo.Ids.length) return { guardados: previo.Ids.length, Ids: previo.Ids };
+      const hecho = await this.importarLote(usuarioId, dto);
+      this.importados.set(clave, { hasta: Date.now() + REPETIDO, Ids: hecho.Ids });
+      return hecho;
+    });
+  }
+
+  private async importarLote(usuarioId: number, { TarjetaId, Movimientos }: ImportarInput): Promise<{ guardados: number; Ids: number[] }> {
     const medio = (d: { TarjetaId?: number | null }) => d.TarjetaId ?? TarjetaId;
     const ids = [...new Set(Movimientos.map(medio))];
     const medios = await this.tarjetasRepository.find({ where: { Id: In(ids), UsuarioId: usuarioId }, select: { Id: true, Tipo: true } });

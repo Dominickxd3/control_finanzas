@@ -164,6 +164,18 @@ export interface PlanMensual {
   /** Lo que recibe en el mes en curso: el neto o el monto ajustado */
   Ingreso: number | null;
   Gasto: number | null;
+  /** No fijo un plan: es el promedio de estas boletas */
+  DeBoletas?: number;
+}
+
+export interface VideoAyuda {
+  Id: number;
+  Youtube: string;
+  Titulo: string;
+  Fecha: string;
+  Visto: boolean;
+  /** Solo llega al administrador */
+  VistoPor?: number[];
 }
 
 export interface Boleta {

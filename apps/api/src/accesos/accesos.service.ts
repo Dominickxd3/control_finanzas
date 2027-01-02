@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, MoreThan, Repository } from 'typeorm';
 import type { UbicacionInput } from '@cf/shared';
@@ -9,13 +9,37 @@ import { Acceso, type Resultado } from './entities/acceso.entity';
 export const SCRIPT_ACCESOS = '010_control_accesos.sql';
 /** Lo mismo que dura el token */
 const VIGENCIA_MS = 7 * 86_400_000;
+/** Sin ninguna señal se cierra. La web cierra a los 5 minutos sin uso y avisa como mucho cada minuto: el resto es margen. */
+export const INACTIVA_MS = 7 * 60_000;
 
 export type Origen = { ip?: string; navegador?: string; equipo?: string };
 export type ResumenAcceso = { UsuarioId: number; Ultimo: Date | null; Sesiones: number };
 
 @Injectable()
-export class AccesosService {
+export class AccesosService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger(AccesosService.name);
+  /** Ultima peticion de cada sesion. En memoria: al reiniciar, cada una empieza a contar con su siguiente peticion. */
+  private readonly vistas = new Map<number, number>();
+  private reloj?: NodeJS.Timeout;
+
   constructor(@InjectRepository(Acceso) private readonly repo: Repository<Acceso>) {}
+
+  onModuleInit(): void {
+    this.reloj = setInterval(() => void this.cerrarInactivas().catch((e: Error) => this.log.warn(`No se cerraron las sesiones sin uso: ${e.message}`)), 60_000).unref();
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.reloj);
+  }
+
+  /** La pagina se cerro o el celular se apago: su sesion tambien se cierra aqui. */
+  async cerrarInactivas(): Promise<void> {
+    for (const [Id, vista] of this.vistas) {
+      if (Date.now() - vista < INACTIVA_MS) continue;
+      await this.cerrar({ Id }); // si falla, sigue en la lista para la siguiente vuelta
+      this.vistas.delete(Id);
+    }
+  }
 
   /** Anota el intento y devuelve su Id; sin la tabla (falta 010) no anota nada. */
   async registrar(UsuarioId: number, Resultado: Resultado, Metodo: 'C' | 'G', { ip, navegador }: Origen): Promise<number | null> {
@@ -46,9 +70,16 @@ export class AccesosService {
     }
   }
 
-  /** La sesion del token, si sigue abierta. */
-  abierta(Id: number, UsuarioId: number): Promise<Acceso | null> {
-    return this.repo.findOneBy({ Id, UsuarioId, Resultado: 'INGRESO', CerradaEn: IsNull() });
+  /** La sesion del token, si sigue abierta y en uso. Cada peticion la renueva. */
+  async abierta(Id: number, UsuarioId: number): Promise<Acceso | null> {
+    if (Date.now() - (this.vistas.get(Id) ?? Infinity) >= INACTIVA_MS) {
+      await this.cerrar({ Id });
+      this.vistas.delete(Id);
+      return null;
+    }
+    const sesion = await this.repo.findOneBy({ Id, UsuarioId, Resultado: 'INGRESO', CerradaEn: IsNull() });
+    if (sesion) this.vistas.set(Id, Date.now());
+    return sesion;
   }
 
   async ubicar(Id: number, UsuarioId: number, u: UbicacionInput): Promise<void> {
