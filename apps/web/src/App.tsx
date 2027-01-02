@@ -46,7 +46,7 @@ function Privado() {
         </motion.div>
       </AppShell>
       </ConEjemplo>
-      {/* A quien solo mira la cuenta de otra persona no se le pide nada */}
+      {/* A quien entra a la cuenta de otra persona no se le pide nada */}
       {!soporte && <><SonidoAvisos /><RecorridoInicial /><PedirPlan /><PedirUbicacion /></>}
       <Confirmacion />
     </RequireAuth>

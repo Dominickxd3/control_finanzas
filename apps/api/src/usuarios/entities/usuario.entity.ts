@@ -61,14 +61,10 @@ export class Usuario {
   @Column({ type: 'nvarchar', length: 200, nullable: true, select: false, insert: false })
   Bloqueados: string | null;
 
-  /** Hasta cuando permite que un administrador vea su cuenta (024_soporte.sql) */
-  @Column({ type: 'datetime2', nullable: true, select: false, insert: false, transformer: utcTransformer })
-  SoporteHasta: Date | null;
-
   /** No es columna: la sesion (Accesos.Id) del token con el que llego la peticion */
   Sesion?: number;
 
-  /** No es columna: un administrador esta mirando esta cuenta (Soportes.Id). Solo lectura */
+  /** No es columna: un administrador esta dentro de esta cuenta (Soportes.Id) */
   Soporte?: number;
 
   @CreateDateColumn({ type: 'datetime2' })

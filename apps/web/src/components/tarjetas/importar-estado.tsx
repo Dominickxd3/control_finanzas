@@ -16,6 +16,7 @@ import { esSuNumero, nombreTarjeta, tarjetaDelArchivo } from "@/lib/bancos";
 import { usePagosDeCuentas } from "@/lib/conciliacion";
 import { mensajeError, useCategorias, useRefrescar, useTarjetas, useRegistradas } from "@/lib/data";
 import { avisarError } from "@/lib/errores";
+import { guardarSaldo } from "@/lib/saldo-cuenta";
 import { anotarImportacion } from "@/lib/importaciones";
 import { formatDate, formatHora, formatMoney } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
@@ -68,7 +69,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   const vistos = useRef(new Set<number>());
   const { importarSolo, setImportarSolo, lineaEstado, setLineaEstado } = useUI();
   /** Pagos, cierres y Wardadito del archivo: no son gastos, se guardan aparte para relacionarlos con la deuda */
-  const aparte = useRef<{ consumos: Consumo[]; cierres: EstadosTarjeta["cierres"]; listo: boolean } | null>(null);
+  const aparte = useRef<{ consumos: Consumo[]; cierres: EstadosTarjeta["cierres"]; /** Cuenta: lo que quedo en ella */ final?: { monto: number; hasta: string }; listo: boolean } | null>(null);
   function anotarPagos({ Id, Tipo }: Tarjeta, quitar = false) {
     const a = aparte.current;
     if (!a || (a.listo && !quitar) || Tipo === "B") return;
@@ -84,6 +85,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
         cierres: [...previo.cierres.filter((c) => !a.cierres.some((n) => n.hasta === c.hasta)), ...(quitar ? [] : a.cierres)] });
       return;
     }
+    if (a.final) void guardarSaldo(Id, a.final, quitar);
     const nuevos = internosDe(a.consumos);
     setInternos(Id, reemplazarFechas(internos[Id] ?? [], quitar ? [] : nuevos, desde, hasta));
     const n = nuevos.filter((m) => m.tipo === "tarjeta").length;
@@ -154,7 +156,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     // Un Plin a su nombre que va a un banco que no tiene en la app si es un gasto
     const consumos = leido.map((c) => (c.interno === "propio" && c.sale && /^(?:PLIN|YAPE|BIM)-/.test(c.Descripcion) && !llegaACuentaSuya(c.Descripcion, tarjeta.Id, tarjetas ?? []) ? { ...c, tipo: "compra" as const, interno: undefined } : c));
     setSinAnio(anioSupuesto ? { lineas, mes: mes ?? "" } : null);
-    aparte.current = consumos.length ? { consumos, cierres: estados.flatMap((e) => (e.total ? [{ hasta: e.hasta, total: e.total.banco, ...(e.linea ? { utilizada: e.linea.utilizada, descontados: e.linea.pagos } : {}) }] : [])), listo: false } : null;
+    aparte.current = consumos.length ? { consumos, cierres: estados.flatMap((e) => (e.total ? [{ hasta: e.hasta, total: e.total.banco, ...(e.linea ? { utilizada: e.linea.utilizada, descontados: e.linea.pagos } : {}) }] : [])), final: anioSupuesto || tarjeta.Moneda !== "PEN" || consumos.some((c) => c.Moneda !== "PEN") ? undefined : saldos?.final, listo: false } : null;
     lineaLeida.current = estados[0]?.linea ?? null;
     // Con su numero no hay duda de que es suya; si no, espera a que se confirme al registrar
     if (leidos && tarjeta.Ultimos4 && esSuNumero(tarjeta, leidos)) { anotarLinea(tarjeta); if (consumos.length) anotarPagos(tarjeta); }

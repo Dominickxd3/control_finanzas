@@ -2,7 +2,7 @@
    TIPOS COMPARTIDOS - coinciden con las respuestas de la API NestJS
 ============================================================================ */
 
-import type { Modulo, Motivo, PagoAnotado, Plantilla } from "@cf/shared";
+import type { CambioSoporte, Modulo, Motivo, PagoAnotado, Plantilla } from "@cf/shared";
 
 export type TipoCategoria = "I" | "G";
 
@@ -81,15 +81,16 @@ export interface RegistroSoporte {
   Id: number;
   /** Nombre de quien lo hizo */
   Por: string;
-  Accion: "PERMITIO" | "RETIRO" | "ENTRO" | "TELEGRAM" | "AVISOS";
+  Accion: "PERMITIO" | "RETIRO" | "ENTRO" | "TELEGRAM" | "AVISOS" | CambioSoporte;
+  /** Veces seguidas que hizo lo mismo */
+  Veces?: number;
   Fecha: string;
   Vence: string | null;
   CerradaEn: string | null;
 }
-/** El permiso para que un administrador vea la cuenta. Falta el script 024 si no esta disponible */
+/** Que administrador entro a mirar la cuenta y cuando. Falta el script 024 si no esta disponible */
 export interface Soporte {
   Disponible: boolean;
-  Hasta: string | null;
   Registro: RegistroSoporte[];
 }
 /** Como tiene su cuenta una persona, sin montos; null en lo que no se pudo saber */

@@ -102,7 +102,7 @@ test("billeteras: se eligen al registrar un gasto y salen en Reportes e Inicio",
   for (const [ruta, ancho] of [["/reportes", 1280], ["/", 1280], ["/reportes", 390], ["/", 390]] as const) {
     await page.setViewportSize({ width: ancho, height: 900 });
     await page.goto(ruta);
-    await expect(page.getByText(ruta === "/" ? "Próximos pagos" : "Yape").first()).toBeVisible();
+    await expect(page.getByText(ruta === "/" ? "¿Cuándo pago?" : "Yape").first()).toBeVisible();
     await page.waitForTimeout(900);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/billetera-${ruta === "/" ? "inicio" : "reportes"}-${ancho}.png`, fullPage: true });
@@ -366,4 +366,17 @@ test("importar: dice donde deja de cuadrar el saldo y si el archivo es de otro b
   }
   expect(lecturas).toEqual([{ Tipo: "ESTADO", Banco: "BBVA", Motivo: "BANCO", Leidos: 2, Formato: "EXCEL" }]);
   expect(enviados).toEqual([]);
+});
+
+test("importar una cuenta guarda el saldo que dice el banco", async ({ page }) => {
+  await preparar(page, { tarjetas: [{ ...base, Id: 1, Banco: "Interbank", Alias: "AHORROS", Tipo: "D", Ultimos4: "0937", Marca: "VISA" }], "estados-tarjeta": { Disponible: true, Tarjetas: { 1: { cierres: [{ hasta: "2026-11-30", total: 100 }], pagos: [] } } } });
+  const guardados: unknown[] = [];
+  page.on("request", (r) => { if (r.method() === "PUT" && r.url().endsWith("/estados-tarjeta/1")) guardados.push(r.postDataJSON()); });
+  await page.goto("/tarjetas?tarjeta=1");
+  await page.getByRole("button", { name: "Importar estado de cuenta" }).click();
+  const dialogo = page.getByRole("dialog");
+  await dialogo.getByLabel("Elegir archivo PDF o Excel").setInputFiles({ name: "cuenta.csv", mimeType: "text/csv", buffer: Buffer.from(["Interbank movimientos", "Fecha,Descripcion,Cargo,Abono,Saldo", "01/12/2026,SALDO INICIAL,,,100.00", "03/12/2026,BODEGA LUNA,10.00,,90.00", "05/12/2026,TIENDA SOL,5.00,,85.00"].join("\n")) });
+  await dialogo.getByLabel("Categoría de TIENDA SOL").selectOption("2");
+  await dialogo.getByRole("button", { name: /^Registrar/ }).click();
+  await expect.poll(() => guardados).toEqual([{ cierres: [{ hasta: "2026-11-30", total: 100 }, { hasta: "2026-12-05", total: 85 }], pagos: [] }]);
 });

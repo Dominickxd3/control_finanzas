@@ -11,7 +11,7 @@ type Fila = Record<string, unknown> & { TarjetaId: number };
 function armar(falta = false) {
   let [estados, pagos]: Fila[][] = [[], []];
   const sinTabla = () => Promise.reject(Object.assign(new Error('sql'), { number: 208 }));
-  const tarjetas = [{ Id: 1, UsuarioId: 1, Tipo: 'C' }, { Id: 2, UsuarioId: 1, Tipo: 'D' }, { Id: 3, UsuarioId: 2, Tipo: 'C' }];
+  const tarjetas = [{ Id: 1, UsuarioId: 1, Tipo: 'C' }, { Id: 2, UsuarioId: 1, Tipo: 'D' }, { Id: 3, UsuarioId: 2, Tipo: 'C' }, { Id: 4, UsuarioId: 1, Tipo: 'B' }];
   const m = {
     delete: async (e: unknown, w: { TarjetaId: number }) => { if (falta) return sinTabla(); if (e === EstadoTarjeta) estados = estados.filter((x) => x.TarjetaId !== w.TarjetaId); else pagos = pagos.filter((x) => x.TarjetaId !== w.TarjetaId); },
     create: (_e: unknown, d: Fila) => d,
@@ -19,8 +19,8 @@ function armar(falta = false) {
   };
   const repo = (filas: () => Fila[]) => ({ find: async (o: { where: { TarjetaId: { value: number[] } } }) => (falta ? sinTabla() : filas().filter((f) => o.where.TarjetaId.value.includes(f.TarjetaId))), manager: { transaction: async (f: (x: typeof m) => unknown) => f(m) } });
   const suyas = {
-    find: async (o: { where: { UsuarioId: number } }) => tarjetas.filter((t) => t.UsuarioId === o.where.UsuarioId && t.Tipo === 'C'),
-    existsBy: async (w: { Id: number; UsuarioId: number; Tipo: string }) => tarjetas.some((t) => t.Id === w.Id && t.UsuarioId === w.UsuarioId && t.Tipo === w.Tipo),
+    find: async (o: { where: { UsuarioId: number } }) => tarjetas.filter((t) => t.UsuarioId === o.where.UsuarioId && 'CD'.includes(t.Tipo)),
+    existsBy: async (w: { Id: number; UsuarioId: number; Tipo: { value: string[] } }) => tarjetas.some((t) => t.Id === w.Id && t.UsuarioId === w.UsuarioId && w.Tipo.value.includes(t.Tipo)),
   };
   const deEstados = repo(() => estados);
   return { servicio: new EstadosTarjetaService(...([suyas, deEstados, repo(() => pagos)] as unknown as ConstructorParameters<typeof EstadosTarjetaService>)), deEstados: deEstados as never };
@@ -34,12 +34,15 @@ describe('estados de cuenta en la base', () => {
     await servicio.guardar(1, 1, dto); // repetirlo no duplica
     expect(await servicio.listar(1)).toEqual({ Disponible: true, Tarjetas: { 1: dto } });
   });
-  it('cada persona ve y cambia solo lo suyo, y solo en credito', async () => {
+  it('cada persona ve y cambia solo lo suyo; en debito guarda el saldo y en billeteras nada', async () => {
     const { servicio } = armar();
     await servicio.guardar(1, 1, dto);
     expect((await servicio.listar(2)).Tarjetas).toEqual({});
     await expect(servicio.guardar(2, 1, dto)).rejects.toThrow('no encontrada');
-    await expect(servicio.guardar(1, 2, dto)).rejects.toThrow('no encontrada');
+    const saldo = { cierres: [{ hasta: '2026-12-31', total: 812.4 }], pagos: [] };
+    await servicio.guardar(1, 2, saldo);
+    expect((await servicio.listar(1)).Tarjetas[2]).toEqual(saldo);
+    await expect(servicio.guardar(1, 4, dto)).rejects.toThrow('no encontrada');
   });
   it('sin el script la web sigue con lo de su navegador', async () => {
     const { servicio, deEstados } = armar(true);

@@ -19,7 +19,7 @@ const perfil = { id: 1, nombre: "Usuario Demo", email: "demo@ejemplo.test", admi
 const configuracion = (extra = {}) => ({
   Medios: [{ Banco: "BCP", Tipo: "C", Ultimos4: "1111", Marca: "VISA", SinFechas: true }, { Banco: "Yape", Tipo: "B", Ultimos4: null, Marca: null, SinFechas: false }],
   Cantidades: { Movimientos: 124, Estados: 8, Boletas: 7, Avisos: 31 }, Telegram: true, Correo: false, Ingreso: "G", Fallidos: 2,
-  Soporte: { Disponible: true, Hasta: null, Registro: [] }, ...extra,
+  Soporte: { Disponible: true, Registro: [] }, ...extra,
 });
 
 async function preparar(page: Page, datos: Record<string, unknown> = {}) {
@@ -369,21 +369,20 @@ test("Google: usa su boton oficial; sin configurar, lo explica", async ({ page }
   await expect(page.getByRole("link", { name: "Registrarse" })).toBeVisible();
 });
 
-test("soporte: entra con permiso, solo mira, no guarda nada en el equipo y vuelve al administrador", async ({ page }) => {
+test("soporte: entra sin pedir permiso y registra en esa cuenta, no guarda nada en el equipo y vuelve al administrador", async ({ page }) => {
   test.slow();
-  const manana = new Date(Date.now() + 86_400_000).toISOString();
   const otra = persona(2, "Ana María Torres", "A", { Sesiones: 1 });
   await preparar(page, { "auth/perfil": { ...perfil, admin: true }, administracion: { sesionActual: 10, usuarios: [otra, persona(1, "Usuario Demo", "A", { Rol: "A" })], accesos: [ingreso(10, 1)] } });
   const enviados: [string, string, string | undefined, unknown][] = [];
   page.on("request", (r) => { if (!["GET", "OPTIONS"].includes(r.method())) enviados.push([r.method(), new URL(r.url()).pathname, r.headers().authorization, r.postDataJSON()]); });
-  let conf = configuracion();
+  let conf = configuracion({ Soporte: { Disponible: false, Registro: [] } });
   await page.route("**/api/administracion/personas/2", (r) => r.fulfill({ json: conf }));
   await page.route("**/api/errores/*", (r) => r.fulfill({ json: { Disponible: true, Errores: [] } }));
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/accesos");
   const entrada = page.getByRole("region", { name: "Entrar a su cuenta" });
-  await expect(entrada).toContainText("Falta su permiso");
-  await expect(entrada.getByRole("button", { name: "Ver su cuenta" })).toBeDisabled();
+  await expect(entrada).toContainText("Aún no disponible");
+  await expect(entrada.getByRole("button", { name: "Entrar a su cuenta" })).toBeDisabled();
   const datos = page.getByRole("region", { name: "Configuración" });
   await expect(datos).toContainText(/BCP.*falta su día de corte.*1111/s);
   await expect(datos).not.toContainText("S/");
@@ -392,18 +391,18 @@ test("soporte: entra con permiso, solo mira, no guarda nada en el equipo y vuelv
   await expect.poll(() => enviados.at(-1)?.slice(0, 2)).toEqual(["POST", "/api/administracion/personas/2/restablecer"]);
   await page.waitForTimeout(400);
 
-  conf = configuracion({ Soporte: { Disponible: true, Hasta: manana, Registro: [{ Id: 1, Por: "Ana María Torres", Accion: "PERMITIO", Fecha: new Date().toISOString(), Vence: manana, CerradaEn: null }] } });
+  conf = configuracion({ Soporte: { Disponible: true, Registro: [] } });
   await page.reload();
   await sinDesborde(page, "accesos-configuracion");
-  await page.route("**/api/administracion/personas/2/entrar", (r) => r.fulfill({ status: 201, json: { accessToken: "token-soporte", user: { id: 2, nombre: "Ana María Torres", email: "ana@ejemplo.test" }, vence: new Date(Date.now() + 30 * 60_000).toISOString() } }));
+  await page.route("**/api/administracion/personas/2/entrar", (r) => r.fulfill({ status: 201, json: { accessToken: "token-soporte", user: { id: 2, nombre: "Ana María Torres", email: "ana@ejemplo.test" } } }));
   const normal = async (r: Route) => (r.request().headers().authorization === "Bearer token-soporte" ? r.fulfill({ json: { ...perfil, id: 2, nombre: "Ana María Torres" } }) : r.fallback());
   await page.route("**/api/auth/perfil", normal);
   await page.route("**/api/estados-tarjeta", (r) => r.fulfill({ json: { Disponible: true, Tarjetas: { 1: { cierres: [{ hasta: "2026-12-27", total: 4321.09 }], pagos: [] } } } }));
   await page.route("**/api/plan-mensual", (r) => (r.request().headers().authorization === "Bearer token-soporte" ? r.fulfill({ json: { Ingreso: null, Gasto: null } }) : r.fallback())); // no debe pedirle su plan
   const antes = await page.evaluate(() => JSON.stringify(localStorage));
-  await entrada.getByRole("button", { name: "Ver su cuenta" }).click();
+  await entrada.getByRole("button", { name: "Entrar a su cuenta" }).click();
   const aviso = page.getByRole("status", { name: "Modo soporte" });
-  await expect(aviso).toContainText(/Está viendo la cuenta.*de Ana María Torres.*Solo lectura · quedan 30 min/);
+  await expect(aviso).toContainText(/Está en la cuenta.*de Ana María Torres.*Puede registrar, editar y eliminar/);
   await expect(page.getByRole("link", { name: /Control de Accesos/ })).toHaveCount(0);
   enviados.length = 0;
   await sinDesborde(page, "soporte");
@@ -416,11 +415,20 @@ test("soporte: entra con permiso, solo mira, no guarda nada en el equipo y vuelv
   }
   await page.goto("/transacciones");
   await page.getByRole("button", { name: "Nueva transacción" }).click();
-  await page.getByLabel("Monto").fill("10");
-  await page.getByRole("dialog").getByRole("button", { name: /Guardar|Registrar/ }).last().click();
-  await page.waitForTimeout(300);
   await page.keyboard.press("Escape");
-  expect(enviados).toEqual([]); // nada sale hacia la API
+  expect(enviados).toEqual([]); // mirar no envia nada
+  // Lo que registra va a la cuenta de ella; su clave no se toca
+  const libre = await page.evaluate(async () => {
+    const { apiRequest } = await import("/src/lib/api.ts" as string);
+    const { useAuth } = await import("/src/lib/auth.ts" as string);
+    const { token } = useAuth.getState();
+    const pedir = (path: string, body: object) => apiRequest(path, { method: "POST", token, body }).then(() => "si", (e: Error) => e.message);
+    return [await pedir("/transacciones", { Monto: 10 }), await pedir("/auth/clave", {})];
+  });
+  expect(libre[0]).toBe("si");
+  expect(libre[1]).toContain("no puede cambiar su contraseña");
+  expect(enviados.map((e) => e.slice(0, 3))).toEqual([["POST", "/api/transacciones", "Bearer token-soporte"]]);
+  enviados.length = 0;
   expect(await page.evaluate(() => JSON.stringify(localStorage))).toBe(antes); // ni queda en el equipo
   await page.reload();
   await expect(aviso).toBeVisible();
@@ -431,8 +439,8 @@ test("soporte: entra con permiso, solo mira, no guarda nada en el equipo y vuelv
   expect(enviados.map((e) => e.slice(0, 3))).toEqual([["POST", "/api/soporte/salir", "Bearer token-soporte"]]);
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toMatch(/token-soporte|4321/);
 
-  // Si vence o le retiran el permiso, vuelve solo
-  await entrada.getByRole("button", { name: "Ver su cuenta" }).click();
+  // Si se cierra su sesion, vuelve solo
+  await entrada.getByRole("button", { name: "Entrar a su cuenta" }).click();
   await expect(aviso).toBeVisible();
   await page.route("**/api/transacciones", (r) => (r.request().headers().authorization === "Bearer token-soporte" ? r.fulfill({ status: 401, json: { message: "x" } }) : r.fallback()));
   await page.goto("/transacciones");
@@ -440,29 +448,18 @@ test("soporte: entra con permiso, solo mira, no guarda nada en el equipo y vuelv
   expect(await page.evaluate(() => localStorage.getItem("cf_token"))).toBe("prueba");
 });
 
-test("mi perfil: dar y retirar el permiso al administrador, y ver quien entro", async ({ page }) => {
-  await preparar(page, { "auth/sesiones": [] });
-  let s: Record<string, unknown> = { Disponible: true, Hasta: null, Registro: [] };
-  const pedidos: unknown[] = [];
-  await page.route("**/api/soporte", (r) => {
-    if (r.request().method() === "PUT") {
-      const { Horas } = r.request().postDataJSON() as { Horas: number };
-      pedidos.push(Horas);
-      const Hasta = Horas ? new Date(Date.now() + Horas * 3_600_000).toISOString() : null;
-      s = { Disponible: true, Hasta, Registro: [{ Id: 2, Por: "Jefe Demo", Accion: "ENTRO", Fecha: new Date().toISOString(), Vence: null, CerradaEn: null }, { Id: 1, Por: "Usuario Demo", Accion: "PERMITIO", Fecha: new Date().toISOString(), Vence: Hasta, CerradaEn: null }] };
-    }
-    return r.fulfill({ json: s });
-  });
+test("mi perfil: se ve quien entro y que cambio, sin alertar", async ({ page }) => {
+  await preparar(page, { "auth/sesiones": [], soporte: { Disponible: true, Registro: [{ Id: 3, Por: "Jefe Demo", Accion: "BOLETAS", Veces: 2, Fecha: new Date().toISOString(), Vence: null, CerradaEn: null }, { Id: 2, Por: "Jefe Demo", Accion: "ENTRO", Fecha: new Date().toISOString(), Vence: null, CerradaEn: null }] } });
+  await page.goto("/notificaciones");
+  await expect(page.getByRole("heading", { name: "Notificaciones" }).first()).toBeVisible();
+  await page.waitForTimeout(400);
+  await expect(page.getByText(/administrador|Jefe Demo/)).toHaveCount(0);
   await page.goto("/perfil");
   const ayuda = page.getByRole("region", { name: "Ayuda del administrador" });
-  await ayuda.getByRole("button", { name: "Permitir por 1 día" }).click();
-  await expect(page.getByRole("alertdialog").or(page.getByRole("dialog"))).toContainText("No podrá cambiar nada ni ver su contraseña");
-  await page.getByRole("button", { name: "Permitir", exact: true }).click();
-  await expect(ayuda).toContainText("Jefe Demo entró a mirar");
-  await sinDesborde(page, "permiso-soporte");
-  await ayuda.getByRole("button", { name: "Retirar permiso" }).click();
-  await expect(ayuda.getByRole("button", { name: "Permitir por 1 hora" })).toBeVisible();
-  expect(pedidos).toEqual([24, 0]);
+  await expect(ayuda).toContainText("Jefe Demo entró a la cuenta");
+  await expect(ayuda).toContainText("Jefe Demo registró o cambió boletas (2 veces)");
+  await expect(ayuda.getByRole("button")).toHaveCount(0);
+  await sinDesborde(page, "entradas-soporte");
 });
 
 test("archivos: que tan bien se leen, que fallo y una plantilla nueva probada con una boleta", async ({ page }) => {

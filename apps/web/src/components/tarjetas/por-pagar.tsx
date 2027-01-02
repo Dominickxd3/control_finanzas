@@ -66,19 +66,13 @@ function Plazo({ e: { listo, faltan } }: { e: EstadoDePago }) {
 }
 const cifra = (e: EstadoDePago) => (!e.falta && e.sinDatos ? "Por confirmar" : formatMoney(e.falta));
 
-/** Inicio: cuanto dejar separado y para que tarjeta. Cada una abre su detalle en el Wallet. */
+/** Inicio: que tarjeta vence, cuando y cuanto separar. Cada una abre su detalle en el Wallet. */
 export function ProximosPagos({ tarjetas }: { tarjetas: Tarjeta[] }) {
   const lista = usePagos(tarjetas);
   if (!lista?.length) return null;
   return (
     <section aria-labelledby="proximos-pagos" className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
-        <div>
-          <h2 id="proximos-pagos" className="text-sm font-semibold">Próximos pagos</h2>
-          <p className="t-nota text-muted-foreground">Deje separado este monto para sus tarjetas</p>
-        </div>
-        <p className="t-titulo tabular-nums">{formatMoney(lista.reduce((s, e) => s + e.falta, 0))}</p>
-      </div>
+      <h2 id="proximos-pagos" className="text-sm font-medium text-muted-foreground">¿Cuándo pago?</h2>
       <ul className="grid grid-cols-1 gap-2 max-sm:gap-0 max-sm:divide-y max-sm:divide-border lg:grid-cols-2 2xl:grid-cols-3">
         {lista.map((e) => (
           <li key={e.t.Id}>

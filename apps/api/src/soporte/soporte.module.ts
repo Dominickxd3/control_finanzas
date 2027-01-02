@@ -11,6 +11,8 @@ import { TelegramChat } from '../telegram/entities/telegram-chat.entity';
 import { TelegramModule } from '../telegram/telegram.module';
 import { Transaccion } from '../transacciones/entities/transaccion.entity';
 import { UsuariosModule } from '../usuarios/usuarios.module';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { CambiosInterceptor } from './cambios.interceptor';
 import { ConfiguracionService } from './configuracion.service';
 import { PersonasController, SoporteController } from './soporte.controller';
 
@@ -20,6 +22,6 @@ import { PersonasController, SoporteController } from './soporte.controller';
     AccesosModule, UsuariosModule, TelegramModule, EventsModule,
   ],
   controllers: [PersonasController, SoporteController],
-  providers: [ConfiguracionService],
+  providers: [ConfiguracionService, { provide: APP_INTERCEPTOR, useClass: CambiosInterceptor }],
 })
 export class SoporteModule {}

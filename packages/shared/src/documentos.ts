@@ -296,7 +296,7 @@ function decidirSignos(filas: { menos: boolean; pago: boolean; Fecha: string }[]
 }
 
 /** Lo que dicen los saldos de una cuenta: `falla` es el primer movimiento desde el que dejan de cuadrar */
-export type SaldoCuenta = { coincide: boolean; falla?: { Fecha: string; Descripcion: string } };
+export type SaldoCuenta = { coincide: boolean; /** Lo que quedo en la cuenta y de que dia es, si los saldos cuadran */ final?: { monto: number; hasta: string }; falla?: { Fecha: string; Descripcion: string } };
 type ConSaldo = { c: Consumo; /** Con signo: lo que sale va en negativo */ valor: number; saldo: number | null };
 
 /** Con saldo por movimiento, el banco mismo dice si entro o salio. undefined: no se puede saber. */
@@ -317,7 +317,8 @@ function direccionPorSaldo(filas: { monto: number; saldo: number | null }[], ini
 
 /** Cada saldo impreso debe ser el anterior mas lo que entro y menos lo que salio. null: el archivo no trae saldos suficientes. */
 function comprobarSaldos(filas: ConSaldo[], inicial: number | null, finales: number[], explicito: number | null): SaldoCuenta | null {
-  const recorrer = (lista: ConSaldo[], desde: number | null): { n: number; falla?: ConSaldo } => {
+  const hasta = filas.reduce((m, f) => (f.c.Fecha > m ? f.c.Fecha : m), "");
+  const recorrer = (lista: ConSaldo[], desde: number | null): { n: number; falla?: ConSaldo; final?: number } => {
     let [previo, suma, n] = [desde, 0, 0];
     for (const f of lista) {
       suma = centimos(suma + f.valor);
@@ -328,16 +329,17 @@ function comprobarSaldos(filas: ConSaldo[], inicial: number | null, finales: num
       }
       [previo, suma] = [f.saldo, 0];
     }
-    return { n };
+    // Solo si la lista termina en el ultimo dia
+    return { n, ...(previo !== null && lista.at(-1)?.c.Fecha === hasta ? { final: centimos(previo + suma) } : {}) };
   };
   if (filas.filter((f) => f.saldo !== null).length >= 2) {
     const [a, b] = [recorrer(filas, inicial), recorrer([...filas].reverse(), inicial)];
     const mejor = !a.falla || (b.falla && a.n >= b.n) ? a : b;
-    return mejor.falla ? { coincide: false, falla: { Fecha: mejor.falla.c.Fecha, Descripcion: mejor.falla.c.Descripcion } } : mejor.n ? { coincide: true } : null;
+    return mejor.falla ? { coincide: false, falla: { Fecha: mejor.falla.c.Fecha, Descripcion: mejor.falla.c.Descripcion } } : mejor.n ? { coincide: true, ...(mejor.final === undefined ? {} : { final: { monto: mejor.final, hasta } }) } : null;
   }
   if (inicial === null || !filas.length) return null;
   const calculado = centimos(filas.reduce((s, f) => s + f.valor, inicial));
-  if (finales.some((v) => Math.abs(v - calculado) < 0.015)) return { coincide: true };
+  if (finales.some((v) => Math.abs(v - calculado) < 0.015)) return { coincide: true, final: { monto: calculado, hasta } };
   return explicito === null ? null : { coincide: false };
 }
 

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
+import { queCambia } from '@cf/shared';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { demasiados, Limite } from '../limite';
 
@@ -38,10 +39,10 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     if (err || !user) throw err || new UnauthorizedException('Credenciales invalidas');
     const espera = this.limite.gastar(user.Soporte ? `soporte ${user.Soporte}` : String(user.Id));
     if (espera) throw demasiados('Demasiadas consultas seguidas', espera);
-    // En modo soporte solo se mira: ninguna otra ruta de escritura existe para ese token
+    // Dentro de otra cuenta, un administrador solo escribe lo de queCambia (CambiosInterceptor lo anota)
     const pedido = context.switchToHttp().getRequest<{ method: string; url: string }>();
-    if (user.Soporte && pedido.method !== 'GET' && !(pedido.method === 'POST' && pedido.url.split('?')[0] === '/api/soporte/salir'))
-      throw new ForbiddenException('Está en modo soporte: solo puede ver, no cambiar nada');
+    if (user.Soporte && pedido.method !== 'GET' && !(pedido.method === 'POST' && pedido.url.split('?')[0] === '/api/soporte/salir') && !queCambia(pedido.url.replace(/^\/api/, '')))
+      throw new ForbiddenException('Desde la cuenta de otra persona no se cambian su contraseña, sus conexiones ni los permisos');
     // Modulo que un administrador le quito: puede seguir viendo sus datos en Inicio, pero no cambiarlos
     const { method, url } = pedido;
     if (user.Bloqueados && method !== 'GET' && user.Bloqueados.split(',').includes(url.split('?')[0].split('/')[2].replace('estados-tarjeta', 'tarjetas'))) // los estados de cuenta son parte del Wallet

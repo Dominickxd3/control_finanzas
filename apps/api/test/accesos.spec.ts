@@ -1,7 +1,7 @@
 /* Control de accesos de punta a punta (Fastify, guards, JWT) con tablas en memoria: sin SQL Server ni Google. */
 import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -26,6 +26,7 @@ import { BuzonService } from '../src/buzon/buzon.service';
 import { MovimientoCorreo } from '../src/buzon/entities/movimiento-correo.entity';
 import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard';
 import { EventsModule } from '../src/events/events.module';
+import { CambiosInterceptor } from '../src/soporte/cambios.interceptor';
 import { ConfiguracionService } from '../src/soporte/configuracion.service';
 import { PersonasController, SoporteController } from '../src/soporte/soporte.controller';
 import { EstadoTarjeta } from '../src/tarjetas/entities/estado-tarjeta.entity';
@@ -104,6 +105,7 @@ beforeAll(async () => {
       { provide: getRepositoryToken(Boleta), useValue: boletas },
       { provide: getRepositoryToken(Acceso), useValue: accesos },
       { provide: APP_GUARD, useClass: JwtAuthGuard },
+      { provide: APP_INTERCEPTOR, useClass: CambiosInterceptor },
     ],
   }).compile();
   // Estas dos usan SQL propio
@@ -292,20 +294,16 @@ describe('control de accesos', () => {
     usuarios.filas.pop();
   });
 
-  it('modo soporte: con permiso, solo mirar, por poco tiempo y todo anotado', async () => {
+  it('modo soporte: entra sin permiso y registra, pero no toca clave ni conexiones y todo anotado', async () => {
     const jefe = (await entrar('Jefe')).json.accessToken;
     expect((await pedir('/administracion/usuarios', { token: jefe, body: { ...cuenta('Mia'), Rol: 'U', Bloqueados: [] } })).status).toBe(201);
     const id = usuarios.filas.at(-1)!.Id;
     const mia = (await entrar('Mia')).json.accessToken;
     const entrarA = (token = jefe, a = id) => pedir(`/administracion/personas/${a}/entrar`, { token, method: 'POST' });
-    const permitir = (Horas: number, token = mia) => pedir('/soporte', { token, method: 'PUT', body: { Horas } });
     const ve = async (token: string) => (await pedir('/tarjetas', { token })).status;
 
-    expect((await entrarA()).status).toBe(403); // sin permiso no
-    expect((await entrarA(mia, 1)).status).toBe(403); // ni quien no es administrador
+    expect((await entrarA(mia, 1)).status).toBe(403); // solo un administrador
     expect((await entrarA(jefe, 1)).status).toBe(409); // ni a la propia
-    expect((await permitir(5)).status).toBe(400);
-    expect((await permitir(1)).json.Hasta).toBeTruthy();
 
     // La configuracion se ve siempre, pero sin montos, clave ni direccion de reenvio
     await tarjetas.save({ UsuarioId: id, Banco: 'Banco', Alias: 'Viaje secreto', Tipo: 'C', Ultimos4: '1234', Marca: 'VISA', LineaCredito: 98765, DiaCorte: null, DiaPago: null });
@@ -317,38 +315,48 @@ describe('control de accesos', () => {
 
     const { status, json } = await entrarA();
     expect([status, json.user.nombre]).toEqual([201, 'Mia']);
-    expect(Date.parse(json.vence) - Date.now()).toBeLessThanOrEqual(30 * 60_000);
     const sop = json.accessToken as string;
     expect((await pedir('/auth/perfil', { token: sop })).json).toMatchObject({ nombre: 'Mia', admin: false, pedirUbicacion: false });
     expect(await ve(sop)).toBe(200);
     expect((await pedir('/buzon', { token: sop })).json).toEqual({ Direccion: null, Enlace: null, Movimientos: [] });
     expect((await pedir('/buzon', { token: mia })).json.Direccion).toContain('secreta');
-    // Nada se cambia: ni clave, ni conexiones, ni dinero, ni el propio permiso, ni administrar
+    // Registra por ella y queda anotado; lo que se rechaza no cambio nada
+    const nueva = { Banco: 'Banco', Alias: 'Otra', Tipo: 'D', Ultimos4: '1234', Moneda: 'PEN' };
+    for (let i = 0; i < 2; i++) expect((await pedir('/tarjetas', { token: sop, body: nueva })).status).toBe(201);
+    expect(soportes.filas.at(-1)).toMatchObject({ UsuarioId: id, PorId: 1, Accion: 'TARJETAS' });
+    expect((await pedir('/tarjetas', { token: sop, body: { ...nueva, Tipo: 'X' } })).status).toBe(400);
+    expect(soportes.filas.filter((f) => f.Accion === 'TARJETAS')).toHaveLength(2);
+    // Sin 026 la base no acepta esa accion: registra igual
+    const real = soportes.save;
+    soportes.save = (async () => { throw Object.assign(new Error('CHECK'), { number: 547 }); }) as never;
+    expect((await pedir('/tarjetas', { token: sop, body: nueva })).status).toBe(201);
+    soportes.save = real;
+
+    // Su clave, sus conexiones y administrar, no
     for (const [ruta, method, body] of [
-      ['/tarjetas', 'POST', { Banco: 'Banco', Alias: 'Otra', Tipo: 'D', Ultimos4: '1234', Moneda: 'PEN' }], ['/auth/clave', 'POST', { Actual: 'x', Nueva: 'clave-nueva-demo' }], ['/auth/perfil', 'PATCH', { Nombre: 'Otro' }],
-      ['/auth/salir', 'POST'], ['/buzon/leer', 'POST'], ['/buzon/pagos/1', 'DELETE'], ['/soporte', 'PUT', { Horas: 168 }], ['/administracion/personas/1/entrar', 'POST'],
+      ['/auth/clave', 'POST', { Actual: 'x', Nueva: 'clave-nueva-demo' }], ['/auth/perfil', 'PATCH', { Nombre: 'Otro' }],
+      ['/auth/salir', 'POST'], ['/buzon/leer', 'POST'], ['/administracion/personas/1/entrar', 'POST'],
     ] as [string, string, object?][]) expect((await pedir(ruta, { token: sop, method, body })).status, `${method} ${ruta}`).toBe(403);
     expect((await pedir('/administracion', { token: sop })).status).toBe(403);
 
     // Ella ve quien entro
     const registro = (await pedir('/soporte', { token: mia })).json.Registro;
-    expect(registro.map((x: { Accion: string }) => x.Accion)).toEqual(['ENTRO', 'PERMITIO']);
-    expect(registro[0].Por).toBe(usuarios.filas[0].Nombre);
+    expect(registro.map((x: { Accion: string }) => x.Accion)).toEqual(['TARJETAS', 'ENTRO']);
+    expect(registro[0].Veces).toBe(2);
+    expect(registro[1].Por).toBe(usuarios.filas[0].Nombre);
 
     expect((await pedir('/soporte/salir', { token: sop, method: 'POST' })).status).toBe(200);
     expect(await ve(sop)).toBe(401);
     expect(soportes.filas.find((f) => f.Accion === 'ENTRO')!.CerradaEn).toBeTruthy();
 
-    // Retirar el permiso, vencer o cerrar la sesion del administrador lo corta al instante
+    // Bloquear la cuenta o cerrar la sesion del administrador lo corta al instante
     const otra = (await entrarA()).json.accessToken;
     expect(await ve(otra)).toBe(200);
-    await permitir(0);
+    const fila = usuarios.filas.find((u) => u.Id === id)!;
+    fila.Estado = 'B';
     expect(await ve(otra)).toBe(401);
-    expect((await entrarA()).status).toBe(403);
-    await permitir(1);
-    const vencida = (await entrarA()).json.accessToken;
-    soportes.filas.at(-1)!.Vence = new Date(Date.now() - 1000);
-    expect(await ve(vencida)).toBe(401);
+    expect((await entrarA()).status).toBe(409);
+    fila.Estado = 'A';
     const ultima = (await entrarA()).json.accessToken;
     expect(await ve(mia)).toBe(200);
 
@@ -362,9 +370,9 @@ describe('control de accesos', () => {
 
     // Sin el script 024: no se puede, y la pantalla lo dice
     vi.spyOn(soportes, 'save').mockRejectedValueOnce(Object.assign(new Error('Invalid object'), { number: 208 }));
-    expect((await permitir(1)).status).toBe(503);
+    expect((await entrarA((await entrar('Jefe')).json.accessToken)).status).toBe(503);
     vi.spyOn(soportes, 'find').mockRejectedValueOnce(Object.assign(new Error('Invalid object'), { number: 208 }));
-    expect((await pedir('/soporte', { token: mia })).json).toEqual({ Disponible: false, Hasta: null, Registro: [] });
+    expect((await pedir('/soporte', { token: mia })).json).toEqual({ Disponible: false, Registro: [] });
     usuarios.filas.pop();
   });
 

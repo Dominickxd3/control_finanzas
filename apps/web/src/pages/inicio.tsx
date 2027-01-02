@@ -1,18 +1,17 @@
 import { entra } from "@cf/shared";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowDownRight, ArrowUpRight, Banknote, PiggyBank, Plus, Trash2, WalletCards, type LucideIcon } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, PiggyBank, Plus, Trash2, WalletCards, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Segmentos } from "@/components/comun";
 import { IconoCategoria } from "@/components/icono-categoria";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AbonoDialog } from "@/components/ahorros/meta-form";
 import { Anillo } from "@/components/ahorros/anillo";
+import { CuatroPreguntas } from "@/components/inicio/cuatro-preguntas";
 import { PrimerosPasos } from "@/components/primeros-pasos";
-import { ProximosPagos } from "@/components/tarjetas/por-pagar";
 import { Wallet } from "@/components/tarjetas/wallet";
 import { useReabrir } from "@/lib/borrador";
 import { TransaccionForm } from "@/components/transacciones/transaccion-form";
@@ -21,15 +20,14 @@ import { apiRequest } from "@/lib/api";
 import { dibujoDe } from "@/lib/categorias";
 import { confirmar } from "@/lib/confirmar";
 import { useAuth } from "@/lib/auth";
-import { mensajeError, useCategorias, useMetas, usePlanMensual, useRefrescar, useTarjetas, useTransacciones } from "@/lib/data";
+import { mensajeError, useCategorias, useMetas, useRefrescar, useTarjetas, useTransacciones } from "@/lib/data";
 import { formatDate, formatHora, formatMoney, parseDate } from "@/lib/format";
 import { variacion, rango } from "@/lib/periodo";
-import { limiteGasto } from "@/lib/plan";
 import { useUI, type Periodo } from "@/lib/ui-store";
 import type { MetaAhorro, Transaccion } from "@/lib/types";
 
 /* ============================================================================
-   PANEL PRINCIPAL: indicadores, flujo de caja, categorias, movimientos,
+   PANEL PRINCIPAL: las cuatro preguntas, indicadores, flujo de caja, categorias, movimientos,
    tarjetas, proximos pagos y metas. Ocupa todo el ancho disponible.
 ============================================================================ */
 
@@ -48,7 +46,6 @@ export default function Inicio() {
   const qCat = useCategorias();
   const qMetas = useMetas();
   const qTarjetas = useTarjetas();
-  const limite = limiteGasto(usePlanMensual().data);
   const refrescar = useRefrescar();
   const { periodo, setPeriodo, tema } = useUI();
 
@@ -187,7 +184,6 @@ export default function Inicio() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Segmentos etiqueta="Periodo" opciones={PERIODOS} valor={periodo} onChange={setPeriodo} />
           <Button data-guia="registrar" className="t-nota h-11 gap-2 px-4 max-sm:flex-1 max-sm:px-2.5" onClick={() => setModal(true)}>
             <Plus className="size-4" />
             Nuevo registro
@@ -207,24 +203,21 @@ export default function Inicio() {
       ) : (
         <>
           <PrimerosPasos onRegistrar={() => setModal(true)} />
-          {/* En el celular, primero lo que hay que pagar */}
-          <div className="flex flex-col gap-4 max-sm:flex-col-reverse">
+          <CuatroPreguntas tarjetas={tarjetas} transacciones={transacciones} />
+
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">Su resumen</h2>
+            <Segmentos etiqueta="Periodo" opciones={PERIODOS} valor={periodo} onChange={setPeriodo} />
+          </div>
           <section aria-label="Resumen del periodo" className="grid grid-cols-2 gap-2 sm:gap-4 xl:grid-cols-4">
             {/* Solo del periodo: sumar todo lo registrado engaña si los gastos empiezan antes que los ingresos */}
-            <Indicador icono={WalletCards} titulo={`Balance ${DEL_PERIODO[periodo]}`} valor={ingresos - gastos}
-              nota="Ingresos − gastos" />
+            <Indicador icono={WalletCards} titulo={`Balance ${DEL_PERIODO[periodo]}`} valor={ingresos - gastos} />
             <Indicador icono={ArrowUpRight} titulo="Ingresos" valor={ingresos}
               cambio={variacion(ingresos, resumen.anterior.ingresos)} />
             <Indicador icono={ArrowDownRight} titulo="Gastos" valor={gastos} menosEsMejor
               cambio={variacion(gastos, resumen.anterior.gastos)} />
-            <Indicador icono={PiggyBank} titulo="En sus metas" valor={ahorrado}
-              nota={`${metas.length} meta${metas.length === 1 ? "" : "s"}`} />
+            <Indicador icono={PiggyBank} titulo="En sus metas" valor={ahorrado} />
           </section>
-
-          <ProximosPagos tarjetas={tarjetas ?? []} />
-          </div>
-
-          {limite ? <DelMes limite={limite} gastado={meses[11].gastos} /> : null}
 
           <section className="grid flex-1 grid-cols-1 gap-4 xl:grid-cols-12">
             <Panel
@@ -372,12 +365,11 @@ export default function Inicio() {
   );
 }
 
-function Indicador({ icono: Icono, titulo, valor, cambio, nota, menosEsMejor }: {
+function Indicador({ icono: Icono, titulo, valor, cambio, menosEsMejor }: {
   icono: LucideIcon;
   titulo: string;
   valor: number;
   cambio?: number | null;
-  nota?: string;
   menosEsMejor?: boolean;
 }) {
   const bueno = cambio != null && (menosEsMejor ? cambio <= 0 : cambio >= 0);
@@ -390,31 +382,8 @@ function Indicador({ icono: Icono, titulo, valor, cambio, nota, menosEsMejor }: 
         <p className="t-nota min-w-0 text-muted-foreground">{titulo}</p>
       </div>
       <p className="truncate text-lg font-semibold tracking-tight tabular-nums sm:text-2xl" title={formatMoney(valor)}>{formatMoney(valor)}</p>
-      <p className={`t-nota ${cambio == null ? "text-muted-foreground" : bueno ? "text-positivo" : "text-destructive"}`}>
-        {nota ?? (cambio == null ? "Sin datos anteriores" : `${cambio > 0 ? "▲" : cambio < 0 ? "▼" : "="} ${Math.abs(cambio)} % vs. antes`)}
-      </p>
+      {cambio != null && <p className={`t-nota ${bueno ? "text-positivo" : "text-destructive"}`}>{`${cambio > 0 ? "▲" : cambio < 0 ? "▼" : "="} ${Math.abs(cambio)} % vs. antes`}</p>}
     </div>
-  );
-}
-
-/** Gastos del mes en curso frente al limite fijado, sin importar el periodo elegido. */
-function DelMes({ limite, gastado }: { limite: number; gastado: number }) {
-  const resta = limite - gastado;
-  const pct = Math.round((gastado / limite) * 100);
-  return (
-    <section className="rounded-xl border border-border bg-card p-4" aria-label="Plan del mes">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p className="flex items-center gap-2 text-sm font-semibold">
-          <span className="flex size-8 items-center justify-center rounded-lg bg-accent"><Banknote className="size-4" aria-hidden="true" /></span>
-          {resta >= 0 ? "Le quedan" : "Se pasó por"}{" "}
-          <span className={`tabular-nums ${resta >= 0 ? "text-positivo" : "text-destructive"}`}>{formatMoney(Math.abs(resta))}</span> este mes
-        </p>
-        <p className="t-nota text-muted-foreground tabular-nums">
-          Gastó {formatMoney(gastado)} de {formatMoney(limite)} · {pct} %
-        </p>
-      </div>
-      <Progress value={Math.min(pct, 100)} aria-label="Gastado de su límite" className={`mt-3 h-2 ${resta < 0 ? "mes-pasado" : ""}`} />
-    </section>
   );
 }
 

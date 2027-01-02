@@ -29,7 +29,7 @@ administrador: la cuenta mas antigua o la del correo que se escriba en `@Correo`
 `018_hora.sql` guarda la hora de cada pago, cuando la dan los correos o el reporte de Yape.
 `020_cambios_tarjeta.sql` guarda que tarjeta era antes cuando el banco la cambia por otra.
 `022_estados_tarjeta.sql` guarda los cierres, los totales y los pagos leidos de los estados de cuenta, para verlos igual en cualquier equipo. Sin el, quedan solo en el navegador donde se importaron.
-`024_soporte.sql` guarda el permiso que da cada persona para que un administrador vea su cuenta, y quien entro. Sin el, esa ayuda sale como no disponible.
+`024_soporte.sql` guarda que administrador entro a mirar que cuenta y cuando; la persona lo ve en Mi perfil. Sin el, esa ayuda sale como no disponible. `026_cambios_soporte.sql` anota tambien que cambio.
 `025_importaciones.sql` guarda como salio cada lectura de archivos (sin montos) y las plantillas de boletas por empresa.
 `017_motivo.sql` guarda en que se gasto cada pago, aparte del nombre de quien lo recibio.
 `015_cuenta_ahorros.sql` guarda los ultimos digitos de la cuenta de ahorros de cada tarjeta de debito.

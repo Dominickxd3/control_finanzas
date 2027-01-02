@@ -69,7 +69,7 @@ export function clienteEjemplo() {
   const buzon = queryClient.getQueryData<Buzon>(["buzon"]);
   const datos: Record<string, unknown> = {
     transacciones: d.transacciones, categorias: d.categorias, tarjetas: d.tarjetas, "metas-ahorro": d.metas, boletas: d.boletas, "plan-mensual": d.plan,
-    "estados-tarjeta": { Disponible: false, Tarjetas: {} },
+    "estados-tarjeta": { Disponible: true, Tarjetas: { [DEBITO]: { cierres: [{ hasta: iso(new Date()), total: 2154.3 }], pagos: [] } } },
     buzon: { Direccion: null, Enlace: null, UltimaLectura: null, Error: null, Disponible: !!buzon?.Disponible, SinLeer: [], Movimientos: [], Pagos: [] } satisfies Buzon,
   };
   for (const [clave, valor] of Object.entries(datos)) cliente.setQueryData([clave], valor);

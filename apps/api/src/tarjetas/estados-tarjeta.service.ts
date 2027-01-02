@@ -21,7 +21,7 @@ export async function cierresDe(estados: Repository<EstadoTarjeta>, ids: number[
   return res;
 }
 
-/** Lo leido de los estados de cuenta. Antes vivia solo en el navegador donde se importo. */
+/** Lo leido de los estados de cuenta: en credito, lo que habia que pagar en cada cierre; en debito, el saldo que quedo ese dia. Antes vivia solo en el navegador donde se importo. */
 @Injectable()
 export class EstadosTarjetaService {
   constructor(
@@ -32,7 +32,7 @@ export class EstadosTarjetaService {
 
   /** `Disponible: false` si falta el script: la web sigue usando lo de su navegador. Solo salen las tarjetas que tienen algo. */
   async listar(UsuarioId: number): Promise<{ Disponible: boolean; Tarjetas: Record<number, EstadoTarjetaInput> }> {
-    const ids = (await this.tarjetas.find({ where: { UsuarioId, Tipo: 'C' }, select: { Id: true } })).map((t) => t.Id);
+    const ids = (await this.tarjetas.find({ where: { UsuarioId, Tipo: In(['C', 'D']) }, select: { Id: true } })).map((t) => t.Id);
     const Tarjetas: Record<number, EstadoTarjetaInput> = {};
     try {
       // Aunque no tenga tarjetas se consulta: asi se sabe si las tablas existen
@@ -50,7 +50,7 @@ export class EstadosTarjetaService {
 
   /** Reemplaza lo de esa tarjeta: todo o nada */
   async guardar(UsuarioId: number, TarjetaId: number, { cierres, pagos }: EstadoTarjetaInput): Promise<{ mensaje: string }> {
-    if (!(await this.tarjetas.existsBy({ Id: TarjetaId, UsuarioId, Tipo: 'C' }))) throw new NotFoundException('Tarjeta no encontrada');
+    if (!(await this.tarjetas.existsBy({ Id: TarjetaId, UsuarioId, Tipo: In(['C', 'D']) }))) throw new NotFoundException('Tarjeta no encontrada');
     await this.estados.manager.transaction(async (m) => {
       await m.delete(EstadoTarjeta, { TarjetaId });
       await m.delete(PagoTarjeta, { TarjetaId });

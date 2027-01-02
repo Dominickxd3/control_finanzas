@@ -31,10 +31,10 @@ const seccion = (ruta: string, nombre: string, entrada: string | null, pasos: Om
 
 const PASOS: Paso[] = [
   ...seccion("/", "Inicio", null, [
-    { en: 'section[aria-label="Resumen del periodo"]', titulo: "Su dinero de un vistazo", texto: "Cuánto recibió, cuánto gastó y cuánto le queda. También lo que ya guardó en sus metas." },
-    { en: '[aria-label="Periodo"]', titulo: "Elija qué tiempo ver", texto: "Todo el resumen cambia según el periodo.", prueba: "Toque «Año» o «Semana» y vea cómo cambian los montos." },
-    { en: 'section[aria-labelledby="proximos-pagos"]', titulo: "Próximos pagos", texto: "Qué tarjeta vence, cuándo y cuánto debe separar. Le avisamos antes de la fecha." },
-    { en: 'section[aria-label="Plan del mes"]', titulo: "Su límite del mes", texto: "Usted dice cuánto quiere gastar y aquí ve cuánto le queda." },
+    { en: 'section[aria-labelledby="inicio-queda"]', titulo: "Su dinero de un vistazo", texto: "Usted dice cuánto quiere gastar al mes y aquí ve cuánto le queda." },
+    { en: 'section[aria-labelledby="inicio-tengo"]', titulo: "Lo que tiene", texto: "El saldo de su cuenta, leído de su estado de cuenta, más lo que registró después." },
+    { en: 'section[aria-labelledby="proximos-pagos"]', titulo: "Cuándo pagar", texto: "Qué tarjeta vence, qué día y cuánto debe separar. Le avisamos antes de la fecha." },
+    { en: '[aria-label="Periodo"]', titulo: "Elija qué tiempo ver", texto: "Más abajo está su resumen del año, del mes o de la semana.", prueba: "Toque «Año» o «Semana» y vea cómo cambian los montos." },
     { en: '[data-guia="registrar"]', titulo: "Anote un gasto o un ingreso", texto: "Este botón es el que más usará: monto, en qué fue y con qué pagó." },
   ]),
   ...seccion(`/tarjetas?tarjeta=${CREDITO}`, "Wallet", "Aquí están sus tarjetas y billeteras.", [

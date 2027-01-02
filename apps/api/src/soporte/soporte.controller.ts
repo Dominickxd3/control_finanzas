@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post, Put, Req, UseGuards } from '@nestjs/common';
-import { permisoSoporteSchema, restablecerSchema, type PermisoSoporteInput, type RestablecerInput } from '@cf/shared';
+import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post, Req, UseGuards } from '@nestjs/common';
+import { restablecerSchema, type RestablecerInput } from '@cf/shared';
 import { AdministradorGuard } from '../accesos/administrador.guard';
 import { SoporteService } from '../accesos/soporte.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -8,7 +8,7 @@ import { ZodPipe } from '../common/pipes/zod.pipe';
 import type { Usuario } from '../usuarios/entities/usuario.entity';
 import { ConfiguracionService } from './configuracion.service';
 
-/** /api/administracion/personas/:id: su configuracion, sin montos, y entrar a su cuenta si lo permitio. */
+/** /api/administracion/personas/:id: su configuracion, sin montos, y entrar a ella. */
 @Controller('administracion/personas/:id')
 @UseGuards(AdministradorGuard)
 export class PersonasController {
@@ -32,7 +32,7 @@ export class PersonasController {
   }
 }
 
-/** /api/soporte: el permiso que da cada persona y la salida del administrador. */
+/** /api/soporte: quien entro a mi cuenta, y la salida del administrador. */
 @Controller('soporte')
 export class SoporteController {
   constructor(private readonly soporte: SoporteService) {}
@@ -42,13 +42,7 @@ export class SoporteController {
     return this.soporte.estado(usuario.Id);
   }
 
-  @Put()
-  async permitir(@CurrentUser() usuario: Usuario, @Body(new ZodPipe(permisoSoporteSchema)) { Horas }: PermisoSoporteInput, @Req() req: Peticion) {
-    await this.soporte.permitir(usuario, Horas, origenDe(req));
-    return this.soporte.estado(usuario.Id);
-  }
-
-  /** Lo unico que se puede hacer en modo soporte, ademas de mirar (ver JwtAuthGuard) */
+  /** Vuelve a la cuenta del administrador */
   @Post('salir')
   @HttpCode(200)
   async salir(@CurrentUser() usuario: Usuario) {

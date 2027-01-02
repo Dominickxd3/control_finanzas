@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Bell, Eye, KeyRound, Loader2, Mail, Send, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Bell, Eye, KeyRound, Loader2, LogIn, Mail, Send, ShieldCheck, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import type { CambioSoporte } from "@cf/shared";
 import { cuando } from "@/components/accesos/piezas";
 import { Estado } from "@/components/comun";
 import { Button } from "@/components/ui/button";
@@ -14,14 +15,16 @@ import { mensajeError, useConfiguracionDe, useRefrescar } from "@/lib/data";
 import { abrirSoporte } from "@/lib/soporte-activo";
 import type { Persona, RegistroSoporte, Usuario } from "@/lib/types";
 
-/* Como tiene configurada su cuenta una persona, sin montos ni movimientos, y la entrada a verla si ella lo permitio. */
+/* Como tiene configurada su cuenta una persona, sin montos ni movimientos, y la entrada a ella. */
 
 const TIPO = { C: "Crédito", D: "Débito", B: "Billetera" } as const;
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 
-export const queHizo = (r: RegistroSoporte) => ({
-  PERMITIO: `Dio permiso${r.Vence ? ` hasta el ${cuando(r.Vence)}` : ""}`, RETIRO: "Retiró el permiso", ENTRO: `${r.Por} entró a mirar`, TELEGRAM: `${r.Por} desconectó Telegram`, AVISOS: `${r.Por} apagó los avisos por correo`,
-})[r.Accion];
+const CAMBIO: Record<CambioSoporte, string> = { MOVIMIENTO: "movimientos", TARJETAS: "tarjetas", BOLETAS: "boletas", METAS: "metas de ahorro", PLAN: "el plan del mes", CATEGORIA: "categorías" };
+
+export const queHizo = (r: RegistroSoporte) => (r.Accion in CAMBIO ? `${r.Por} registró o cambió ${CAMBIO[r.Accion as CambioSoporte]}${(r.Veces ?? 1) > 1 ? ` (${r.Veces} veces)` : ""}` : {
+  PERMITIO: `Dio permiso${r.Vence ? ` hasta el ${cuando(r.Vence)}` : ""}`, RETIRO: "Retiró el permiso", ENTRO: `${r.Por} entró a la cuenta`, TELEGRAM: `${r.Por} desconectó Telegram`, AVISOS: `${r.Por} apagó los avisos por correo`,
+}[r.Accion as Exclude<RegistroSoporte["Accion"], CambioSoporte>]);
 
 export function ConfiguracionDe({ u, soyYo }: { u: Persona; soyYo: boolean }) {
   const { data, error, isLoading } = useConfiguracionDe(u.Id);
@@ -41,8 +44,8 @@ export function ConfiguracionDe({ u, soyYo }: { u: Persona; soyYo: boolean }) {
     }
   }
   const entrar = () => pedir(async () => {
-    const r = await apiRequest<{ accessToken: string; user: Usuario; vence: string }>(`/administracion/personas/${u.Id}/entrar`, { method: "POST", token });
-    abrirSoporte({ token: r.accessToken, user: r.user, vence: r.vence });
+    const r = await apiRequest<{ accessToken: string; user: Usuario }>(`/administracion/personas/${u.Id}/entrar`, { method: "POST", token });
+    abrirSoporte({ token: r.accessToken, user: r.user });
   });
   async function restablecer(Que: "TELEGRAM" | "AVISOS", titulo: string, exito: string) {
     if (!(await confirmar(titulo, `${u.Nombre} podrá activarlo otra vez desde Mi perfil. Quedará anotado que usted lo hizo.`, "Sí, apagar"))) return;
@@ -68,11 +71,10 @@ export function ConfiguracionDe({ u, soyYo }: { u: Persona; soyYo: boolean }) {
             <h3 className="text-base font-semibold">Entrar como {u.Nombre.split(" ")[0]}</h3>
             <p className="text-sm text-muted-foreground">
               {!s.Disponible ? "Aún no disponible: falta preparar la base de datos."
-                : s.Hasta ? `Verá su cuenta sin poder cambiar nada. Permiso hasta el ${cuando(s.Hasta)}`
-                : "Falta su permiso. Pídale que lo active en Mi perfil, Seguridad."}
+                : "Podrá ver, registrar, editar y eliminar en su cuenta. Queda anotado quién entró y qué cambió."}
             </p>
           </div>
-          <Button className="h-11 px-5" disabled={!s.Hasta || ocupado} onClick={() => void entrar()}>{ocupado ? <Loader2 className="animate-spin" /> : <Eye />} Ver su cuenta</Button>
+          <Button className="h-11 px-5" disabled={!s.Disponible || ocupado} onClick={() => void entrar()}>{ocupado ? <Loader2 className="animate-spin" /> : <LogIn />} Entrar a su cuenta</Button>
         </Card>
       )}
       <Card role="region" aria-label="Configuración" className="gap-5 p-5 xl:p-6">

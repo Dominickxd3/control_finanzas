@@ -1,15 +1,13 @@
-/* Modo soporte: un administrador mirando la cuenta de otra persona. Vive solo en esta pestaña y se borra al volver:
+/* Modo soporte: un administrador dentro de la cuenta de otra persona. Vive solo en esta pestaña y se borra al volver:
    ni su token ni lo que se ve pasan a localStorage, y la sesion del administrador queda intacta. */
 import type { Usuario } from "@/lib/types";
 
-export type SoporteActivo = { token: string; user: Usuario; vence: string };
+export type SoporteActivo = { token: string; user: Usuario };
 const CLAVE = "cf_soporte";
 
 function leer(): SoporteActivo | null {
   try {
-    const s = JSON.parse(sessionStorage.getItem(CLAVE) ?? "null") as SoporteActivo | null;
-    if (s && Date.parse(s.vence) > Date.now()) return s;
-    if (s) sessionStorage.clear();
+    return JSON.parse(sessionStorage.getItem(CLAVE) ?? "null") as SoporteActivo | null;
   } catch {
     // sin almacenamiento no hay modo soporte
   }

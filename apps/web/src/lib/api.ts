@@ -7,6 +7,7 @@
      ApiError con su codigo HTTP.
 ============================================================================ */
 
+import { queCambia } from "@cf/shared";
 import { useEjemplo } from "@/lib/ejemplo-activo";
 import { cerrarSoporte, soporte } from "@/lib/soporte-activo";
 import { comprobarServicio } from "@/lib/servicio";
@@ -37,7 +38,7 @@ export async function apiRequest<T>(
   // En el recorrido todo es ficticio: nada de lo que se toque llega a la base
   if (method !== "GET" && useEjemplo.getState().activo && !/^\/(auth|errores|estados-tarjeta)\b/.test(path)) throw new ApiError("Son datos de ejemplo: aquí no se guarda nada.", 0);
   // La API tambien lo impide: aqui solo se dice antes
-  if (soporte && method !== "GET" && path !== "/soporte/salir") throw new ApiError("Solo está mirando esta cuenta: no puede cambiar nada.", 0);
+  if (soporte && method !== "GET" && path !== "/soporte/salir" && !queCambia(path)) throw new ApiError("Desde aquí no puede cambiar su contraseña, sus conexiones ni los permisos.", 0);
   const headers: Record<string, string> = {};
 
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -58,7 +59,7 @@ export async function apiRequest<T>(
 
   // Token vencido o invalido: cerrar la sesion y volver al login
   if (res.status === 401 && token && soporte) {
-    cerrarSoporte(); // vencio o le retiraron el permiso: vuelve a su cuenta
+    cerrarSoporte(); // se cerro su sesion o esa cuenta: vuelve a la suya
   } else if (res.status === 401 && token && typeof window !== "undefined") {
     // Si en otra pestaña ya volvio a ingresar, esa sesion sigue: solo se recarga esta
     if (window.localStorage.getItem("cf_token") === token) {

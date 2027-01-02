@@ -1,7 +1,9 @@
+import type { CambioSoporte } from '@cf/shared';
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 import { utcTransformer } from '../../common/transformers/utc.transformer';
 
-export type AccionSoporte = 'PERMITIO' | 'RETIRO' | 'ENTRO' | 'TELEGRAM' | 'AVISOS';
+/** PERMITIO y RETIRO ya no se usan: quedan en registros antiguos. Los cambios necesitan 026 */
+export type AccionSoporte = 'PERMITIO' | 'RETIRO' | 'ENTRO' | 'TELEGRAM' | 'AVISOS' | CambioSoporte;
 
 /** Tabla dbo.Soportes (024_soporte.sql): todo lo que tiene que ver con la ayuda de un administrador. Un ENTRO es tambien su sesion. */
 @Entity('Soportes')

@@ -390,7 +390,7 @@ test("plan del mes: se pide al ingresar, divide Transacciones y se cambia", asyn
   await aviso.getByRole("button", { name: "Guardar" }).click();
   await expect(aviso).toBeHidden();
   const mes = page.getByRole("region", { name: "Plan del mes" });
-  await expect(mes).toContainText("Le quedan S/ 1,413.60 este mes");
+  await expect(page.getByRole("region", { name: "¿Cuánto me queda este mes?" })).toContainText("S/ 1,413.60");
   await expect(page.getByText("S/ 2,913.60").first()).toBeVisible(); // no altera el disponible
   await page.goto("/transacciones");
   await expect(mes).toContainText("de S/ 5,000.00 que espera recibir");
@@ -509,8 +509,8 @@ test("por pagar: cada tarjeta dice cuanto pagar, sus cuotas, y avisa en la campa
   await page.route("**/api/transacciones", (r) => r.fulfill({ json: [compra(1, "2026-12-19", 191, "UBER", 1), compra(2, "2026-12-27", 15, "WONG", 1), compra(3, "2026-11-13", 80.50, "TIENDA A 05/12", 2)] }));
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  const inicio = page.getByRole("region", { name: "Próximos pagos" });
-  await expect(inicio).toContainText("S/ 271.50");
+  const inicio = page.getByRole("region", { name: "¿Cuándo pago?" });
+  await expect(page.getByRole("region", { name: "¿Cuánto debo?" })).toContainText("S/ 271.50");
   await expect(inicio.getByRole("listitem")).toHaveCount(2); // sin fechas no hay pago que calcular
   await expect(inicio.getByRole("listitem").first()).toContainText("2468");
   await page.waitForTimeout(500);
@@ -2770,8 +2770,10 @@ test("recorrido: se toca de verdad, se puede saltar y no guarda nada", async ({ 
   await expect(guia).toContainText("Su dinero de un vistazo");
   await page.mouse.click(200, 200); // la pantalla de atras no responde
   await expect(guia).toContainText("Su dinero de un vistazo");
-  await page.keyboard.press("ArrowRight");
-  await expect(guia).toContainText("Elija qué tiempo ver");
+  for (const paso of ["Lo que tiene", "Cuándo pagar", "Elija qué tiempo ver"]) {
+    await page.keyboard.press("ArrowRight");
+    await expect(guia).toContainText(paso);
+  }
   await page.waitForTimeout(500);
   const gastos = page.getByRole("region", { name: "Resumen del periodo" });
   const antes = await gastos.textContent();
@@ -3008,4 +3010,54 @@ test("me cambiaron la tarjeta: sigue siendo la misma y muestra lo que fue", asyn
   await historial.getByRole("button", { name: "Deshacer" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Deshacer" }).click();
   await expect(historial).toHaveCount(0);
+});
+
+test("inicio: cuatro preguntas arriba, en celular, tableta y PC", async ({ page }) => {
+  test.slow();
+  const errores: string[] = [];
+  page.on("pageerror", (e) => errores.push(e.message));
+  await conSesion(page);
+  await conPagos(page);
+  const ayer = new Date(Date.now() - 86_400_000).toLocaleDateString("sv-SE");
+  const deCuenta = { ...tx(8, comida, 50, "Farmacia"), TarjetaId: 1 };
+  let Tarjetas: object = { 1: { cierres: [{ hasta: ayer, total: 12345.6 }], pagos: [] } };
+  await page.route("**/api/transacciones", (r) => r.fulfill({ json: [...(DATOS.transacciones as object[]), deCuenta] }));
+  await page.route("**/api/estados-tarjeta", (r) => r.fulfill({ json: { Disponible: true, Tarjetas } }));
+  await page.route("**/api/plan-mensual", (r) => r.fulfill({ json: { Sueldo: null, Descuentos: [], IngresoMes: 5000, Boleta: null, Ingreso: 5000, Gasto: 3000 } }));
+  await page.goto("/");
+  const pregunta = (name: string) => page.getByRole("region", { name });
+  await expect(pregunta("¿Cuánto tengo?")).toContainText("S/ 12,295.60"); // el saldo del banco menos lo gastado despues
+  await expect(pregunta("¿Cuánto me queda este mes?")).toContainText("S/ 1,363.60");
+  await page.getByRole("button", { name: "Ver detalle: ¿Cuánto me queda este mes?" }).click(); // el detalle no satura la pantalla
+  await expect(page.getByRole("dialog")).toContainText(/Puede gastar al mes.*3,000\.00.*Gastó este mes.*1,636\.40.*Por día/);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Ver detalle: ¿Cuánto tengo?" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Saldo del banco al");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "test-results/preguntas-detalle.png" });
+  await page.keyboard.press("Escape");
+  await expect(pregunta("¿Cuándo pago?").getByRole("listitem")).toHaveCount(3);
+  await expect(pregunta("¿Cuánto debo?")).toContainText("Por confirmar"); // sin consumos no dice S/ 0.00
+  await page.getByRole("button", { name: "Semana", exact: true }).click(); // el periodo no cambia las preguntas
+  await expect(pregunta("¿Cuánto me queda este mes?")).toContainText("S/ 1,363.60");
+  for (const tema of ["claro", "oscuro"]) {
+    for (const [ancho, alto] of [[320, 700], [390, 844], [768, 1024], [1440, 900]]) {
+      await page.setViewportSize({ width: ancho, height: alto });
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${tema} ${ancho}`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `test-results/preguntas-${tema}-${ancho}.png` });
+    }
+    if (tema === "claro") await oscurecer(page);
+  }
+  // Sin saldo conocido lleva a subir el estado de cuenta; sin plan usa lo recibido
+  Tarjetas = {};
+  await page.route("**/api/plan-mensual", (r) => r.fulfill({ json: { Ingreso: null, Gasto: null } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.getByRole("dialog", { name: "Arme su plan del mes" }).getByRole("button", { name: "Ahora no" }).click();
+  await expect(pregunta("¿Cuánto me queda este mes?")).toContainText("S/ 2,863.60");
+  await page.screenshot({ path: "test-results/preguntas-sin-saldo.png" });
+  await pregunta("¿Cuánto tengo?").getByRole("link", { name: "Subir estado" }).click();
+  await expect(page).toHaveURL(/tarjeta=1$/);
+  expect(errores).toEqual([]);
 });

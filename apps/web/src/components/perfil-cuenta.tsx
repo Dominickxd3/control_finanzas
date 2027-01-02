@@ -202,44 +202,20 @@ export function SeguridadCard({ email }: { email: string }) {
           </ul>
         )}
       </div>
-      <PermisoSoporte />
+      <EntradasDelAdministrador />
     </Card>
   );
 }
 
-const PLAZOS = [[1, "1 hora"], [24, "1 día"], [168, "7 días"]] as const;
-
-/** Deja que un administrador vea la cuenta por un tiempo, sin cambiar nada, y muestra quien entro. */
-function PermisoSoporte() {
-  const token = useAuth((s) => s.token);
+/** Dice que un administrador puede entrar a la cuenta, y que hizo. */
+function EntradasDelAdministrador() {
   const admin = usePerfil().data?.admin;
   const { data } = useSoporte();
-  const refrescar = useRefrescar();
-  const [guardando, setGuardando] = useState(false);
   if (admin !== false || !data?.Disponible) return null;
-
-  async function permitir(Horas: number) {
-    if (Horas && !(await confirmar("¿Permitir que vean su cuenta?", "Un administrador podrá ver sus montos y movimientos para ayudarle. No podrá cambiar nada ni ver su contraseña, y usted puede retirarlo cuando quiera.", "Permitir"))) return;
-    setGuardando(true);
-    try {
-      await apiRequest("/soporte", { method: "PUT", token, body: { Horas } });
-      toast.success(Horas ? "Permiso activado" : "Permiso retirado", Horas ? undefined : { description: "Nadie más puede ver su cuenta." });
-    } catch (err) {
-      toast.error(mensajeError(err, "No se pudo guardar"));
-    } finally {
-      await refrescar("soporte");
-      setGuardando(false);
-    }
-  }
-
   return (
     <section aria-label="Ayuda del administrador" className="border-t border-border pt-4">
       <h3 className="font-medium">Ayuda del administrador</h3>
-      <p className="text-sm text-muted-foreground">{data.Hasta ? `Puede ver su cuenta hasta el ${cuando(data.Hasta)}, sin cambiar nada.` : "Si necesita ayuda, permita que vea su cuenta por un tiempo. No podrá cambiar nada."}</p>
-      <div className="mt-3 flex flex-wrap gap-2 *:h-11 *:flex-1 *:px-4">
-        {data.Hasta ? <Button variant="outline" disabled={guardando} onClick={() => void permitir(0)}>Retirar permiso</Button>
-          : PLAZOS.map(([h, texto]) => <Button key={h} variant="outline" disabled={guardando} aria-label={`Permitir por ${texto}`} onClick={() => void permitir(h)}>{texto}</Button>)}
-      </div>
+      <p className="text-sm text-muted-foreground">Un administrador puede entrar a su cuenta y registrar datos por usted. No puede ver ni cambiar su contraseña ni sus conexiones. {data.Registro.length ? "Esto es lo que hizo:" : "Si entra, quedará anotado aquí."}</p>
       {data.Registro.length > 0 && <div className="mt-3"><Registro lista={data.Registro} /></div>}
     </section>
   );
