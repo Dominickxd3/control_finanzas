@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, conOtroMedio, entra, esDevolucion, esPagoTarjeta, importadosDe, importarSchema, internosDe, leerEstado, reconocerEstadoBancario, llegaACuentaSuya, porCorregir, recibidosRegistrados, reemplazarFechas, salidaDelPago, sugerirCategoria, type Consumo, type Linea, type LineaEstado } from "@cf/shared";
+import { billeteraDelConsumo, claveMes, coincidencias, conBilleteras, conOtroMedio, entra, esDevolucion, esPagoTarjeta, importadosDe, importarSchema, internosDe, leerEstado, leerEstadoBancario, puedeImportarPdfAutomatico, reconocerEstadoBancario, llegaACuentaSuya, porCorregir, recibidosRegistrados, reemplazarFechas, salidaDelPago, sugerirCategoria, type Consumo, type Linea, type LineaEstado } from "@cf/shared";
 import { CircleCheck, CreditCard, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { esSuNumero, nombreTarjeta, tarjetaDelArchivo } from "@/lib/bancos";
+import { bancoDe, esSuNumero, nombreTarjeta, tarjetaDelArchivo } from "@/lib/bancos";
 import { usePagosDeCuentas } from "@/lib/conciliacion";
 import { mensajeError, useCategorias, useRefrescar, useTarjetas, useRegistradas } from "@/lib/data";
 import { formatDate, formatHora, formatMoney } from "@/lib/format";
@@ -26,6 +26,7 @@ type Fila = Consumo & { id: number; /** Dinero que entro: un ingreso o algo que 
 };
 
 const DIA = 86_400_000;
+const pagoDeCredito = (c: Consumo) => c.tipo === "abono" && (c.naturaleza ? c.naturaleza === "pago" : /\bPAGO\b/.test(c.Descripcion));
 const contar = (n: number, uno: string, varios = `${uno}s`) => `${n} ${n === 1 ? uno : varios}`;
 /** "2/6" -> " · quedan 4" */
 const quedan = (cuota: string) => {
@@ -61,6 +62,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
   const [yaImportados, setYaImportados] = useState<Transaccion[]>([]);
   /** Movimientos que ya se conocian al leer el archivo */
   const vistos = useRef(new Set<number>());
+  const horasPendientes = useRef<{Id:number; Hora:string}[]>([]);
   const { importarSolo, setImportarSolo, lineaEstado, setLineaEstado } = useUI();
   /** Pagos, cierres y Wardadito del archivo: no son gastos, se guardan aparte para relacionarlos con la deuda */
   const aparte = useRef<{ consumos: Consumo[]; cierres: { hasta: string; total: number }[]; listo: boolean } | null>(null);
@@ -73,7 +75,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     const [desde, hasta] = [fechas[0], fechas.at(-1)!];
     if (Tipo === "C") {
       const previo = estadosTarjeta[Id] ?? { cierres: [], pagos: [] };
-      const pagos = a.consumos.filter((c) => c.tipo === "abono" && c.Moneda === "PEN" && /\bPAGO\b/.test(c.Descripcion)).map(({ Fecha, Monto }) => ({ Fecha, Monto }));
+      const pagos = a.consumos.filter((c) => pagoDeCredito(c) && c.Moneda === "PEN").map(({ Fecha, Monto }) => ({ Fecha, Monto }));
       // Un pago puede caer en las fechas de dos estados: solo se reemplaza lo que este archivo cubre
       setEstadosTarjeta(Id, { pagos: reemplazarFechas(previo.pagos, quitar ? [] : pagos, pagos[0] ? pagos.reduce((m, p) => (p.Fecha < m ? p.Fecha : m), pagos[0].Fecha) : hasta, pagos.reduce((m, p) => (p.Fecha > m ? p.Fecha : m), "")),
         cierres: [...previo.cierres.filter((c) => !a.cierres.some((n) => n.hasta === c.hasta)), ...(quitar ? [] : a.cierres)] });
@@ -122,18 +124,27 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     const tarjeta = manual ?? hallada?.tarjeta ?? elegida;
     setAsignada(manual || tarjeta.Id !== elegida.Id ? { tarjeta, manual: !!manual } : null);
     setLeidas(lineas);
-    const reconocimiento = reconocerEstadoBancario(lineas);
-    setDiagnostico(reconocimiento);
     const movimientos = conBilleteras(tarjeta.Id, tarjetas ?? [], base);
     const [a, m] = (mes ?? claveMes(new Date())).split("-").map(Number);
-    const { consumos: leido, ultimos4: leidos, anioSupuesto, total: comprobado, periodos: estados } = leerEstado(lineas, new Date(Math.min(new Date(a, m, 0).getTime(), Date.now())), tarjeta.Tipo !== "C");
+    const { estado, reconocimiento, posicional } = leerEstadoBancario(lineas, new Date(Math.min(new Date(a, m, 0).getTime(), Date.now())), tarjeta.Tipo !== "C");
+    const { consumos: leido, ultimos4: leidos, anioSupuesto, total: comprobado, periodos: estados } = estado;
+    const pdf = lineas.some(l=>l.pagina !== undefined);
+    setDiagnostico(pdf ? reconocimiento : null);
+    const bancoCorrecto = !!reconocimiento.plantilla && bancoDe(tarjeta.Banco) === bancoDe(reconocimiento.plantilla.banco) && !!bancoDe(tarjeta.Banco);
+    const numeroSeguro = !!leidos && esSuNumero(tarjeta,leidos) && (tarjetas ?? []).filter(t=>t.Tipo==="C" && esSuNumero(t,leidos)).length===1;
+    const autoPdf = bancoCorrecto && numeroSeguro && puedeImportarPdfAutomatico(reconocimiento,posicional,tarjeta.Tipo!=="C");
+    // Un PDF no verificado puede proponer gastos, pero no alterar automáticamente saldos o cierres.
+    const metadatosSeguros = !pdf || (posicional && reconocimiento.tabla?.completa && reconocimiento.resumenValido && bancoCorrecto && numeroSeguro);
+
+    setDuda("");
+    horasPendientes.current = [];
     // Un Plin a su nombre que va a un banco que no tiene en la app si es un gasto
     const consumos = leido.map((c) => (c.interno === "propio" && c.sale && /^(?:PLIN|YAPE|BIM)-/.test(c.Descripcion) && !llegaACuentaSuya(c.Descripcion, tarjeta.Id, tarjetas ?? []) ? { ...c, tipo: "compra" as const, interno: undefined } : c));
     setSinAnio(anioSupuesto ? { lineas, mes: mes ?? "" } : null);
-    aparte.current = consumos.length ? { consumos, cierres: estados.flatMap((e) => (e.total ? [{ hasta: e.hasta, total: e.total.banco }] : [])), listo: false } : null;
-    lineaLeida.current = estados[0]?.linea ?? null;
-    // Con su numero no hay duda de que es suya; si no, espera a que se confirme al registrar
-    if (leidos && tarjeta.Ultimos4 && esSuNumero(tarjeta, leidos)) { anotarLinea(tarjeta); if (consumos.length) anotarPagos(tarjeta); }
+    aparte.current = consumos.length ? { consumos, cierres: metadatosSeguros ? estados.flatMap((e) => (e.total?.coincide ? [{ hasta: e.hasta, total: e.total.banco }] : [])) : [], listo: false } : null;
+    lineaLeida.current = metadatosSeguros ? estados[0]?.linea ?? null : null;
+    // El PDF espera confirmación (o autorización estricta); Excel mantiene su flujo.
+    if (!pdf && leidos && tarjeta.Ultimos4 && esSuNumero(tarjeta, leidos)) { anotarLinea(tarjeta); if (consumos.length) anotarPagos(tarjeta); }
     setVacio(consumos.length === 0);
     if (!consumos.length) return;
     const otroMedio = (i: number, m: Transaccion) => conOtroMedio(consumos[i].Descripcion, tarjeta.Id, m, tarjetas ?? []);
@@ -141,9 +152,11 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     const importados = importadosDe(consumos, base);
     setYaImportados(importados);
     // Lo registrado antes de guardar la hora la toma de este archivo
-    void completarHoras([...repetidos].flatMap(([i, m]) => (consumos[i].Hora && !m.Hora && m.Fecha.slice(0, 10) === consumos[i].Fecha ? [{ Id: m.Id, Hora: consumos[i].Hora }] : [])));
+    const horas = [...repetidos].flatMap(([i, m]) => (consumos[i].Hora && !m.Hora && m.Fecha.slice(0, 10) === consumos[i].Fecha ? [{ Id: m.Id, Hora: consumos[i].Hora }] : []));
+    horasPendientes.current = pdf ? horas : [];
+    if (!pdf) void completarHoras(horas);
     // Las cuentas no traen su numero de tarjeta: es suyo si sus gastos ya entraron aqui con este archivo
-    if (importados.some((m) => conBilleteras(tarjeta.Id, tarjetas ?? [], [m])[0].TarjetaId === tarjeta.Id)) anotarPagos(tarjeta);
+    if (!pdf && importados.some((m) => conBilleteras(tarjeta.Id, tarjetas ?? [], [m])[0].TarjetaId === tarjeta.Id)) anotarPagos(tarjeta);
     vistos.current = new Set(base.map((m) => m.Id));
     const varios = estados.length > 1;
     const malos = porCorregir(consumos, movimientos, tarjeta.Id, otroMedio);
@@ -157,7 +170,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     setViendo(varios ? estados[0].hasta : "");
     const deNombre = (nombre: string) => String(categorias.find((c) => c.Tipo === "I" && c.Nombre.toUpperCase() === nombre)?.Id ?? "");
     const nuevas: Fila[] = consumos.map((c, id) => {
-      const recibido = c.tipo === "abono" && !c.interno && !(tarjeta.Tipo === "C" && /\bPAGO\b/.test(c.Descripcion));
+      const recibido = c.tipo === "abono" && !c.interno && !(tarjeta.Tipo === "C" && pagoDeCredito(c));
       // En una cuenta o billetera, lo recibido es un ingreso salvo que la persona diga que se lo devolvieron
       const ingreso = !recibido || tarjeta.Tipo === "C" ? "" : (/\b(?:SUELDO|HABERES|REMUNERACION)/.test(c.Descripcion) && deNombre("SUELDO")) || deNombre("OTROS INGRESOS");
       return {
@@ -178,19 +191,20 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
     if (!importarSolo || manual) return setFilas(nuevas);
 
     const marcadas = nuevas.filter((f) => f.elegido);
-    const motivo = reconocimiento.plantilla && reconocimiento.requiereRevision
-      ? "la plantilla bancaria identificó datos que requieren revisión"
+    const motivo = pdf && !autoPdf
+      ? "el formato, la conciliación o la identificación de la tarjeta requieren revisión"
       : anioSupuesto ? "el archivo no indica el año"
       : leidos && tarjeta.Ultimos4 && !esSuNumero(tarjeta, leidos) ? "el archivo parece de otra tarjeta"
       : hallada && !hallada.segura && tarjeta.Id !== elegida.Id ? "el archivo es de una cuenta de ahorros y eligió otra tarjeta"
       : varios && nuevas.some((f) => f.elegido) ? `el archivo trae ${estados.length} estados de cuenta`
-      : nuevas.some((f) => f.Moneda === "USD" && f.tipo !== "abono") ? "hay consumos en dólares y falta su monto en soles"
+      : nuevas.some((f) => f.Moneda === "USD" && (pdf || f.tipo !== "abono")) ? "hay movimientos en dólares que requieren revisión"
+      : pdf && nuevas.some(f=>f.recibido) ? "hay devoluciones que requieren confirmación"
       : comprobado && !comprobado.coincide ? "la suma leída no coincide con el total del banco"
       : marcadas.some((f) => f.corrige) ? "hay gastos que usted registró con datos distintos a los del banco"
       : pagoQueCubre(marcadas, tarjeta) ? "ya registró un pago que puede cubrir estos consumos"
       : marcadas.length > 1000 ? "son más de 1000 movimientos"
       : marcadas.some((f) => !f.categoriaId) ? "falta la categoría de algún consumo" : "";
-    if (!motivo && !marcadas.length) {
+    if (!motivo && !marcadas.length && !pdf) {
       toast.info("No hay consumos nuevos", { description: `${nombreTarjeta(tarjeta)} · Todo lo del archivo ya estaba registrado.`, ...(importados.length ? { duration: 12_000, action: { label: "Retirarlo", onClick: () => void retirar(importados) } } : {}) });
       return onCerrar();
     }
@@ -374,11 +388,12 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
       await refrescar("transacciones");
       anotarLinea(tarjeta);
       anotarPagos(tarjeta);
+      if (horasPendientes.current.length) { await completarHoras(horasPendientes.current); horasPendientes.current=[]; }
       const hecho = grupos(elegidas);
       const recibido = hecho.ingresos.length + hecho.devueltos.length;
       const cuenta = (n: number, como: string) => (n ? [`${contar(n, "gasto")} ${como}${n === 1 ? "" : "s"}`] : []);
       const montos = [...(hecho.gastos.length ? [formatMoney(sumar(hecho.gastos))] : []), ...(hecho.ingresos.length ? [`Ingresos ${formatMoney(sumar(hecho.ingresos))}`] : []), ...(hecho.devueltos.length ? [`Le devolvieron ${formatMoney(sumar(hecho.devueltos))}`] : [])];
-      toast.success([...cuenta(nuevos.length - recibido, "registrado"), ...cuenta(correcciones.length, "corregido"), ...(recibido ? [`${contar(recibido, "recibido")}${nuevos.length > recibido ? "" : " registrado" + (recibido === 1 ? "" : "s")}`] : [])].join(" y "), {
+      toast.success(!elegidas.length ? "Pagos revisados" : [...cuenta(nuevos.length - recibido, "registrado"), ...cuenta(correcciones.length, "corregido"), ...(recibido ? [`${contar(recibido, "recibido")}${nuevos.length > recibido ? "" : " registrado" + (recibido === 1 ? "" : "s")}`] : [])].join(" y "), {
         description: `${nombreTarjeta(tarjeta)} · ${montos.join(" · ")}${omitidos ? ` · ${omitidos} sin registrar (pagos, recargas o repetidos)` : ""}`,
       });
       onCerrar();
@@ -451,17 +466,18 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
             )}
             {diagnostico?.plantilla && (
               <div className="rounded-xl border border-border p-3 text-sm" role="status">
-                <p className="font-semibold">Formato identificado: {diagnostico.plantilla.banco} · {diagnostico.plantilla.producto === "credito" ? "tarjeta de crédito" : diagnostico.plantilla.producto}</p>
+                <p className="font-semibold">Formato propuesto: {diagnostico.plantilla.banco} · {diagnostico.plantilla.producto === "credito" ? "tarjeta de crédito" : diagnostico.plantilla.producto}</p>
                 <p className="text-muted-foreground">Plantilla {diagnostico.plantilla.id} · Coincidencia de reglas: {diagnostico.puntuacion}%</p>
                 {diagnostico.campos.pagoTotal && <p>Pago total identificado: {formatMoney(Number(diagnostico.campos.pagoTotal.valor))}</p>}
                 {diagnostico.campos.fechaVencimiento && <p>Vencimiento: {formatDate(String(diagnostico.campos.fechaVencimiento.valor))}</p>}
+                {diagnostico.tabla?.cuadre.map(c=><p key={c.moneda}>Cuadre {c.moneda}: {c.coincide ? "correcto" : "no coincide"} · {(c.calculado/100).toFixed(2)} / {(c.declarado/100).toFixed(2)}</p>)}
                 {diagnostico.observaciones.map((o) => <p key={o} className="text-destructive">{o}</p>)}
               </div>
             )}
-            {diagnostico && !diagnostico.plantilla && <p className="text-xs text-muted-foreground">Formato sin plantilla específica: se utilizará el lector general y la revisión de totales del banco.</p>}
+            {diagnostico && !diagnostico.plantilla && <p className="text-xs text-muted-foreground">Formato sin plantilla específica: el lector general solo propone movimientos para revisión manual.</p>}
             {duda && <p role="status" className="rounded-xl bg-muted p-3 text-sm">No se registró en automático porque {duda}. Revise y confirme.</p>}
             {cuadre && (cuadre.coincide ? (
-              <p className="flex items-center gap-2 text-sm text-positivo"><CircleCheck className="size-4 shrink-0" aria-hidden="true" /> {periodos.length > 1 ? `La lectura coincide con los totales del banco en los ${periodos.length} estados` : `La lectura coincide con el total del banco: ${formatMoney(cuadre.banco)}`}</p>
+              <p className="flex items-center gap-2 text-sm text-positivo"><CircleCheck className="size-4 shrink-0" aria-hidden="true" /> {periodos.length > 1 ? `La lectura coincide con los totales del banco en los ${periodos.length} estados` : `El lector obtuvo una coincidencia con el total: ${formatMoney(cuadre.banco)}`}</p>
             ) : (
               <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
                 {periodos.length > 1 ? `No cuadra con el banco el estado que cierra el ${sinCuadrar.map((p) => formatDate(p.hasta)).join(", ")}.` : `Se leyeron ${formatMoney(cuadre.leido)} en consumos, pero el banco indica ${formatMoney(cuadre.banco)}.`} Puede faltar o sobrar algo: compare la lista con su PDF antes de guardar.
@@ -533,7 +549,7 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
                   </div>
                   {f.pago ? (
                     <>
-                      <p className="col-start-2 text-sm sm:col-start-auto">Pago de tarjeta</p>
+                      <p className="col-start-2 text-sm sm:col-start-auto">{f.Moneda==="USD" ? "Pago USD (solo lectura)" : "Pago de tarjeta"}</p>
                       <p className="col-start-2 text-sm font-semibold tabular-nums sm:col-start-auto sm:pr-3 sm:text-right">{f.Moneda === "USD" ? `US$ ${f.Monto.toFixed(2)}` : formatMoney(f.Monto)}</p>
                     </>
                   ) : <>
@@ -572,8 +588,8 @@ export function ImportarEstado({ tarjeta: elegida, onCerrar }: { tarjeta: Tarjet
                 <span className="text-muted-foreground">en {elegidas.length} de {filas.length}{viendo && `, sumando los ${periodos.length} estados`}</span>
               </p>
               <Button type="button" variant="outline" className="h-11 px-5" disabled={guardando} onClick={() => { setFilas(null); setAsignada(null); setDuda(""); }}>Otro archivo</Button>
-              <Button type="button" className="h-11 px-5" disabled={guardando || !elegidas.length || sinAnio?.mes === ""} onClick={() => void guardar(elegidas)}>
-                {guardando && <Loader2 className="animate-spin" />} {elegidas.some((f) => f.corrige) ? "Guardar cambios" : elegidas.some((f) => f.recibido) ? "Registrar" : "Registrar gastos"}
+              <Button type="button" className="h-11 px-5" disabled={guardando || (!elegidas.length && !filas.some(f=>f.pago && f.Moneda==="PEN")) || sinAnio?.mes === ""} onClick={() => void guardar(elegidas)}>
+                {guardando && <Loader2 className="animate-spin" />} {!elegidas.length ? "Confirmar pagos" : elegidas.some((f) => f.corrige) ? "Guardar cambios" : elegidas.some((f) => f.recibido) ? "Registrar" : "Registrar gastos"}
               </Button>
             </DialogFooter>
           </>

@@ -4,7 +4,9 @@ import { leerHora } from "./formato.js";
 import { entra, claveMes, esPagoTarjeta, type Descuento } from "./neto.js";
 
 /** Una linea del PDF; los trozos conservan su posicion para distinguir columnas. */
-export type Linea = { texto: string; trozos: { texto: string; x: number; fin: number }[] };
+export type TrozoPdf = { texto: string; x: number; fin: number; y?: number; alto?: number; ancho?: number; yFin?: number; angulo?: number; transformacion?: readonly number[] };
+/** Coordenadas de la vista PDF (origen superior izquierdo); opcionales para Excel y lectores antiguos. */
+export type Linea = { texto: string; trozos: TrozoPdf[]; pagina?: number; anchoPagina?: number; altoPagina?: number; rotacion?: number; y?: number; paginasSinTexto?: number[] };
 
 export const plano = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().replace(/\s+/g, " ").trim();
 const centimos = (v: number) => Math.round(v * 100) / 100;
@@ -25,7 +27,7 @@ const FECHA_TEXTO = new RegExp(`^(\\d{1,2})(?:[ /.-]| DE )?(${MES})(?![A-Z])\\.?
 const FECHA_NUMERO = /^(\d{1,2})[/.-](\d{1,2})(?:[/.-](20\d{2}|\d{2}))?(?![\d/.-])/;
 
 /** Fecha al inicio del texto. Sin anio, el mas reciente que no quede en el futuro. */
-function fechaInicial(s: string, hoy: Date): { fecha: string; resto: string; conAnio: boolean } | null {
+export function fechaInicial(s: string, hoy: Date): { fecha: string; resto: string; conAnio: boolean } | null {
   s = s.replace(/^(20\d{2})[/-](\d{2})[/-](\d{2})(?!\d)/, "$3/$2/$1"); // 2026-12-15
   const t = FECHA_TEXTO.exec(s);
   const n = t ? null : FECHA_NUMERO.exec(s);
@@ -166,6 +168,11 @@ export function lineasDeTabla(filas: Celda[][]): Linea[] {
 
 export type Consumo = {
   Fecha: string;
+  /** Fechas originales del banco (no inferir la de operación a partir de la menor). */
+  fechaOperacion?: string;
+  fechaProceso?: string;
+  naturaleza?: "pago" | "devolucion" | "compra" | "cargo";
+  origen?: { pagina?: number; linea: number };
   Descripcion: string;
   Monto: number;
   Moneda: "PEN" | "USD";
@@ -204,7 +211,7 @@ function esTitular(descripcion: string, titulares: string[][]): boolean {
  * Los bancos repiten en cada cuota la fecha de la compra original. La cuota se resta en el mes en que
  * se cobra: mismo dia, dentro del mes que termina en `fin`. Asi tampoco parece repetida la siguiente.
  */
-function fechaDeCuota(fecha: string, fin: Date): string {
+export function fechaDeCuota(fecha: string, fin: Date): string {
   const dia = Number(fecha.slice(8));
   const en = (n: number) => new Date(fin.getFullYear(), fin.getMonth() - n, Math.min(dia, new Date(fin.getFullYear(), fin.getMonth() - n + 1, 0).getDate()));
   const f = en(0) > fin ? en(1) : en(0);
@@ -263,7 +270,7 @@ function lineaUtilizada(textos: string[]): number | null {
 /** Lo que dice un estado de cuenta de la linea: cuanto estaba usado al cerrar (`hasta`) y los pagos que ya desconto */
 export type LineaEstado = { hasta: string; utilizada: number; total: number | null; pagos: number[] };
 
-type Estado = { consumos: Consumo[]; ultimos4: string | null; total: ReturnType<typeof comprobar>;
+export type Estado = { consumos: Consumo[]; ultimos4: string | null; total: ReturnType<typeof comprobar>;
   /** Un elemento por cada estado del archivo, del mas reciente al mas antiguo */
   periodos: { hasta: string; total: ReturnType<typeof comprobar>; linea: LineaEstado | null }[];
   /** hay fechas sin anio y el archivo no dice de cuando es; se toma `hoy` como referencia */

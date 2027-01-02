@@ -7,31 +7,33 @@ const bcp = filas(
   "Estado de Cuenta Tarjeta Visa",
   "Ciclo de Facturación",
   "Número de tarjeta Del Al (día de cierre)",
-  "4634-02XX-XXXX-7039 26/11/26 27/12/26",
+  "4000-00XX-XXXX-0001 26/11/26 27/12/26",
   "Fecha límite de pago",
   "20/01/27",
   "Línea de crédito S/ - Línea utilizada S/ = Crédito disponible S/",
-  "4,500 2,326.06 2,173.94",
+  "5,000 2,000.00 3,000.00",
   "Pagos",
   "Pago mínimo S/ Pago total S/",
-  "390.03 1,534.21",
-  "MONTO TOTAL FACTURADO 1,534.21",
+  "90.00 1,234.56",
+  "MONTO TOTAL FACTURADO 1,234.56",
 );
 
 describe("plantillas bancarias deterministas", () => {
   it("reconoce la estructura real de encabezados de BCP Visa sin necesitar la palabra BCP", () => {
     const r = reconocerEstadoBancario(bcp);
-    expect(r.plantilla?.id).toBe("bcp-visa-2026-v1");
+    expect(r.plantilla?.id).toBe("bcp-visa-2026-v2");
     expect(r.puntuacion).toBe(100);
-    expect(r.requiereRevision).toBe(false);
+    expect(r.requiereRevision).toBe(true); // reconoce resumen, pero no hay tabla ni validación real
+    expect(r.resumenValido).toBe(true);
     expect(Object.fromEntries(Object.entries(r.campos).map(([k, v]) => [k, v.valor]))).toEqual({
-      lineaCredito: 4500,
-      lineaUtilizada: 2326.06,
-      creditoDisponible: 2173.94,
-      pagoMinimo: 390.03,
-      pagoTotal: 1534.21,
+      lineaCredito: 5000,
+      lineaUtilizada: 2000,
+      creditoDisponible: 3000,
+      pagoMinimo: 90.00,
+      pagoTotal: 1234.56,
       fechaVencimiento: "2027-01-20",
       fechaCierre: "2026-12-27",
+      fechaInicio: "2026-11-26",
     });
   });
 
@@ -47,7 +49,7 @@ describe("plantillas bancarias deterministas", () => {
   });
 
   it("detecta diferencias matemáticas sin aceptar el resultado como verificado", () => {
-    const cambiado = bcp.map((l) => ({ ...l, texto: l.texto.replace("2,173.94", "2,000.00") }));
+    const cambiado = bcp.map((l) => ({ ...l, texto: l.texto.replace("3,000.00", "2,000.00") }));
     const r = reconocerEstadoBancario(cambiado);
     expect(r.plantilla).not.toBeNull();
     expect(r.requiereRevision).toBe(true);
@@ -55,7 +57,7 @@ describe("plantillas bancarias deterministas", () => {
   });
 
   it("no inventa un pago total si falta el dato", () => {
-    const r = reconocerEstadoBancario(bcp.filter((l) => !l.texto.includes("1,534.21")));
+    const r = reconocerEstadoBancario(bcp.filter((l) => !l.texto.includes("1,234.56")));
     expect(r.requiereRevision).toBe(true);
     expect(r.observaciones.some((s) => s.includes("pago total"))).toBe(true);
   });
@@ -64,7 +66,7 @@ describe("plantillas bancarias deterministas", () => {
     const r = reconocerEstadoBancario(bcp);
     const plantilla = esquemaPlantilla.parse(r.plantilla);
     expect(puntuarPlantilla(bcp, plantilla)).toBe(100);
-    expect(extraerCamposPlantilla(bcp, plantilla).pagoTotal.valor).toBe(1534.21);
+    expect(extraerCamposPlantilla(bcp, plantilla).pagoTotal.valor).toBe(1234.56);
     expect(() => esquemaPlantilla.parse({ ...plantilla, id: "../peligro" })).toThrow();
   });
 

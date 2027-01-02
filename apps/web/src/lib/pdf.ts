@@ -1,4 +1,5 @@
 import type { Linea } from "@cf/shared";
+import { lineasDePaginaPdf } from "./pdf-geometria";
 
 /* Lee el texto de un PDF dentro del navegador: el archivo y su contrasena nunca salen del equipo. */
 
@@ -13,28 +14,17 @@ export async function leerPdf(archivo: File, clave?: string): Promise<Linea[]> {
   try {
     const doc = await tarea.promise;
     const lineas: Linea[] = [];
+    const paginasSinTexto: number[] = [];
     for (let n = 1; n <= doc.numPages; n++) {
-      const { items } = await (await doc.getPage(n)).getTextContent();
-      const trozos = items.flatMap((i) =>
-        "str" in i && i.str.trim() ? [{ texto: i.str.trim(), x: i.transform[4] as number, fin: (i.transform[4] as number) + i.width, y: i.transform[5] as number }] : [],
-      );
-      trozos.sort((a, b) => b.y - a.y);
-      // Una linea son los trozos a casi la misma altura, de izquierda a derecha
-      let fila: typeof trozos = [];
-      const cerrar = () => {
-        if (!fila.length) return;
-        fila.sort((a, b) => a.x - b.x);
-        lineas.push({ texto: fila.map((t) => t.texto).join(" "), trozos: fila.map(({ texto, x, fin }) => ({ texto, x, fin })) });
-      };
-      for (const t of trozos) {
-        if (fila.length && Math.abs(fila[0].y - t.y) > 3) {
-          cerrar();
-          fila = [];
-        }
-        fila.push(t);
-      }
-      cerrar();
+      const pagina = await doc.getPage(n);
+      const vista = pagina.getViewport({ scale: 1 });
+      const { items } = await pagina.getTextContent();
+      const filas = lineasDePaginaPdf(items, vista, n, pdfjs.Util.transform);
+      if (!filas.length) paginasSinTexto.push(n);
+      lineas.push(...filas);
+      pagina.cleanup();
     }
+    if (paginasSinTexto.length && lineas.length) lineas[0].paginasSinTexto = paginasSinTexto;
     if (!lineas.length) throw new Error("Este PDF es una imagen y no se puede leer. Descargue el original desde su banco o empresa.");
     return lineas;
   } catch (e) {
