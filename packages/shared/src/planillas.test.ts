@@ -82,10 +82,10 @@ describe("motor de planillas", () => {
   });
   it("la plantilla de una empresa manda sobre el diccionario", () => {
     const hoja = ["EMPRESA DEMO S.A.C.", "BOLETA DE PAGO OCTUBRE 2026", "DESCUENTOS", "VALE 500.00", "TOTAL INGRESOS 2,000.00 TOTAL DESCUENTOS 500.00 NETO A PAGAR 1,500.00"].map((t) => l([0, t]));
-    const plantilla = { Empresa: "Empresa demo", Detecta: "EMPRESA DEMO", Conceptos: [{ Busca: "^VALE", Nombre: "Anticipo de sueldo", Adelanto: true as const }] };
+    const plantilla = { Empresa: "Empresa demo", Detecta: "Empresa Demo S.A.C.", Conceptos: [{ Busca: "vále", Nombre: "Anticipo de sueldo", Adelanto: true as const }] };
     expect(leerBoleta(hoja, hoy).Descuentos).toEqual([{ Nombre: "Vale", Monto: 500 }]);
     expect(leerBoleta(hoja, hoy, [plantilla])).toMatchObject({ Empresa: "Empresa demo", Descuentos: [{ Nombre: "Anticipo de sueldo", Monto: 500, Adelanto: true }] });
-    expect(plantillaSchema.safeParse({ ...plantilla, Detecta: "(" }).success).toBe(false);
+    expect(plantillaSchema.safeParse({ ...plantilla, Detecta: "(..)" }).success).toBe(false);
   });
   it("un prestamo no es un adelanto", () => {
     const b = leerBoleta(["BOLETA DE PAGO OCTUBRE 2026", "PRESTAMO 100.00", "ADELANTO DE HABERES 500.00", "TOTAL INGRESOS 2,000.00 TOTAL DESCUENTOS 600.00 NETO A PAGAR 1,400.00"].map((t) => l([0, t])), hoy);

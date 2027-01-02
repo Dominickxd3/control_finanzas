@@ -1,5 +1,6 @@
 /* Esquemas Zod compartidos por la API y la web: una sola fuente de validacion. */
 import { z } from "zod";
+import { MOTIVOS, NOMBRES_BANCOS, type Motivo } from "./documentos.js";
 import { pagoFinal, totalDescuentos } from "./neto.js";
 
 export * from "./avisos.js";
@@ -82,6 +83,18 @@ export type PermisoSoporteInput = z.infer<typeof permisoSoporteSchema>;
 /** Lo que un administrador puede apagar en la cuenta de otra persona */
 export const restablecerSchema = z.object({ Que: z.enum(["TELEGRAM", "AVISOS"]) });
 export type RestablecerInput = z.infer<typeof restablecerSchema>;
+/** Como salio la lectura de un archivo. Sin montos, nombres ni nada de lo que dice: solo codigos */
+export const importacionSchema = z.object({
+  Tipo: z.enum(["ESTADO", "BOLETA"]),
+  Formato: z.enum(["PDF", "EXCEL"]),
+  Banco: z.enum(NOMBRES_BANCOS).nullable().default(null),
+  PlantillaId: z.number().int().positive().nullable().default(null),
+  /** null: se leyo bien */
+  Motivo: z.enum(Object.keys(MOTIVOS) as [Motivo, ...Motivo[]]).nullable(),
+  /** Movimientos, o conceptos de la boleta */
+  Leidos: z.number().int().min(0).max(20_000),
+});
+export type ImportacionInput = z.input<typeof importacionSchema>;
 export type GoogleInput = z.infer<typeof googleSchema>;
 export type UbicacionInput = z.infer<typeof ubicacionSchema>;
 export type PersonaInput = z.infer<typeof personaSchema>;

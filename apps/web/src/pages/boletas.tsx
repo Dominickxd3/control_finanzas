@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { boletaSchema, claveMes, leerBoleta, pagoFinal, sueldoNeto, totalDescuentos, type BoletaInput, type BoletaLeida, type Linea, type TipoBoleta } from "@cf/shared";
+import { boletaSchema, claveMes, leerBoleta, motivoBoleta, pagoFinal, porQueVacio, sueldoNeto, totalDescuentos, type BoletaInput, type BoletaLeida, type Linea, type TipoBoleta } from "@cf/shared";
 import { FileText, FileUp, Loader2, Pencil, Plus, WalletCards } from "lucide-react";
 import { toast } from "sonner";
 
@@ -21,9 +21,10 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { claveBoleta, type Deposito, depositos, nombreBoleta, paraGuardar, porRevisar, tipoDe, TIPOS } from "@/lib/boletas";
+import { anotarImportacion } from "@/lib/importaciones";
 import { avisarRecuperado, useBorrador, useReabrir } from "@/lib/borrador";
 import { confirmar } from "@/lib/confirmar";
-import { mensajeError, useBoletas, usePlanMensual, useRefrescar, useTransacciones } from "@/lib/data";
+import { mensajeError, useBoletas, usePlanMensual, usePlantillas, useRefrescar, useTransacciones } from "@/lib/data";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { Boleta, PlanMensual } from "@/lib/types";
 import { validar } from "@/lib/validar";
@@ -51,6 +52,7 @@ export default function BoletasPage() {
   const refrescar = useRefrescar();
   const consulta = useBoletas();
   const { data: plan } = usePlanMensual();
+  const { data: plantillas } = usePlantillas();
   const boletas = consulta.data ?? [];
   const { data: movimientos } = useTransacciones();
   const mesActual = claveMes(new Date());
@@ -86,12 +88,18 @@ export default function BoletasPage() {
     setVarias(leidas.length ? { ...varias, leidas } : null);
   }
   const abrirLeida = (b: BoletaLeida) => setBorrador({ Tipo: b.Tipo, Mes: b.Mes ?? undefined, Ingresos: b.Ingresos ?? undefined, Descuentos: b.Descuentos, netoLeido: b.Neto });
+  function leer(lineas: Linea[], nombre: string) {
+    const b = leerBoleta(lineas, new Date(), plantillas ?? []);
+    const conceptos = b.Descuentos.length + (b.Pagos?.length ?? 0);
+    anotarImportacion(nombre, { Tipo: "BOLETA", PlantillaId: plantillas?.find((p) => p.Empresa === b.Empresa)?.Id ?? null, Leidos: conceptos, Motivo: b.Ingresos === null && !conceptos ? porQueVacio(lineas) : motivoBoleta(b) });
+    return b;
+  }
   function recibirVarias(archivos: Leido[]) {
     setSubir(false);
-    setVarias({ leidas: archivos.flatMap((a) => (a.lineas ? [leerBoleta(a.lineas)] : [])), fallidos: archivos.filter((a) => a.error) });
+    setVarias({ leidas: archivos.flatMap((a) => (a.lineas ? [leer(a.lineas, a.nombre)] : [])), fallidos: archivos.filter((a) => a.error) });
   }
-  function recibir(lineas: Linea[]) {
-    const b = leerBoleta(lineas);
+  function recibir(lineas: Linea[], nombre: string) {
+    const b = leer(lineas, nombre);
     if (b.Ingresos === null && !b.Descuentos.length) toast.warning("No se reconocieron los montos. Complételos a mano.");
     setSubir(false);
     abrirLeida(b);

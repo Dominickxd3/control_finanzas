@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 const cat = (Id: number, Nombre: string, Tipo: string) => ({ Id, Nombre, Tipo, Icono: null, Color: "#1e3a8a" });
 const base = { Moneda: "PEN", LineaCredito: null, DiaCorte: null, DiaPago: null, Marca: "VISA" };
 const DATOS: Record<string, unknown> = {
-  transacciones: [], boletas: [], "metas-ahorro": [], "plan-mensual": { Ingreso: 2000, Gasto: 1000 }, categorias: [cat(1, "Sueldo", "I"), cat(2, "Alimentacion", "G"), cat(3, "Transporte", "G")],
+  transacciones: [], boletas: [], "importaciones/plantillas": [], "metas-ahorro": [], "plan-mensual": { Ingreso: 2000, Gasto: 1000 }, categorias: [cat(1, "Sueldo", "I"), cat(2, "Alimentacion", "G"), cat(3, "Transporte", "G")],
   tarjetas: [{ ...base, Id: 1, Banco: "BBVA", Alias: "AZUL", Tipo: "D", Ultimos4: "4821" }, { ...base, Id: 2, Banco: "Interbank", Alias: "COMPRAS", Tipo: "C", Ultimos4: "0937", DiaCorte: 10, DiaPago: 5 }],
 };
 

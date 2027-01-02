@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billeteraDelConsumo, coincidencias, conOtroMedio, cuotaDeCompra, importadosDe, leerEstado, lineasDeTabla, porCorregir, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
+import { bancoDeTexto, billeteraDelConsumo, coincidencias, conOtroMedio, cuotaDeCompra, detectarBanco, importadosDe, leerEstado, lineasDeTabla, otroBanco, porCorregir, porQueVacio, sugerirCategoria, yaRegistrados, type Linea } from "./documentos.js";
 import { leerBoleta } from "./planillas.js";
 import { esPagoTarjeta } from "./neto.js";
 
@@ -79,6 +79,36 @@ describe("estado de cuenta", () => {
     expect(periodos).toMatchObject([{ hasta: "2025-12-31", total: { banco: 9.5, leido: 9, coincide: false } }, { hasta: "2025-02-28", total: { banco: 59, leido: 59, coincide: true } }]);
     expect([total?.coincide, anioSupuesto, ultimos4]).toEqual([false, false, null]);
     expect(billeteraDelConsumo("YQ-BODEGA SOL", [{ Id: 2, Banco: "Yape", Tipo: "B", VinculadaId: 1 }], 1)?.uso).toBe("gasto");
+  });
+  it("cuenta: el saldo del banco dice que entra y que sale, y encuentra donde deja de cuadrar", () => {
+    const hoja = (...f: string[]) => ["SCOTIABANK PERU", "Fecha@50|Detalle@200|Importe S/@400|Saldo@500", "SALDO INICIAL@200|100.00@500", ...f].map(l);
+    const bien = leerEstado(hoja("02/12/2026@50|ANA PRUEBA@200|30.00@400|130.00@500", "03/12/2026@50|BODEGA@200|130.00@400|0.00@500", "04/12/2026@50|LUIS DEMO@200|12.50@400|12.50@500"), hoy, true);
+    expect(bien.consumos.map((c) => c.tipo)).toEqual(["abono", "compra", "abono"]); // ni signo ni texto lo decian
+    expect(bien.saldo).toEqual({ coincide: true });
+    const falta = leerEstado(hoja("02/12/2026@50|ANA PRUEBA@200|30.00@400|130.00@500", "03/12/2026@50|BODEGA@200|10.00@400|120.00@500", "05/12/2026@50|TIENDA@200|5.00@400|90.00@500"), hoy, true);
+    expect(falta.saldo).toEqual({ coincide: false, falla: { Fecha: "2026-12-05", Descripcion: "TIENDA" } });
+    // De lo mas nuevo a lo mas antiguo tambien
+    expect(leerEstado(["Fecha@50|Detalle@200|Importe S/@400|Saldo@500", "04/12/2026@50|LUIS DEMO@200|12.50@400|12.50@500", "03/12/2026@50|BODEGA@200|130.00@400|0.00@500", "02/12/2026@50|ANA PRUEBA@200|30.00@400|130.00@500"].map(l), hoy, true).saldo).toEqual({ coincide: true });
+    // Sin columna de saldos: inicial, final y lo de en medio
+    const suelto = (final: string) => leerEstado(["Fecha@50|Cargos@400|Abonos@500", "SALDO ANTERIOR@200|50.00@500", "02/12/2026@50|BODEGA@200|20.00@400", "03/12/2026@50|SUELDO@200|70.00@500", `SALDO FINAL ${final}`].map(l), hoy, true).saldo;
+    expect([suelto("100.00"), suelto("90.00")]).toEqual([{ coincide: true }, { coincide: false }]);
+    expect(leerEstado(["02/12/2026 BODEGA 20.00"].map(l), hoy, true).saldo).toBeNull();
+  });
+  it("en Excel tambien usa la columna de saldos", () => {
+    const leer = (...f: (string | number)[][]) => leerEstado(lineasDeTabla([["Fecha", "Descripción", "Monto", "Saldo"], ...f]), hoy, true);
+    const bien = leer(["01/12/2026", "SALDO INICIAL", "", 100], ["02/12/2026", "ANA PRUEBA", 30, 130], ["03/12/2026", "BODEGA", 50, "80.00"]);
+    expect([bien.consumos.map((c) => [c.Descripcion, c.Monto, c.tipo]), bien.saldo]).toEqual([[["ANA PRUEBA", 30, "abono"], ["BODEGA", 50, "compra"]], { coincide: true }]);
+    expect(leer(["02/12/2026", "ANA PRUEBA", 30, 130], ["03/12/2026", "BODEGA", 50, 80], ["04/12/2026", "TIENDA", 5, 60]).saldo?.falla?.Descripcion).toBe("TIENDA");
+  });
+  it("reconoce el banco por sus titulos y explica un archivo sin movimientos", () => {
+    expect(detectarBanco(["Estado de cuenta BBVA", "02/12/2026 PAGO TARJETA INTERBANK 20.00"].map(l))).toBe("BBVA");
+    expect(detectarBanco(["02/12/2026 PAGO TARJETA INTERBANK 20.00"].map(l))).toBeNull();
+    expect(detectarBanco(["01/12/2026 PAGASTE BODEGA 2.00", "02/12/2026 TE PAGÓ ANA 2.00"].map(l))).toBe("Yape");
+    expect(bancoDeTexto("Banco de Crédito BCP")).toBe("BCP");
+    expect([otroBanco("BCP", "iO"), otroBanco("BBVA", "BCP"), otroBanco(null, "BCP")]).toEqual([false, true, false]);
+    expect(porQueVacio([])).toBe("SIN_TEXTO");
+    expect(porQueVacio(["Estado de cuenta de la tarjeta de crédito de ejemplo"].map(l))).toBe("SIN_IMPORTES");
+    expect(porQueVacio(["Estado de cuenta de la tarjeta de crédito de ejemplo", "Total 20.00"].map(l))).toBe("SIN_FECHAS");
   });
   it("tarjeta BCP: varios ciclos, montos sin cero, cargos en dolares y saldo a favor", () => {
     const ciclo = (rango: string, ...filas: string[]) => ["Número de tarjeta Del Al (día de cierre)", `4000-00XX-XXXX-1234@451|${rango}@543`, "Soles@475|Dólares@531", ...filas];

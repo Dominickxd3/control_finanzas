@@ -20,13 +20,13 @@ async function preparar(page: Page, extra: Record<string, unknown> = {}) {
     localStorage.setItem("cf_user", JSON.stringify({ id: 1, nombre: "Usuario Demo", email: "demo@ejemplo.test" }));
   });
   const datos: Record<string, unknown> = {
-    tarjetas: TARJETAS, categorias: [comida], boletas: [], "metas-ahorro": [],
+    tarjetas: TARJETAS, categorias: [comida], boletas: [], "importaciones/plantillas": [], "metas-ahorro": [],
     transacciones: [gasto(1, 25.5, "Almuerzo", 2), gasto(2, 60, "Mercado", 3), gasto(3, 40, "Cine", 1)], ...extra,
   };
   await page.route("**/api/**", (r) => {
     const ruta = new URL(r.request().url()).pathname.replace("/api/", "");
     if (ruta === "events") return r.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
-    if (r.request().method() !== "GET") enviados.push([r.request().method(), ruta, r.request().postDataJSON()]);
+    if (r.request().method() !== "GET" && ruta !== "importaciones") enviados.push([r.request().method(), ruta, r.request().postDataJSON()]);
     return r.fulfill({ json: datos[ruta] ?? {} });
   });
   return enviados;
@@ -346,4 +346,24 @@ test("desde la billetera se agrega la de debito y se vuelve con ella elegida", a
   await ventana.getByRole("button", { name: "Agregar tarjeta de débito" }).click();
   await ventana.getByRole("button", { name: "Cancelar" }).click();
   await expect(ventana.getByLabel("Billetera", { exact: true })).toHaveValue("Plin");
+});
+
+test("importar: dice donde deja de cuadrar el saldo y si el archivo es de otro banco", async ({ page }) => {
+  const enviados = await preparar(page, { tarjetas: [{ ...base, Id: 1, Banco: "Interbank", Alias: "AHORROS", Tipo: "D", Ultimos4: "0937", Marca: "VISA" }] });
+  const lecturas: unknown[] = [];
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/importaciones")) lecturas.push(r.postDataJSON()); });
+  await page.goto("/tarjetas?tarjeta=1");
+  await page.getByRole("button", { name: "Importar estado de cuenta" }).click();
+  const dialogo = page.getByRole("dialog");
+  const subir = (filas: string[]) => dialogo.getByLabel("Elegir archivo PDF o Excel").setInputFiles({ name: "cuenta.csv", mimeType: "text/csv", buffer: Buffer.from(filas.join("\n")) });
+  await subir(["Movimientos BBVA", "Fecha,Descripcion,Cargo,Abono,Saldo", "02/12/2026,SALDO INICIAL,,,100.00", "03/12/2026,BODEGA LUNA,10.00,,90.00", "05/12/2026,TIENDA SOL,5.00,,70.00"]);
+  await expect(dialogo.getByText(/El saldo deja de cuadrar.*TIENDA SOL/)).toBeVisible();
+  await expect(dialogo.getByText("El archivo es de BBVA. Se registrará en:")).toBeVisible();
+  for (const [ancho, alto] of [[375, 812], [1280, 800]]) {
+    await page.setViewportSize({ width: ancho, height: alto });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: `test-results/saldo-no-cuadra-${ancho}.png` });
+  }
+  expect(lecturas).toEqual([{ Tipo: "ESTADO", Banco: "BBVA", Motivo: "BANCO", Leidos: 2, Formato: "EXCEL" }]);
+  expect(enviados).toEqual([]);
 });

@@ -24,7 +24,7 @@ async function abrir(page: Page, transacciones: object[], base: Base, ui: object
       if (recurso === "estados-tarjeta") base.Tarjetas[Number(id)] = body;
       return r.fulfill({ json: { mensaje: "Listo", Ids: [] } });
     }
-    const datos: Record<string, unknown> = { transacciones, categorias: [gasto], tarjetas: [tarjeta], boletas: [], "metas-ahorro": [], "estados-tarjeta": base };
+    const datos: Record<string, unknown> = { transacciones, categorias: [gasto], tarjetas: [tarjeta], boletas: [], "importaciones/plantillas": [], "metas-ahorro": [], "estados-tarjeta": base };
     return r.fulfill({ json: datos[recurso] ?? {} });
   });
   await page.goto("/tarjetas?tarjeta=3");

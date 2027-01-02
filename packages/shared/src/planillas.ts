@@ -5,7 +5,7 @@
    Son propuestas: la persona siempre puede corregirlas antes de guardar. */
 import { z } from "zod";
 
-import { IMPORTE, importes, MES, numeroMes, plano, type Linea } from "./documentos.js";
+import { IMPORTE, importes, MES, numeroMes, plano, type Linea, type Motivo } from "./documentos.js";
 import { parseDate, toDateInputValue } from "./formato.js";
 import { claveMes, pagoFinal, type Descuento } from "./neto.js";
 
@@ -54,14 +54,18 @@ const EMPLEADOR = /ESSALUD(?! ?\+? ?VIDA)|\bSCTR\b|SENATI|VIDA LEY|APORTES? (?:D
 
 /* ------------------------------ Plantillas ------------------------------ */
 
-const expresion = z.string().refine((s) => { try { return !!new RegExp(s); } catch { return false; } }, "Expresión no válida");
+const conLetras = (que: string, min: number, max: number) => z.string().trim().min(min, `${que} debe tener al menos ${min} caracteres`).max(max).regex(/[\p{L}\d]{2}/u, `${que} debe tener letras o números`);
 /** Lo propio de una empresa: como se reconoce su boleta y que significan sus conceptos. Manda sobre el diccionario */
 export const plantillaSchema = z.object({
-  Empresa: z.string().min(2).max(60),
-  Detecta: expresion,
-  Conceptos: z.array(z.object({ Busca: expresion, Nombre: z.string().min(2).max(40), Adelanto: z.literal(true).optional() })).max(60),
+  Empresa: conLetras("El nombre de la empresa", 2, 60),
+  /** Texto que solo trae la boleta de esa empresa: su razon social o su RUC */
+  Detecta: conLetras("El texto que identifica la boleta", 4, 80),
+  /** Como empieza el concepto en la boleta y que significa */
+  Conceptos: z.array(z.object({ Busca: conLetras("El concepto", 2, 60), Nombre: conLetras("El significado", 2, 40), Adelanto: z.literal(true).optional() })).max(60),
 });
 export type Plantilla = z.input<typeof plantillaSchema>;
+/** Lo escrito se busca tal cual, desde el inicio de una palabra y sin importar tildes ni mayusculas */
+const textual = (s: string) => new RegExp(`(?<![A-Z0-9])${plano(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
 /** El diccionario cubre lo comun: aqui solo va la empresa cuyos nombres digan otra cosa */
 export const PLANTILLAS: Plantilla[] = [];
 
@@ -153,7 +157,7 @@ type Fila = { lado: Lado; Nombre: string; Monto: number; Adelanto?: true };
 type Lectura = { filas: Fila[]; /** Importes con nombre que no se sabe de que lado van */ sueltos: { Nombre: string; Monto: number }[] };
 
 function leerFilas(origen: Linea[], plantilla: Plantilla | undefined, porPosicion: boolean): Lectura {
-  const propios: Concepto[] = (plantilla?.Conceptos ?? []).map((c) => ({ busca: new RegExp(c.Busca), nombre: c.Nombre, adelanto: c.Adelanto }));
+  const propios: Concepto[] = (plantilla?.Conceptos ?? []).map((c) => ({ busca: textual(c.Busca), nombre: c.Nombre, adelanto: c.Adelanto }));
   const filas: Fila[] = [];
   const sueltos: Lectura["sueltos"] = [];
   let seccion: Lado | null = null;
@@ -327,7 +331,7 @@ function mesExtra(lineas: string[], tipo: TipoBoleta, hoy: Date): string | null 
 
 export function leerBoleta(origen: Linea[], hoy = new Date(), plantillas = PLANTILLAS): BoletaLeida {
   const lineas = origen.map((l) => plano(l.texto));
-  const plantilla = plantillas.find((p) => lineas.some((l) => new RegExp(p.Detecta).test(l)));
+  const plantilla = plantillas.find((p) => lineas.some((l) => textual(p.Detecta).test(l)));
   const total: Partial<Record<(typeof TOTALES)[number][1], number>> = {};
   lineas.forEach((l, i) => {
     // "Importe total" con las columnas ingresos, descuentos y, a veces, neto
@@ -412,4 +416,12 @@ export function conciliarBoleta<M extends Ingreso>(b: { Mes: string; Ingresos: n
   const adelantos = b.Descuentos.filter((d) => d.Adelanto).map((d) => buscar(d.Nombre, d.Monto, fecha(m - 2, 15), fecha(m, 0)));
   const final = buscar("Sueldo", pagoFinal(b.Ingresos, b.Descuentos), fecha(m - 1, 16), fecha(m, 10));
   return { adelantos, final, /** Ingresos que no son de ningun pago de esta boleta */ otros: [...libres] };
+}
+
+/** Que le falta a una boleta leida. null: esta completa y suma */
+export function motivoBoleta(b: BoletaLeida): Motivo | null {
+  if (b.Ingresos === null || b.Neto === null) return "SIN_MONTOS";
+  if (!b.Mes) return "SIN_MES";
+  if (b.Descuentos.some((d) => d.Nombre === SIN_IDENTIFICAR)) return "SIN_IDENTIFICAR";
+  return Math.abs(pagoFinal(b.Ingresos, b.Descuentos) - b.Neto) > REDONDEO + 0.001 ? "NO_SUMA" : null;
 }

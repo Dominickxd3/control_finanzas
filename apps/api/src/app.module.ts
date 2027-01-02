@@ -17,6 +17,7 @@ import { BoletasModule } from './boletas/boletas.module';
 import { AccesosModule } from './accesos/accesos.module';
 import { BuzonModule } from './buzon/buzon.module';
 import { ErroresModule } from './errores/errores.module';
+import { ImportacionesModule } from './importaciones/importaciones.module';
 import { EventsModule } from './events/events.module';
 import { SoporteModule } from './soporte/soporte.module';
 import { TelegramModule } from './telegram/telegram.module';
@@ -83,6 +84,7 @@ import { TelegramModule } from './telegram/telegram.module';
     BoletasModule,
     EventsModule,
     ErroresModule,
+    ImportacionesModule,
     AccesosModule,
     AvisosModule,
     BuzonModule,

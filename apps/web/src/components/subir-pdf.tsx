@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { mensajeError } from "@/lib/data";
 import { avisarError } from "@/lib/errores";
 import { leerHoja } from "@/lib/excel";
+import { anotarImportacion, esHoja } from "@/lib/importaciones";
 import { leerPdf, PdfConClave } from "@/lib/pdf";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +19,7 @@ type Cola = { faltan: File[]; leidos: Leido[] };
  * Elegir o soltar un PDF (y, con `excel`, tambien .xlsx o .csv). Si tiene contrasena la pide; se usa solo para abrirlo aqui.
  * Con `onVarios` acepta muchos a la vez, y la misma contrasena se prueba en los siguientes.
  */
-export function SubirPdf({ onLineas, onVarios, excel = false }: { onLineas: (lineas: Linea[]) => void; onVarios?: (leidos: Leido[]) => void; excel?: boolean }) {
+export function SubirPdf({ onLineas, onVarios, excel = false, prueba = false }: { /** El segundo es el nombre del archivo */ onLineas: (lineas: Linea[], nombre: string) => void; /** El administrador prueba una plantilla: no se anota */ prueba?: boolean; onVarios?: (leidos: Leido[]) => void; excel?: boolean }) {
   const id = useId();
   const [cola, setCola] = useState<Cola | null>(null);
   const [clave, setClave] = useState("");
@@ -35,7 +36,7 @@ export function SubirPdf({ onLineas, onVarios, excel = false }: { onLineas: (lin
       for (; quedan.length; quedan = quedan.slice(1)) {
         const f = quedan[0];
         try {
-          hechos.push({ nombre: f.name, lineas: excel && /\.(?:xlsx?|csv)$/i.test(f.name) ? await leerHoja(f) : await leerPdf(f, contrasena) });
+          hechos.push({ nombre: f.name, lineas: excel && esHoja(f.name) ? await leerHoja(f) : await leerPdf(f, contrasena) });
         } catch (e) {
           if (e instanceof PdfConClave) {
             setCola({ faltan: quedan, leidos: hechos });
@@ -43,6 +44,7 @@ export function SubirPdf({ onLineas, onVarios, excel = false }: { onLineas: (lin
             return;
           }
           avisarError(e);
+          if (!prueba) anotarImportacion(f.name, { Tipo: excel ? "ESTADO" : "BOLETA", Motivo: "ILEGIBLE", Leidos: 0 });
           hechos.push({ nombre: f.name, error: mensajeError(e, "No se pudo leer el archivo") });
         }
       }
@@ -51,7 +53,7 @@ export function SubirPdf({ onLineas, onVarios, excel = false }: { onLineas: (lin
       const buenos = hechos.flatMap((h) => h.lineas ?? []);
       if (!buenos.length) setError(hechos[0]?.error ?? "No se pudo leer el archivo");
       else if (hechos.length > 1) onVarios?.(hechos);
-      else onLineas(buenos);
+      else onLineas(buenos, hechos[0].nombre);
     } finally {
       setLeyendo(false);
     }
@@ -96,7 +98,7 @@ export function SubirPdf({ onLineas, onVarios, excel = false }: { onLineas: (lin
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <p className="flex gap-2 text-xs text-muted-foreground">
         <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden="true" />
-        Se lee en este equipo. El archivo no se envía ni se guarda.
+        Se lee en este equipo. El archivo no se envía ni se guarda{prueba ? "." : "; solo se anota si se pudo leer, sin montos."}
       </p>
     </div>
   );

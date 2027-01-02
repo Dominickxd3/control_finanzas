@@ -1,6 +1,7 @@
 /* Pantallas con la API simulada: no toca la base de datos. */
 import { expect, test, type Page } from "@playwright/test";
 import { elegirMes, elegirTarjeta } from "./elegir";
+import { pdf } from "./pdf";
 
 const hoy = new Date().toLocaleDateString("sv-SE"); // AAAA-MM-DD en hora local
 const cat = (Id: number, Nombre: string, Tipo: string, Color: string) => ({ Id, Nombre, Tipo, Icono: null, Color });
@@ -14,7 +15,7 @@ const tx = (Id: number, c: typeof sueldo, Monto: number, Descripcion: string) =>
 const DATOS: Record<string, unknown> = {
   transacciones: [tx(1, sueldo, 4500, "Sueldo"), tx(2, casa, 1200, "Alquiler"), tx(3, comida, 386.4, "Mercado")],
   categorias: [sueldo, comida, casa],
-  boletas: [],
+  boletas: [], "importaciones/plantillas": [],
   "metas-ahorro": [{ Id: 1, Nombre: "Laptop", MontoObjetivo: 4000, MontoActual: 1500, FechaLimite: null, Progreso: 37.5 }],
   tarjetas: [
     { Id: 1, Banco: "BBVA", Alias: "Azul", Tipo: "D", Ultimos4: "4821", Marca: "MASTERCARD", Moneda: "PEN", LineaCredito: null, DiaCorte: null, DiaPago: null },
@@ -23,21 +24,6 @@ const DATOS: Record<string, unknown> = {
     { Id: 2, Banco: "Interbank", Alias: "Compras", Tipo: "C", Ultimos4: "0937", Marca: "VISA", Moneda: "PEN", LineaCredito: 8000, DiaCorte: 10, DiaPago: 5 },
   ],
 };
-
-/** PDF minimo con texto en posiciones dadas: [x, y, texto] */
-function pdf(textos: [number, number, string][]) {
-  const cuerpo = textos.map(([x, y, t]) => `BT /F1 10 Tf ${x} ${y} Td (${t.replace(/[()\\]/g, "\\$&")}) Tj ET`).join("\n");
-  const objetos = [
-    "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${cuerpo.length} >>\nstream\n${cuerpo}\nendstream`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-  ];
-  let s = "%PDF-1.4\n";
-  const donde = objetos.map((o, i) => { const en = s.length; s += `${i + 1} 0 obj\n${o}\nendobj\n`; return en; });
-  const xref = s.length;
-  s += `xref\n0 6\n0000000000 65535 f \n${donde.map((d) => `${String(d).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return { name: "prueba.pdf", mimeType: "application/pdf", buffer: Buffer.from(s, "latin1") };
-}
 
 /** El servidor guarda y quita los pagos que se anotan */
 async function conPagos(page: Page) {
@@ -64,7 +50,7 @@ async function conSesion(page: Page) {
     const recurso = new URL(route.request().url()).pathname.split("/")[2];
     if (recurso === "events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
     if (route.request().url().endsWith("/auth/sesiones")) return route.fulfill({ json: [] });
-    return route.fulfill({ json: DATOS[recurso] ?? {} });
+    return route.fulfill({ json: DATOS[new URL(route.request().url()).pathname.replace("/api/", "")] ?? DATOS[recurso] ?? {} });
   });
 }
 
@@ -2677,7 +2663,7 @@ test("menu lateral: al contraerlo los iconos no se mueven de su sitio", async ({
 async function cuentaNueva(page: Page) {
   await conSesion(page);
   const base: Record<string, unknown> = {
-    transacciones: [], tarjetas: [], "metas-ahorro": [], boletas: [], "plan-mensual": { Ingreso: null, Gasto: null },
+    transacciones: [], tarjetas: [], "metas-ahorro": [], boletas: [], "importaciones/plantillas": [], "plan-mensual": { Ingreso: null, Gasto: null },
     buzon: { Disponible: true, Direccion: null, Enlace: null, UltimaLectura: null, Error: null, SinLeer: [], Movimientos: [] },
     telegram: { Disponible: true, Bot: "demo", Conectado: false, Error: null },
   };

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { History, Plus, UserPlus, Users } from "lucide-react";
+import { FileText, History, Plus, UserPlus, Users } from "lucide-react";
 
+import { Importaciones } from "@/components/accesos/importaciones";
 import { Ingresos } from "@/components/accesos/ingresos";
 import { PersonaForm } from "@/components/accesos/persona-form";
 import { Personas } from "@/components/accesos/personas";
@@ -14,9 +15,9 @@ import { mensajeError, useAdministracion, useRefrescar } from "@/lib/data";
 import type { Persona } from "@/lib/types";
 import { useAccesos } from "@/lib/use-accesos";
 
-/* PAGINA: CONTROL DE ACCESOS (solo administrador). Reparte los datos entre sus tres secciones; las acciones estan en useAccesos. */
+/* PAGINA: CONTROL DE ACCESOS (solo administrador). Reparte los datos entre sus secciones; las acciones estan en useAccesos. */
 
-type Vista = "solicitudes" | "personas" | "ingresos";
+type Vista = "solicitudes" | "personas" | "ingresos" | "archivos";
 
 export default function AccesosPage() {
   const yo = useAuth((s) => s.user?.id);
@@ -39,9 +40,10 @@ export default function AccesosPage() {
         accion={<Button className="h-11 px-5" disabled={!data} onClick={() => setFormulario("nueva")}><Plus /> Nueva persona</Button>} />
       <Segmentos etiqueta="Sección" className="sm:self-start" valor={vista} onChange={setElegida}
         opciones={[
-          { valor: "solicitudes", etiqueta: `Solicitudes (${pendientes.length})`, icono: UserPlus },
+          { valor: "solicitudes", etiqueta: pendientes.length ? `Solicitudes (${pendientes.length})` : "Solicitudes", icono: UserPlus },
           { valor: "personas", etiqueta: "Personas", icono: Users },
           { valor: "ingresos", etiqueta: "Ingresos", icono: History },
+          { valor: "archivos", etiqueta: "Archivos", icono: FileText },
         ]} />
 
       {isLoading ? <Skeleton className="h-64 w-full rounded-xl" /> : error ? (
@@ -51,6 +53,7 @@ export default function AccesosPage() {
         </Card>
       ) : vista === "solicitudes" ? <Solicitudes lista={pendientes} acciones={acciones} />
         : vista === "personas" ? <Personas lista={personas} ingresos={ingresos} yo={yo} acciones={acciones} onEditar={setFormulario} />
+        : vista === "archivos" ? <Importaciones personas={usuarios} />
         : <Ingresos ingresos={ingresos} personas={usuarios} sesionActual={data?.sesionActual ?? null} acciones={acciones} />}
 
       <PersonaForm persona={formulario} soyYo={formulario !== "nueva" && formulario?.Id === yo} ocupado={acciones.ocupado} onCerrar={() => setFormulario(null)}

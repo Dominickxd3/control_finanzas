@@ -34,6 +34,7 @@ export function Segmentos<T extends string>({ etiqueta, opciones, valor, onChang
           onClick={() => onChange(o.valor)}
           className={cn(
             "relative h-9 flex-1 rounded-full px-3 whitespace-nowrap outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-ring",
+            opciones.length > 3 && "max-sm:px-1",
             valor === o.valor ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
           )}
         >

@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { elegirMes } from "./elegir";
+import { pdfDe } from "./pdf";
 
 const hoy = new Date().toLocaleDateString("sv-SE");
 const categorias = [{ Id: 1, Nombre: "Sueldo", Tipo: "I", Icono: null, Color: "#16734b" }, { Id: 2, Nombre: "Alimentacion", Tipo: "G", Icono: null, Color: "#1e3a8a" }];
@@ -27,7 +28,7 @@ async function preparar(page: Page, datos: Record<string, unknown> = {}) {
     localStorage.setItem("cf_user", JSON.stringify({ id: 1, nombre: "Usuario Demo", email: "demo@ejemplo.test" }));
   });
   const todo: Record<string, unknown> = {
-    transacciones: [tx(1, 0, 2000, "Sueldo"), tx(2, 1, 350.5, "Mercado", 1), tx(3, 1, 49.5, "Panadería")], categorias, boletas: [], "metas-ahorro": [],
+    transacciones: [tx(1, 0, 2000, "Sueldo"), tx(2, 1, 350.5, "Mercado", 1), tx(3, 1, 49.5, "Panadería")], categorias, boletas: [], "importaciones/plantillas": [], "metas-ahorro": [],
     tarjetas: [{ Id: 1, Banco: "BCP", Alias: "ORO", Tipo: "C", Ultimos4: "1111", Marca: "VISA", Moneda: "PEN", LineaCredito: null, DiaCorte: null, DiaPago: null }],
     "plan-mensual": { Ingreso: 2000, Gasto: 1000 }, "auth/perfil": perfil, ...datos,
   };
@@ -462,4 +463,48 @@ test("mi perfil: dar y retirar el permiso al administrador, y ver quien entro", 
   await ayuda.getByRole("button", { name: "Retirar permiso" }).click();
   await expect(ayuda.getByRole("button", { name: "Permitir por 1 hora" })).toBeVisible();
   expect(pedidos).toEqual([24, 0]);
+});
+
+test("archivos: que tan bien se leen, que fallo y una plantilla nueva probada con una boleta", async ({ page }) => {
+  const lectura = (Id: number, extra = {}) => ({ Id, UsuarioId: 2, Fecha: new Date().toISOString(), Tipo: "ESTADO", Formato: "PDF", Banco: "BCP", PlantillaId: null, Motivo: null, Leidos: 40, ...extra });
+  await preparar(page, {
+    "auth/perfil": { ...perfil, admin: true },
+    administracion: { sesionActual: 1, usuarios: [persona(2, "Persona con un nombre bastante largo de verdad", "A"), persona(1, "Usuario Demo", "A", { Rol: "A" })], accesos: [] },
+    importaciones: { Disponible: true, Importaciones: [lectura(1), lectura(2), lectura(3, { Motivo: "TOTAL" }), lectura(4, { Banco: null, Motivo: "FORMATO", Leidos: 0, Formato: "EXCEL" }), lectura(5, { Tipo: "BOLETA", Banco: null, PlantillaId: 1, Leidos: 6 })] },
+    "importaciones/plantillas": [{ Id: 1, Empresa: "Empresa Demo", Detecta: "EMPRESA DEMO", Conceptos: [] }],
+  });
+  await page.route("**/api/administracion/personas/*", (r) => r.fulfill({ json: configuracion() }));
+  await page.route("**/api/errores/*", (r) => r.fulfill({ json: { Disponible: true, Errores: [] } }));
+  const guardadas: unknown[] = [];
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/importaciones")) guardadas.push([new URL(r.url()).pathname, r.postDataJSON()]); });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/accesos");
+  await page.getByRole("button", { name: "Archivos" }).click();
+  const resumen = page.getByRole("region", { name: "Lectura de archivos" });
+  await expect(resumen.getByRole("region", { name: "Estados de cuenta" })).toContainText("50 %");
+  await expect(resumen.getByRole("listitem").filter({ hasText: "BCP" })).toContainText(/2 de 3.*120 movimientos reconocidos/);
+  await expect(resumen.getByRole("region", { name: "Boletas" })).toContainText(/100 %.*Empresa Demo/);
+  const ultimos = page.getByRole("region", { name: "Últimos archivos" });
+  await expect(ultimos.getByRole("listitem")).toHaveCount(2);
+  await expect(ultimos).toContainText(/La suma no coincide con el total del banco.*Banco sin reconocer · Excel/);
+  await sinDesborde(page, "accesos-archivos");
+  await page.getByRole("button", { name: "Nueva", exact: true }).click();
+  const dialogo = page.getByRole("dialog");
+  await dialogo.getByLabel("Elegir archivo PDF").setInputFiles(pdfDe(["OTRA EMPRESA S.A.C.", "BOLETA DE PAGO OCTUBRE 2026", "DESCUENTOS", "VALE 500.00", "TOTAL INGRESOS 2,000.00 TOTAL DESCUENTOS 500.00 NETO A PAGAR 1,500.00"]));
+  await expect(dialogo.getByRole("status")).toContainText("sin reconocer la empresa");
+  await dialogo.getByLabel("Empresa", { exact: true }).fill("Otra Empresa");
+  await dialogo.getByLabel("Texto que siempre trae su boleta").fill("otra empresa s.a.c.");
+  await dialogo.getByRole("button", { name: "Dar otro nombre a Vale" }).click();
+  await dialogo.getByLabel("Qué significa 1").fill("Anticipo de sueldo");
+  await dialogo.getByLabel("Es dinero que ya recibió antes").check();
+  await expect(dialogo.getByRole("status")).toContainText("Suma lo mismo que la boleta · reconocida como Otra Empresa");
+  await expect(dialogo).toContainText("Anticipo de sueldo · ya recibido");
+  for (const [ancho, alto] of [[375, 812], [1280, 800]]) {
+    await page.setViewportSize({ width: ancho, height: alto });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `test-results/plantilla-${ancho}.png` });
+  }
+  await dialogo.getByRole("button", { name: "Guardar" }).click();
+  await expect(dialogo).toBeHidden();
+  expect(guardadas).toEqual([["/api/importaciones/plantillas", { Empresa: "Otra Empresa", Detecta: "otra empresa s.a.c.", Conceptos: [{ Busca: "Vale", Nombre: "Anticipo de sueldo", Adelanto: true }] }]]); // la prueba no se anota
 });

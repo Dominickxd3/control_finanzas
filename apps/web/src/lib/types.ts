@@ -2,7 +2,7 @@
    TIPOS COMPARTIDOS - coinciden con las respuestas de la API NestJS
 ============================================================================ */
 
-import type { Modulo, PagoAnotado } from "@cf/shared";
+import type { Modulo, Motivo, PagoAnotado, Plantilla } from "@cf/shared";
 
 export type TipoCategoria = "I" | "G";
 
@@ -104,6 +104,19 @@ export interface Configuracion {
 }
 
 /** Algo que le fallo a una persona; `Codigo` es null si fue en la pantalla */
+/** Como salio la lectura de un archivo. Motivo null: bien */
+export interface Importacion {
+  Id: number;
+  UsuarioId: number;
+  Fecha: string;
+  Tipo: "ESTADO" | "BOLETA";
+  Formato: "PDF" | "EXCEL";
+  Banco: string | null;
+  PlantillaId: number | null;
+  Motivo: Motivo | null;
+  Leidos: number;
+}
+export type PlantillaBoleta = Plantilla & { Id: number };
 export interface ErrorRegistrado {
   Id: number;
   Fecha: string;

@@ -18,7 +18,7 @@ Node.js 22.22 o superior y el archivo `.env` en la raiz (`DB_*`, `JWT_SECRET`, `
 
 ## Base de datos
 
-Ejecutar en orden los scripts de `database` que falten: `schema.sql`, `002`, `004`, `005`, `006`, `007`, `008`, `009`, `010`, `011`, `012`, `013`, `014`, `015`, `016`, `017`, `018`, `019`, `020`, `022`, `023` y `024`. `003` es opcional.
+Ejecutar en orden los scripts de `database` que falten: `schema.sql`, `002`, `004`, `005`, `006`, `007`, `008`, `009`, `010`, `011`, `012`, `013`, `014`, `015`, `016`, `017`, `018`, `019`, `020`, `022`, `023`, `024` y `025`. `003` es opcional.
 `007_neto_y_tarjeta.sql` agrega los descuentos del sueldo, el ingreso de un solo mes y la tarjeta de cada gasto.
 `008_boletas.sql` crea el historial de boletas. Los PDF se leen en el navegador: no se envian ni se guardan.
 `009_boleta_ingreso.sql` une cada boleta con el ingreso de Sueldo que registra.
@@ -30,6 +30,7 @@ administrador: la cuenta mas antigua o la del correo que se escriba en `@Correo`
 `020_cambios_tarjeta.sql` guarda que tarjeta era antes cuando el banco la cambia por otra.
 `022_estados_tarjeta.sql` guarda los cierres, los totales y los pagos leidos de los estados de cuenta, para verlos igual en cualquier equipo. Sin el, quedan solo en el navegador donde se importaron.
 `024_soporte.sql` guarda el permiso que da cada persona para que un administrador vea su cuenta, y quien entro. Sin el, esa ayuda sale como no disponible.
+`025_importaciones.sql` guarda como salio cada lectura de archivos (sin montos) y las plantillas de boletas por empresa.
 `017_motivo.sql` guarda en que se gasto cada pago, aparte del nombre de quien lo recibio.
 `015_cuenta_ahorros.sql` guarda los ultimos digitos de la cuenta de ahorros de cada tarjeta de debito.
 `013_gratificacion_cts.sql` guarda las boletas de gratificacion y CTS, y agrega esas dos categorias de ingreso.

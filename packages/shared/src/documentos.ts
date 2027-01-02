@@ -4,7 +4,7 @@ import { leerHora } from "./formato.js";
 import { entra, claveMes, esPagoTarjeta, type Descuento } from "./neto.js";
 
 /** Una linea del PDF; los trozos conservan su posicion para distinguir columnas. */
-export type Linea = { texto: string; trozos: { texto: string; x: number; fin: number }[] };
+export type Linea = { texto: string; trozos: { texto: string; x: number; fin: number }[]; /** Saldo tras el movimiento, si es una fila de Excel con esa columna */ saldo?: number };
 
 export const plano = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().replace(/\s+/g, " ").trim();
 const centimos = (v: number) => Math.round(v * 100) / 100;
@@ -140,6 +140,8 @@ export function lineasDeTabla(filas: Celda[][]): Linea[] {
   const origen = otras.find((i) => es(titulos[i], TITULOS.origen));
   const destino = otras.find((i) => es(titulos[i], TITULOS.destino));
   // Un solo monto no es "columna de cargos": quien decide es el signo o el texto
+  const enSaldo = titulos.findIndex((v, i) => i !== fecha && es(v, TITULOS.saldo));
+  const numero = (v: Celda) => (typeof v === "number" ? v : Number(String(v ?? "").replace(/S\/\.?|US\$|PEN|[\s,]/gi, "") || NaN));
   const encabezados = montos.length > 1 ? linea(montos.map((i) => [titulos[i], i])) : [];
   return [
     ...filas.slice(0, t).flatMap((f) => linea(f.map((v, i) => [v, i]))),
@@ -150,16 +152,21 @@ export function lineasDeTabla(filas: Celda[][]): Linea[] {
       const cuando = typeof cruda === "number" ? new Date(Math.round((cruda - 25569) * 86_400) * 1000) : cruda;
       const importesFila = montos.flatMap((i): [Celda, number][] => {
         const v = f[i];
-        const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/S\/\.?|US\$|PEN|[\s,]/gi, "") || NaN);
+        const n = numero(v);
         return Number.isFinite(n) && n !== 0 ? [[n, i]] : typeof v === "string" && /\d/.test(v) ? [[v, i]] : [];
       });
+      const saldo = enSaldo < 0 ? NaN : numero(f[enSaldo]);
+      // "SALDO INICIAL": no es un movimiento, pero dice desde donde se cuenta
+      const rotulo = f.find((v) => es(v, /^SALDO (?:ANTERIOR|INICIAL|FINAL|ACTUAL)\b/));
+      if (rotulo && !importesFila.length && Number.isFinite(saldo)) return linea([[rotulo, 0], [saldo, 1]]);
       if (!cuando || !importesFila.length) return [];
       // De las dos personas interesa la otra: quien envio, si es dinero recibido; si no, quien lo recibio
       const recibido = !otras.some((i) => es(f[i], PAGASTE)) && otras.some((i) => es(f[i], RECIBIDO));
       const sobra = recibido ? destino : origen;
       // Los numeros sueltos (operacion, telefono) no describen nada
       const textos = otras.flatMap((i): [Celda, number][] => (typeof f[i] === "string" && !(i === sobra && (recibido ? origen : destino) !== undefined) && /[A-Za-z]/.test(f[i]) ? [[i === origen || i === destino ? f[i].replace(/\*+$/, "") : f[i], i]] : []));
-      return linea([[cuando, 0], ...textos, ...importesFila]);
+      const filas = linea([[cuando, 0], ...textos, ...importesFila]);
+      return Number.isFinite(saldo) ? filas.map((l) => ({ ...l, saldo })) : filas;
     }),
   ];
 }
@@ -288,7 +295,53 @@ function decidirSignos(filas: { menos: boolean; pago: boolean; Fecha: string }[]
   return pagosMenos && mas ? "normal" : "dudoso";
 }
 
-type Estado = { consumos: Consumo[]; signos: Signos; ultimos4: string | null; total: ReturnType<typeof comprobar>;
+/** Lo que dicen los saldos de una cuenta: `falla` es el primer movimiento desde el que dejan de cuadrar */
+export type SaldoCuenta = { coincide: boolean; falla?: { Fecha: string; Descripcion: string } };
+type ConSaldo = { c: Consumo; /** Con signo: lo que sale va en negativo */ valor: number; saldo: number | null };
+
+/** Con saldo por movimiento, el banco mismo dice si entro o salio. undefined: no se puede saber. */
+function direccionPorSaldo(filas: { monto: number; saldo: number | null }[], inicial: number | null): (boolean | undefined)[] {
+  const probar = (otra: number) => filas.map((f, i) => {
+    const vecina = filas[i + otra];
+    const previo = vecina ? vecina.saldo : inicial;
+    if (f.saldo === null || previo == null) return undefined;
+    const d = centimos(f.saldo - previo);
+    return Math.abs(Math.abs(d) - f.monto) < 0.015 ? d < 0 : undefined;
+  });
+  const cuantas = (l: (boolean | undefined)[]) => l.filter((x) => x !== undefined).length;
+  // La lista puede ir de lo mas antiguo a lo mas nuevo, o al reves
+  const [antes, despues] = [probar(-1), probar(1)];
+  const mejor = cuantas(antes) >= cuantas(despues) ? antes : despues;
+  return cuantas(mejor) * 2 >= filas.length ? mejor : filas.map(() => undefined);
+}
+
+/** Cada saldo impreso debe ser el anterior mas lo que entro y menos lo que salio. null: el archivo no trae saldos suficientes. */
+function comprobarSaldos(filas: ConSaldo[], inicial: number | null, finales: number[], explicito: number | null): SaldoCuenta | null {
+  const recorrer = (lista: ConSaldo[], desde: number | null): { n: number; falla?: ConSaldo } => {
+    let [previo, suma, n] = [desde, 0, 0];
+    for (const f of lista) {
+      suma = centimos(suma + f.valor);
+      if (f.saldo === null) continue;
+      if (previo !== null) {
+        if (Math.abs(previo + suma - f.saldo) > 0.015) return { n, falla: f };
+        n++;
+      }
+      [previo, suma] = [f.saldo, 0];
+    }
+    return { n };
+  };
+  if (filas.filter((f) => f.saldo !== null).length >= 2) {
+    const [a, b] = [recorrer(filas, inicial), recorrer([...filas].reverse(), inicial)];
+    const mejor = !a.falla || (b.falla && a.n >= b.n) ? a : b;
+    return mejor.falla ? { coincide: false, falla: { Fecha: mejor.falla.c.Fecha, Descripcion: mejor.falla.c.Descripcion } } : mejor.n ? { coincide: true } : null;
+  }
+  if (inicial === null || !filas.length) return null;
+  const calculado = centimos(filas.reduce((s, f) => s + f.valor, inicial));
+  if (finales.some((v) => Math.abs(v - calculado) < 0.015)) return { coincide: true };
+  return explicito === null ? null : { coincide: false };
+}
+
+type Estado = { consumos: Consumo[]; signos: Signos; /** Solo en cuentas y billeteras */ saldo: SaldoCuenta | null; ultimos4: string | null; total: ReturnType<typeof comprobar>;
   /** Un elemento por cada estado del archivo, del mas reciente al mas antiguo */
   periodos: { hasta: string; total: ReturnType<typeof comprobar>; linea: LineaEstado | null }[];
   /** hay fechas sin anio y el archivo no dice de cuando es; se toma `hoy` como referencia */
@@ -331,6 +384,7 @@ function leerTramos(lineas: Linea[], hoy: Date, cuenta: boolean, alReves?: Compr
     anioSupuesto: false,
     signos: (["dudoso", "invertido", "todas"] as const).find((s) => leidos.some((e) => e.signos === s)) ?? "normal",
     total: totales.length ? { banco: suma("banco"), leido: suma("leido"), coincide: totales.every((t) => t.coincide) } : null,
+    saldo: leidos.find((e) => e.saldo && !e.saldo.coincide)?.saldo ?? leidos.find((e) => e.saldo)?.saldo ?? null,
     periodos: leidos.flatMap((e) => e.periodos),
   };
 }
@@ -342,11 +396,12 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
   let ultimos4: string | null = null;
   let columnas: { tipo: Columna; fin: number }[] | null = null;
   let saldoAnterior = 0;
+  let saldoInicial: number | null = null;
   /** Lo que el banco pasa de saldo a favor a cuotas: no es un gasto, pero entra en su total */
   let traspaso = 0;
   const sinFecha: Consumo[] = [];
   /** Por cada consumo, si vino con signo menos y si lo dice su columna */
-  const signos: { menos: boolean; columna: Columna | null }[] = [];
+  const signos: { menos: boolean; columna: Columna | null; saldo: number | null }[] = [];
   for (const l of lineas) {
     const texto = plano(l.texto);
     ultimos4 ??= /(?:\*{2,}|X{2,}|•{2,})[ -]*(\d{4})(?!\d)/.exec(texto)?.[1] ?? null;
@@ -356,6 +411,7 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
     if (!primera) {
       const [valor] = importes(texto);
       if (/^(?:SALDO|DEUDA) (?:DEL MES )?ANTERIOR\b/.test(texto) && valor) saldoAnterior = valor;
+      if (cuenta && /^SALDO (?:ANTERIOR|INICIAL)\b/.test(texto) && valor !== undefined) saldoInicial ??= valor;
       if (corte && valor > 0 && CARGO_SIN_FECHA.test(texto) && !/%/.test(texto)) {
         const Descripcion = texto.replace(IMPORTE, " ").replace(/\s+/g, " ").trim().slice(0, 255);
         // Puede traer uno en soles y otro en dolares: lo dice la columna
@@ -373,12 +429,14 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
 
     let monto = 0;
     let columna: Columna | null = null;
+    let saldo: number | null = l.saldo ?? null;
     if (columnas) {
       for (const t of l.trozos) {
         const [v] = importes(t.texto);
-        if (!v || importes(t.texto).length > 1) continue;
+        if (v === undefined || importes(t.texto).length > 1) continue;
         const cerca = columnaDe(columnas, t.fin);
-        if (cerca === "saldo") continue;
+        if (cerca === "saldo") { saldo = v; continue; }
+        if (!v) continue;
         monto = v;
         columna = cerca;
       }
@@ -394,7 +452,7 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
     if (/^SALDO A FAVOR\b/.test(Descripcion) && columna !== "dolares") traspaso += monto;
     if (!Descripcion || OMITIR.test(Descripcion)) continue;
     if (!corte && !(segunda ?? primera).conAnio) anioSupuesto = true;
-    signos.push({ menos: monto < 0 || /(?:^| )- ?(?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}(?!\d)|\((?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}\)/.test(resto), columna });
+    signos.push({ menos: monto < 0 || /(?:^| )- ?(?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}(?!\d)|\((?:S\/\.? ?|US\$ ?)?[\d,]+\.\d{2}\)/.test(resto), columna, saldo });
     consumos.push({
       Fecha,
       Descripcion,
@@ -427,12 +485,16 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
     }
   }
   let totalCuenta: ReturnType<typeof comprobar> = null;
+  let saldo: SaldoCuenta | null = null;
   if (cuenta) {
     let [salidas, entradas] = [0, 0];
     const conSigno = signos.some((s) => s.menos);
+    const porSaldo = direccionPorSaldo(consumos.map((c, i) => ({ monto: c.Monto, saldo: signos[i].saldo })), saldoInicial);
+    const filas: ConSaldo[] = [];
     consumos.forEach((c, i) => {
       const { menos, columna } = signos[i];
-      const sale = columna === "cargo" || (columna !== "abono" && (conSigno ? menos : PAGASTE.test(c.Descripcion) || !RECIBIDO.test(c.Descripcion)));
+      const sale = columna === "cargo" || (columna !== "abono" && (porSaldo[i] ?? (conSigno ? menos : PAGASTE.test(c.Descripcion) || !RECIBIDO.test(c.Descripcion))));
+      filas.push({ c, valor: sale ? -c.Monto : c.Monto, saldo: signos[i].saldo });
       if (sale) salidas += c.Monto;
       else entradas += c.Monto;
       if (ENTRE_CUENTAS.test(c.Descripcion) || esTitular(c.Descripcion, titulares)) c.interno = "propio";
@@ -442,7 +504,15 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
       // Basta a quien se pago; un "1/2" en el mensaje no es una cuota
       if (PAGASTE.test(c.Descripcion)) Object.assign(c, { Descripcion: c.Descripcion.replace(/^PAGASTE (?=\S)/, ""), cuota: null });
     });
-    totalCuenta = comprobarCuenta(lineas.map((l) => plano(l.texto)), centimos(salidas), centimos(entradas));
+    const textos = lineas.map((l) => plano(l.texto));
+    totalCuenta = comprobarCuenta(textos, centimos(salidas), centimos(entradas));
+    // El saldo final puede estar en su linea o, en un cuadro, en la de arriba o la de abajo
+    const solo = (t = "") => (/^(?:S\/\.? ?)?-?[\d,]*\.\d{2}$/.test(t) ? importes(t) : []);
+    const finales = textos.flatMap((t, i) => (/^SALDO(?! (?:ANTERIOR|INICIAL)\b)/.test(t) ? [...importes(t), ...solo(textos[i - 1]), ...solo(textos[i + 1])] : []));
+    const explicito = textos.flatMap((t) => (/^(?:NUEVO SALDO|SALDO (?:FINAL|ACTUAL|AL CIERRE))\b/.test(t) ? importes(t).slice(-1) : [])).at(-1) ?? null;
+    saldo = comprobarSaldos(filas, saldoInicial, finales, explicito);
+    // Con los totales del banco ya comprobados, un saldo suelto no es motivo de duda
+    if (totalCuenta?.coincide && saldo && !saldo.coincide) saldo = null;
   }
   for (const c of sinFecha) if (!consumos.some((x) => x.tipo === "cargo" && x.Monto === c.Monto && x.Moneda === c.Moneda)) consumos.push(c);
   // "Cuota del mes" es la suma de las cuotas que se detallan aparte: contarla tambien las duplicaria
@@ -457,7 +527,7 @@ function leerLineas(lineas: Linea[], hoy: Date, cuenta: boolean, titulares: stri
   const linea = utilizada == null || !corte ? null : { hasta, utilizada, total: total?.banco ?? null, pagos: consumos.filter((c) => c.tipo === "abono" && c.Moneda === "PEN" && /\bPAGO\b/.test(c.Descripcion)).map((c) => c.Monto) };
   return {
     consumos: consumos.map((c) => (c.cuota && c.tipo !== "abono" ? { ...c, Fecha: fechaDeCuota(c.Fecha, fin) } : c)),
-    ultimos4, anioSupuesto, signos: orden, total, periodos: [{ hasta, total, linea }],
+    ultimos4, anioSupuesto, signos: orden, saldo, total, periodos: [{ hasta, total, linea }],
   };
 }
 
@@ -698,4 +768,48 @@ export function porCorregir<M extends Registrado & { TarjetaId?: number | null; 
     res.set(i, elegido);
   });
   return res;
+}
+
+/* ------------------------------ Diagnostico ------------------------------ */
+
+const BANCOS: [string, RegExp][] = [
+  ["Yape", /\bYAPE\b/], ["Plin", /\bPLIN\b/], ["iO", /\bTARJETA IO\b|^IO\b/], ["BCP", /\bBCP\b|VIABCP|BANCO DE CREDITO DEL PERU/], ["Interbank", /INTERBANK|BANCO INTERNACIONAL DEL PERU/], ["BBVA", /\bBBVA\b/],
+  ["Scotiabank", /SCOTIABANK/], ["BanBif", /BANBIF/], ["Pichincha", /PICHINCHA/], ["Falabella", /FALABELLA/], ["Ripley", /RIPLEY/], ["Banco de la Nación", /BANCO DE LA NACION/], ["Mibanco", /MIBANCO/], ["GNB", /BANCO GNB/],
+];
+export const NOMBRES_BANCOS = BANCOS.map(([nombre]) => nombre);
+/** La tarjeta iO y Yape son del BCP: sus archivos pueden nombrarlo */
+const delBcp = (b: string) => (b === "iO" || b === "Yape" ? "BCP" : b);
+/** Solo si se conocen los dos y son distintos */
+export const otroBanco = (a: string | null, b: string | null): boolean => !!a && !!b && delBcp(a) !== delBcp(b);
+/** "Banco de Crédito BCP" -> "BCP" */
+export const bancoDeTexto = (s: string): string | null => BANCOS.find(([, re]) => re.test(plano(s)))?.[0] ?? null;
+
+/** De que banco es el archivo, segun sus titulos. Los movimientos no cuentan: pueden nombrar a otro. null: no se sabe. */
+export function detectarBanco(lineas: Linea[]): string | null {
+  const textos = lineas.map((l) => plano(l.texto));
+  // El Excel de Yape no dice su nombre en el titulo
+  if (textos.filter((t) => /\b(?:PAGASTE|TE PAGO)\b/.test(t)).length >= 2) return "Yape";
+  const titulos = textos.filter((t) => !importes(t).length && !/^\d{1,2}[ /.-]?(?:\d{1,2}\b|[A-Z]{3})/.test(t));
+  const veces = new Map<string, number>();
+  for (const t of titulos.slice(0, 60)) for (const [nombre, re] of BANCOS.slice(2)) if (re.test(t)) veces.set(nombre, (veces.get(nombre) ?? 0) + 1);
+  const [uno, dos] = [...veces].sort((a, b) => b[1] - a[1]);
+  return uno && uno[1] !== dos?.[1] ? uno[0] : null;
+}
+
+/** Que le paso a un archivo importado. Son codigos: nunca se copia nada de lo que dice el archivo. */
+export const MOTIVOS = {
+  ILEGIBLE: "No se pudo abrir el archivo", SIN_TEXTO: "No trae texto: parece una imagen escaneada", SIN_IMPORTES: "No se encontraron importes", SIN_FECHAS: "No se encontraron fechas", FORMATO: "Tiene fechas e importes, pero en un orden que aún no se reconoce",
+  TOTAL: "La suma no coincide con el total del banco", SALDO: "Los saldos del banco no cuadran con lo leído", SIGNOS: "No queda claro qué es compra y qué es pago", ANIO: "No indica el año", BANCO: "Es de otro banco",
+  SIN_MES: "No se reconoció el mes", SIN_MONTOS: "No se reconocieron todos los montos", SIN_IDENTIFICAR: "Hay un descuento sin identificar", NO_SUMA: "No suma el neto de la boleta",
+} as const;
+export type Motivo = keyof typeof MOTIVOS;
+
+const CON_COMA_UNA = new RegExp(CON_COMA.source);
+/** Por que no salio nada de un archivo. */
+export function porQueVacio(lineas: Linea[]): Motivo {
+  const textos = lineas.map((l) => plano(l.texto));
+  if (textos.join("").length < 40) return "SIN_TEXTO";
+  if (!textos.some((t) => importes(t).length || CON_COMA_UNA.test(t))) return "SIN_IMPORTES";
+  if (!textos.some((t) => FECHA_TEXTO.test(t) || FECHA_NUMERO.test(t) || fechasCompletas(t).length)) return "SIN_FECHAS";
+  return "FORMATO";
 }
