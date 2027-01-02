@@ -3,6 +3,7 @@ import { MODULOS, type Modulo } from "@cf/shared";
 import { Ban, Check, Minus, Pencil, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 
+import { ConfiguracionDe } from "@/components/accesos/configuracion";
 import { ErroresDe } from "@/components/accesos/errores";
 import { Avatar, cuando, EstadoPersona, FilaIngreso, RESULTADO, sesionAbierta, Vacio } from "@/components/accesos/piezas";
 import { Estado } from "@/components/comun";
@@ -85,6 +86,7 @@ function Detalle({ u, soyYo, ingresos, acciones, onEditar }: { u: Persona; soyYo
         </dl>
       </Card>
 
+      <ConfiguracionDe u={u} soyYo={soyYo} />
       <ErroresDe id={u.Id} />
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] 2xl:gap-5">
         <Card role="region" aria-label="Módulos" className="gap-3 p-5 xl:p-6">

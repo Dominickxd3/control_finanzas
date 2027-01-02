@@ -18,6 +18,7 @@ import { AccesosModule } from './accesos/accesos.module';
 import { BuzonModule } from './buzon/buzon.module';
 import { ErroresModule } from './errores/errores.module';
 import { EventsModule } from './events/events.module';
+import { SoporteModule } from './soporte/soporte.module';
 import { TelegramModule } from './telegram/telegram.module';
 
 /* ============================================================================
@@ -86,6 +87,7 @@ import { TelegramModule } from './telegram/telegram.module';
     AvisosModule,
     BuzonModule,
     TelegramModule,
+    SoporteModule,
   ],
   providers: [
     // Guard global de JWT (las rutas @Public() quedan exentas)

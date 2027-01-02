@@ -7,6 +7,7 @@ import {
 } from 'typeorm';
 import { Transaccion } from '../../transacciones/entities/transaccion.entity';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
+import { utcTransformer } from '../../common/transformers/utc.transformer';
 import { MetaAhorro } from '../../metas-ahorro/entities/meta-ahorro.entity';
 
 /* ============================================================================
@@ -60,8 +61,15 @@ export class Usuario {
   @Column({ type: 'nvarchar', length: 200, nullable: true, select: false, insert: false })
   Bloqueados: string | null;
 
+  /** Hasta cuando permite que un administrador vea su cuenta (024_soporte.sql) */
+  @Column({ type: 'datetime2', nullable: true, select: false, insert: false, transformer: utcTransformer })
+  SoporteHasta: Date | null;
+
   /** No es columna: la sesion (Accesos.Id) del token con el que llego la peticion */
   Sesion?: number;
+
+  /** No es columna: un administrador esta mirando esta cuenta (Soportes.Id). Solo lectura */
+  Soporte?: number;
 
   @CreateDateColumn({ type: 'datetime2' })
   FechaCreacion: Date;

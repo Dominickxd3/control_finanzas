@@ -8,6 +8,9 @@ export interface JwtPayload {
   email: string;
   /** Accesos.Id: permite cerrar la sesion antes de que venza el token */
   sid?: number;
+  /** Solo en modo soporte: quien mira (`sid` es su sesion) y su fila en Soportes */
+  adm?: number;
+  sop?: number;
 }
 
 /** Respuesta de login/registro hacia el frontend. */

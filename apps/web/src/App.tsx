@@ -17,6 +17,7 @@ import { Confirmacion } from "@/components/ui/confirmacion";
 import { useCuadricula } from "@/lib/cuadricula";
 import { useSincronizarEstados } from "@/lib/estados";
 import { useEventos } from "@/lib/events";
+import { soporte } from "@/lib/soporte-activo";
 import { RecorridoInicial } from "@/lib/recorrido";
 import AuthLayout from "@/layouts/auth-layout";
 import Ahorros from "@/pages/ahorros";
@@ -45,10 +46,8 @@ function Privado() {
         </motion.div>
       </AppShell>
       </ConEjemplo>
-      <SonidoAvisos />
-      <RecorridoInicial />
-      <PedirPlan />
-      <PedirUbicacion />
+      {/* A quien solo mira la cuenta de otra persona no se le pide nada */}
+      {!soporte && <><SonidoAvisos /><RecorridoInicial /><PedirPlan /><PedirUbicacion /></>}
       <Confirmacion />
     </RequireAuth>
   );

@@ -15,6 +15,12 @@ const ingreso = (Id: number, UsuarioId: number, extra = {}) => ({
 });
 const perfil = { id: 1, nombre: "Usuario Demo", email: "demo@ejemplo.test", admin: false, bloqueados: [] as string[], pedirUbicacion: false };
 
+const configuracion = (extra = {}) => ({
+  Medios: [{ Banco: "BCP", Tipo: "C", Ultimos4: "1111", Marca: "VISA", SinFechas: true }, { Banco: "Yape", Tipo: "B", Ultimos4: null, Marca: null, SinFechas: false }],
+  Cantidades: { Movimientos: 124, Estados: 8, Boletas: 7, Avisos: 31 }, Telegram: true, Correo: false, Ingreso: "G", Fallidos: 2,
+  Soporte: { Disponible: true, Hasta: null, Registro: [] }, ...extra,
+});
+
 async function preparar(page: Page, datos: Record<string, unknown> = {}) {
   await page.addInitScript(() => {
     localStorage.setItem("cf_token", "prueba");
@@ -212,6 +218,7 @@ test("control de accesos: acepta, crea, edita, elimina, ve ingresos y cierra una
     },
   });
   const fallo = (Id: number, Mensaje: string, Lugar: string, Codigo: number | null = 400) => ({ Id, Fecha: new Date().toISOString(), Codigo, Lugar, Mensaje, Navegador: null });
+  await page.route("**/api/administracion/personas/*", (r) => r.fulfill({ json: configuracion() }));
   await page.route("**/api/errores/*", (r) => r.fulfill({ json: r.request().url().endsWith("/2")
     ? { Disponible: true, Errores: [fallo(9, "El archivo no es un PDF válido", "/tarjetas", null), fallo(8, "La fecha no es válida", "POST /api/transacciones/importar"), ...[7, 6, 5, 4].map((n) => fallo(n, `Otro error ${n}`, "GET /api/boletas"))] }
     : { Disponible: false, Errores: [] } }));
@@ -359,4 +366,100 @@ test("Google: usa su boton oficial; sin configurar, lo explica", async ({ page }
   expect((await envio).postDataJSON()).toEqual({ Token: "token-de-google-de-prueba", Equipo: expect.stringMatching(/^[0-9a-f]{32}$/) });
   await expect(page.getByRole("status").filter({ hasText: "Solicitud enviada" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Registrarse" })).toBeVisible();
+});
+
+test("soporte: entra con permiso, solo mira, no guarda nada en el equipo y vuelve al administrador", async ({ page }) => {
+  test.slow();
+  const manana = new Date(Date.now() + 86_400_000).toISOString();
+  const otra = persona(2, "Ana María Torres", "A", { Sesiones: 1 });
+  await preparar(page, { "auth/perfil": { ...perfil, admin: true }, administracion: { sesionActual: 10, usuarios: [otra, persona(1, "Usuario Demo", "A", { Rol: "A" })], accesos: [ingreso(10, 1)] } });
+  const enviados: [string, string, string | undefined, unknown][] = [];
+  page.on("request", (r) => { if (!["GET", "OPTIONS"].includes(r.method())) enviados.push([r.method(), new URL(r.url()).pathname, r.headers().authorization, r.postDataJSON()]); });
+  let conf = configuracion();
+  await page.route("**/api/administracion/personas/2", (r) => r.fulfill({ json: conf }));
+  await page.route("**/api/errores/*", (r) => r.fulfill({ json: { Disponible: true, Errores: [] } }));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/accesos");
+  const entrada = page.getByRole("region", { name: "Entrar a su cuenta" });
+  await expect(entrada).toContainText("Falta su permiso");
+  await expect(entrada.getByRole("button", { name: "Ver su cuenta" })).toBeDisabled();
+  const datos = page.getByRole("region", { name: "Configuración" });
+  await expect(datos).toContainText(/BCP.*falta su día de corte.*1111/s);
+  await expect(datos).not.toContainText("S/");
+  await datos.getByRole("button", { name: "Apagar Telegram" }).click();
+  await page.getByRole("button", { name: "Sí, apagar" }).click();
+  await expect.poll(() => enviados.at(-1)?.slice(0, 2)).toEqual(["POST", "/api/administracion/personas/2/restablecer"]);
+  await page.waitForTimeout(400);
+
+  conf = configuracion({ Soporte: { Disponible: true, Hasta: manana, Registro: [{ Id: 1, Por: "Ana María Torres", Accion: "PERMITIO", Fecha: new Date().toISOString(), Vence: manana, CerradaEn: null }] } });
+  await page.reload();
+  await sinDesborde(page, "accesos-configuracion");
+  await page.route("**/api/administracion/personas/2/entrar", (r) => r.fulfill({ status: 201, json: { accessToken: "token-soporte", user: { id: 2, nombre: "Ana María Torres", email: "ana@ejemplo.test" }, vence: new Date(Date.now() + 30 * 60_000).toISOString() } }));
+  const normal = async (r: Route) => (r.request().headers().authorization === "Bearer token-soporte" ? r.fulfill({ json: { ...perfil, id: 2, nombre: "Ana María Torres" } }) : r.fallback());
+  await page.route("**/api/auth/perfil", normal);
+  await page.route("**/api/estados-tarjeta", (r) => r.fulfill({ json: { Disponible: true, Tarjetas: { 1: { cierres: [{ hasta: "2026-12-27", total: 4321.09 }], pagos: [] } } } }));
+  await page.route("**/api/plan-mensual", (r) => (r.request().headers().authorization === "Bearer token-soporte" ? r.fulfill({ json: { Ingreso: null, Gasto: null } }) : r.fallback())); // no debe pedirle su plan
+  const antes = await page.evaluate(() => JSON.stringify(localStorage));
+  await entrada.getByRole("button", { name: "Ver su cuenta" }).click();
+  const aviso = page.getByRole("status", { name: "Modo soporte" });
+  await expect(aviso).toContainText(/Está viendo la cuenta.*de Ana María Torres.*Solo lectura · quedan 30 min/);
+  await expect(page.getByRole("link", { name: /Control de Accesos/ })).toHaveCount(0);
+  enviados.length = 0;
+  await sinDesborde(page, "soporte");
+  for (const ruta of ["/tarjetas", "/transacciones", "/ahorros", "/boletas", "/reportes", "/notificaciones", "/perfil", "/perfil?ver=conexiones"]) {
+    await page.goto(ruta);
+    await expect(aviso).toBeVisible();
+    await page.waitForTimeout(250);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+  }
+  await page.goto("/transacciones");
+  await page.getByRole("button", { name: "Nueva transacción" }).click();
+  await page.getByLabel("Monto").fill("10");
+  await page.getByRole("dialog").getByRole("button", { name: /Guardar|Registrar/ }).last().click();
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Escape");
+  expect(enviados).toEqual([]); // nada sale hacia la API
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).toBe(antes); // ni queda en el equipo
+  await page.reload();
+  await expect(aviso).toBeVisible();
+  await aviso.getByRole("button", { name: "Volver al administrador" }).click();
+  await expect(page).toHaveURL(/\/accesos$/);
+  await expect(page.getByRole("heading", { name: "Control de accesos" })).toBeVisible();
+  await expect(aviso).toHaveCount(0);
+  expect(enviados.map((e) => e.slice(0, 3))).toEqual([["POST", "/api/soporte/salir", "Bearer token-soporte"]]);
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toMatch(/token-soporte|4321/);
+
+  // Si vence o le retiran el permiso, vuelve solo
+  await entrada.getByRole("button", { name: "Ver su cuenta" }).click();
+  await expect(aviso).toBeVisible();
+  await page.route("**/api/transacciones", (r) => (r.request().headers().authorization === "Bearer token-soporte" ? r.fulfill({ status: 401, json: { message: "x" } }) : r.fallback()));
+  await page.goto("/transacciones");
+  await expect(page).toHaveURL(/\/accesos$/);
+  expect(await page.evaluate(() => localStorage.getItem("cf_token"))).toBe("prueba");
+});
+
+test("mi perfil: dar y retirar el permiso al administrador, y ver quien entro", async ({ page }) => {
+  await preparar(page, { "auth/sesiones": [] });
+  let s: Record<string, unknown> = { Disponible: true, Hasta: null, Registro: [] };
+  const pedidos: unknown[] = [];
+  await page.route("**/api/soporte", (r) => {
+    if (r.request().method() === "PUT") {
+      const { Horas } = r.request().postDataJSON() as { Horas: number };
+      pedidos.push(Horas);
+      const Hasta = Horas ? new Date(Date.now() + Horas * 3_600_000).toISOString() : null;
+      s = { Disponible: true, Hasta, Registro: [{ Id: 2, Por: "Jefe Demo", Accion: "ENTRO", Fecha: new Date().toISOString(), Vence: null, CerradaEn: null }, { Id: 1, Por: "Usuario Demo", Accion: "PERMITIO", Fecha: new Date().toISOString(), Vence: Hasta, CerradaEn: null }] };
+    }
+    return r.fulfill({ json: s });
+  });
+  await page.goto("/perfil");
+  const ayuda = page.getByRole("region", { name: "Ayuda del administrador" });
+  await ayuda.getByRole("button", { name: "Permitir por 1 día" }).click();
+  await expect(page.getByRole("alertdialog").or(page.getByRole("dialog"))).toContainText("No podrá cambiar nada ni ver su contraseña");
+  await page.getByRole("button", { name: "Permitir", exact: true }).click();
+  await expect(ayuda).toContainText("Jefe Demo entró a mirar");
+  await sinDesborde(page, "permiso-soporte");
+  await ayuda.getByRole("button", { name: "Retirar permiso" }).click();
+  await expect(ayuda.getByRole("button", { name: "Permitir por 1 hora" })).toBeVisible();
+  expect(pedidos).toEqual([24, 0]);
 });

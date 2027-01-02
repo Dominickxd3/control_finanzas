@@ -11,8 +11,10 @@ export class BuzonController {
   constructor(private readonly buzon: BuzonService) {}
 
   @Get()
-  ver(@CurrentUser() usuario: Usuario) {
-    return this.buzon.estado(usuario.Id);
+  async ver(@CurrentUser() usuario: Usuario) {
+    const estado = await this.buzon.estado(usuario.Id);
+    // Con esa direccion se registran gastos en su cuenta, y el enlace vincula su Gmail: no son para el administrador
+    return usuario.Soporte ? { ...estado, Direccion: null, Enlace: null } : estado;
   }
 
   @Post('leer')

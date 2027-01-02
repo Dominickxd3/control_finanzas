@@ -10,6 +10,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { configurarApp } from '../src/app.setup';
 import { AccesosService } from '../src/accesos/accesos.service';
+import { SoporteService } from '../src/accesos/soporte.service';
 import { JwtStrategy } from '../src/auth/jwt.strategy';
 import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard';
 import { EventsModule } from '../src/events/events.module';
@@ -53,6 +54,7 @@ beforeAll(async () => {
       TarjetasService,
       JwtStrategy,
       { provide: UsuariosService, useValue: usuarios },
+      { provide: SoporteService, useValue: {} },
       { provide: AccesosService, useValue: {} }, // sin 010: no hay sesiones que revisar
       { provide: getRepositoryToken(Tarjeta), useValue: repo },
       { provide: getRepositoryToken(TarjetaCambio), useValue: { find: async () => [] } },

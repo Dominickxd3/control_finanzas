@@ -696,17 +696,17 @@ for (const ancho of [320, 390, 1440])
     const d = page.getByRole("dialog", { name: "Pago del 20 feb" });
     await expect(d).toContainText("S/ 116.50");
     const lista = d.getByRole("listitem");
-    await expect(lista).toHaveCount(8);
+    await expect(lista).toHaveCount(2); // empieza abierto el primer grupo
+    await expect(d).toContainText("Cena de fin de semana");
     await page.waitForTimeout(400);
     await page.screenshot({ path: `test-results/siguiente-${ancho}.png` });
-    await d.getByRole("button", { name: /Aún no cobradas/ }).click();
-    await expect(lista).toHaveCount(2);
-    await expect(d).toContainText("Cena de fin de semana");
     await d.getByRole("button", { name: /Cuotas que le tocan/ }).click();
     await expect(lista).toHaveCount(1);
-    await expect(lista).toContainText("Cuota 3 de 6");
+    await expect(lista).toContainText(/Laptop.*Cuota 3 de 6/);
     await d.getByRole("button", { name: /Cuotas que le tocan/ }).click();
-    await expect(lista).toHaveCount(8);
+    await expect(lista).toHaveCount(0);
+    await d.getByRole("button", { name: /Compras desde/ }).click();
+    await expect(lista).toHaveCount(5);
     // Cabe entera, tambien en un celular echado: la lista se desliza dentro
     await page.setViewportSize({ width: ancho === 1440 ? 1440 : 700, height: 500 });
     await page.waitForTimeout(200);

@@ -1,7 +1,7 @@
 /* Lo que se debe de una tarjeta: el proximo pago y sus compras en cuotas. */
 import { useState, type CSSProperties, type FormEvent } from "react";
 import { type Adelanto, clavePago, conBilleteras, inicioPagos, parseDate, porPagar, toDateInputValue, type CierreLeido, type CuotaTarjeta, type PeriodoPago } from "@cf/shared";
-import { BellRing, CalendarClock, CircleCheck, Loader2, ReceiptText, Trash2 } from "lucide-react";
+import { BellRing, ChevronDown, CircleCheck, Loader2, ReceiptText, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -21,7 +21,7 @@ import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { confirmar } from "@/lib/confirmar";
 import { mensajeError, useBuzon, useRefrescar, useTarjetas, useTransacciones } from "@/lib/data";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, nombreComercio } from "@/lib/format";
 import type { Tarjeta, Transaccion } from "@/lib/types";
 import { useCierres, usePagosHechos } from "@/lib/conciliacion";
 import { useUI } from "@/lib/ui-store";
@@ -146,58 +146,69 @@ export function PagoTarjeta({ t, tarjetas }: { t: Tarjeta; tarjetas: Tarjeta[] }
   );
 }
 
-/** Lo que ya se junta para el pago que sigue. El detalle, compra por compra, se abre en su ventana. */
+/** Lo que ya se junta para el pago que sigue. El detalle se abre en su ventana, por grupos: uno abierto a la vez. */
 function PagoSiguiente({ t, e, s }: { t: Tarjeta; e: EstadoDePago; s: PeriodoPago }) {
-  const [elegido, setElegido] = useState<string | null>(null);
+  const [abierto, setAbierto] = useState<string | null>(null);
   const { tarde, detalle, proximo: p } = e;
-  const fila = (m: Transaccion) => ({ id: String(m.Id), nombre: m.Descripcion || m.categoria?.Nombre || "Gasto", nota: dia(parseDate(m.Fecha)), monto: m.Monto, categoria: m.categoria });
+  const filas = (lista: Transaccion[]) => [...lista].sort((a, b) => b.Fecha.localeCompare(a.Fecha))
+    .map((m) => ({ id: String(m.Id), original: m.Descripcion ?? "", nombre: nombreComercio(m.Descripcion || m.categoria?.Nombre || "Gasto"), nota: dia(parseDate(m.Fecha)), monto: m.Monto, categoria: m.categoria, cuota: "" }));
   const grupos = [
-    { clave: "tarde", nombre: `Aún no cobradas al ${dia(p.cierre)}`, monto: tarde, tono: "bg-(--tarjeta)", filas: detalle.tarde.map(fila) },
-    { clave: "nuevas", nombre: `Compras desde el ${dia(s.desde)}`, monto: detalle.nuevas.reduce((x, m) => x + m.Monto, 0), tono: "bg-(--tarjeta)/60", filas: detalle.nuevas.map(fila) },
-    { clave: "cuotas", nombre: "Cuotas que le tocan", monto: s.cuotas.reduce((x, c) => x + c.Monto, 0), tono: "bg-(--tarjeta)/30", filas: s.cuotas.map((c, i) => ({ id: `c${i}`, nombre: c.nombre, nota: `Cuota ${c.cuota.replace("/", " de ")}`, monto: c.Monto, categoria: undefined })) },
+    { clave: "tarde", nombre: `Aún no cobradas al ${dia(p.cierre)}`, monto: tarde, tono: "bg-(--tarjeta)", filas: filas(detalle.tarde) },
+    { clave: "nuevas", nombre: `Compras desde el ${dia(s.desde)}`, monto: detalle.nuevas.reduce((x, m) => x + m.Monto, 0), tono: "bg-(--tarjeta)/60", filas: filas(detalle.nuevas) },
+    { clave: "cuotas", nombre: "Cuotas que le tocan", monto: s.cuotas.reduce((x, c) => x + c.Monto, 0), tono: "bg-(--tarjeta)/30", filas: s.cuotas.map((c, i) => ({ id: `c${i}`, original: c.nombre, nombre: nombreComercio(c.nombre), nota: `Cuota ${c.cuota.replace("/", " de ")}`, monto: c.Monto, categoria: undefined, cuota: c.cuota })) },
   ].filter((g) => g.monto > 0);
-  const vistos = grupos.filter((g) => !elegido || g.clave === elegido);
-  const filas = vistos.flatMap((g) => g.filas);
   return (
     <section aria-label={`Pago del ${dia(s.vence)}`} className="flex flex-col gap-3 border-t border-border pt-2.5 text-sm tabular-nums">
       <p className="flex items-baseline justify-between gap-4">
         <span className="min-w-0 text-muted-foreground">Va para el pago del {dia(s.vence)}{tarde > 0 && <span className="block text-xs">Incluye {formatMoney(tarde)} que su banco aún no cobraba al {dia(p.cierre)}</span>}</span>
         <span className="shrink-0 font-semibold">{formatMoney(s.total)}</span>
       </p>
-      <Dialog onOpenChange={(a) => a && setElegido(null)}>
+      <Dialog onOpenChange={(a) => a && setAbierto(grupos[0]?.clave ?? null)}>
         <DialogTrigger asChild><Button variant="outline" className="h-11 w-full"><ReceiptText /> Ver detalle</Button></DialogTrigger>
-        {/* Solo se lee: un toque afuera tambien la cierra */}
-        <DialogContent onInteractOutside={undefined} className="color-tarjeta max-h-seguro grid-rows-[auto_auto_minmax(0,1fr)] tabular-nums sm:max-w-lg" style={{ "--tarjeta-base": colorTarjeta(t) } as CSSProperties}>
-          <DialogHeader className="pr-10">
-            <DialogTitle>Pago del {dia(s.vence)}</DialogTitle>
-            <p className="text-3xl font-semibold tracking-tight">{formatMoney(s.total)}</p>
-            <DialogDescription>{nombreTarjeta(t)}. Toque un grupo para ver solo lo suyo.</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3">
-            <div aria-hidden="true" className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
-              {grupos.map((g) => <span key={g.clave} className={`${g.tono} transition-opacity ${elegido && elegido !== g.clave ? "opacity-25" : ""}`} style={{ flexGrow: g.monto, minWidth: 4 }} />)}
+        {/* Solo se lee: un toque afuera tambien la cierra. En el celular sube desde abajo */}
+        <DialogContent onInteractOutside={undefined} style={{ "--tarjeta-base": colorTarjeta(t) } as CSSProperties}
+          className="color-tarjeta max-h-[min(88dvh,44rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 tabular-nums max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none sm:max-w-md">
+          <div className="flex flex-col gap-5 px-5 pt-5 pb-4 sm:px-6 sm:pt-6">
+            <DialogHeader className="gap-1 pr-10">
+              <DialogTitle>Pago del {dia(s.vence)}</DialogTitle>
+              <DialogDescription>{nombreTarjeta(t)}</DialogDescription>
+              <p className="mt-2 text-4xl font-semibold tracking-tight">{formatMoney(s.total)}</p>
+            </DialogHeader>
+            <div aria-hidden="true" className="flex h-2 gap-1">
+              {grupos.map((g) => <span key={g.clave} className={`rounded-full ${g.tono}`} style={{ flexGrow: g.monto, flexBasis: 0, minWidth: 8 }} />)}
             </div>
-            <div role="group" aria-label="De qué se compone" className="-mx-2 flex flex-col">
-              {grupos.map((g) => (
-                <button key={g.clave} type="button" aria-pressed={elegido === g.clave} onClick={() => setElegido(elegido === g.clave ? null : g.clave)}
-                  className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted">
-                  <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${g.tono}`} />
-                  <span className="min-w-0 flex-1">{g.nombre}</span>
-                  <span className="shrink-0 font-semibold">{formatMoney(g.monto)}</span>
-                </button>
-              ))}
-            </div>
-            {vistos.some((g) => !g.filas.length) && <p className="text-xs text-muted-foreground">Es la diferencia con el estado de su banco: no se puede saber qué compras son.</p>}
           </div>
-          <ul aria-label={`Lo que suma el pago del ${dia(s.vence)}`} tabIndex={0} className="-mx-2 min-h-24 divide-y divide-border overflow-y-auto overscroll-contain border-t border-border px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            {filas.map((f) => (
-              <li key={f.id} className="flex items-center gap-3 py-2.5">
-                {f.categoria ? <IconoCategoria categoria={f.categoria} /> : <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><CalendarClock className="size-[18px]" /></span>}
-                <span className="min-w-0 flex-1"><span className="block truncate font-medium" title={f.nombre}>{f.nombre}</span><span className="block text-xs text-muted-foreground">{f.nota}</span></span>
-                <span className="shrink-0 font-semibold">{formatMoney(f.monto)}</span>
-              </li>
-            ))}
-          </ul>
+          <div className="overflow-y-auto overscroll-contain border-t border-border pb-[max(0.5rem,env(safe-area-inset-bottom))] [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">
+            {grupos.map((g) => {
+              const ve = abierto === g.clave;
+              return (
+                <div key={g.clave} className="border-b border-border last:border-b-0">
+                  <button type="button" aria-expanded={ve} onClick={() => setAbierto(ve ? null : g.clave)}
+                    className="sticky top-0 z-10 flex min-h-16 w-full cursor-pointer items-center gap-3 bg-popover px-5 text-left outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6">
+                    <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${g.tono}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold">{g.nombre}</span>
+                      {g.filas.length > 0 && <span className="block text-xs text-muted-foreground">{g.filas.length} {g.filas.length === 1 ? "compra" : "compras"}</span>}
+                    </span>
+                    <span className="shrink-0 font-semibold">{formatMoney(g.monto)}</span>
+                    <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 ${ve ? "rotate-180" : ""}`} />
+                  </button>
+                  {ve && (g.filas.length ? (
+                    <motion.ul aria-label={g.nombre} initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }} className="px-5 pb-3 sm:px-6">
+                      {g.filas.map((f) => (
+                        <li key={f.id} className="flex items-center gap-3 py-2">
+                          {f.cuota ? <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-(--tarjeta)/15 text-xs font-semibold">{f.cuota.split("/").map(Number).join("/")}</span>
+                            : <IconoCategoria categoria={f.categoria} className="size-10 rounded-full" />}
+                          <span className="min-w-0 flex-1"><span className="block truncate" title={f.original}>{f.nombre}</span><span className="block text-xs text-muted-foreground">{f.nota}</span></span>
+                          <span className="shrink-0 font-medium">{formatMoney(f.monto)}</span>
+                        </li>
+                      ))}
+                    </motion.ul>
+                  ) : <p className="px-5 pb-4 text-xs text-muted-foreground sm:px-6">Es la diferencia con el estado de su banco: no se puede saber qué compras son.</p>)}
+                </div>
+              );
+            })}
+          </div>
         </DialogContent>
       </Dialog>
     </section>

@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import { apiRequest } from "@/lib/api";
 import { SESION_NUEVA } from "@/lib/borrador";
+import { cerrarSoporte, soporte } from "@/lib/soporte-activo";
 import { esteEquipo } from "@/lib/equipo";
 import { queryClient } from "@/lib/query";
 import type { AuthResponse, Usuario } from "@/lib/types";
@@ -22,6 +23,7 @@ type AuthState = {
 };
 
 function leerSesion(): { token: string | null; user: Usuario | null } {
+  if (soporte) return { token: soporte.token, user: soporte.user };
   try {
     const userRaw = window.localStorage.getItem(USER_KEY);
     return {
@@ -56,6 +58,8 @@ export const useAuth = create<AuthState>()((set, get) => {
     },
     logout: () => {
       const { token } = get();
+      // En modo soporte no se cierra nada: se vuelve a la cuenta del administrador
+      if (soporte) return void apiRequest("/soporte/salir", { method: "POST", token }).catch(() => undefined).then(cerrarSoporte);
       if (token) void apiRequest("/auth/salir", { method: "POST", token }).catch(() => undefined); // aqui se cierra igual
       window.localStorage.removeItem(TOKEN_KEY);
       window.localStorage.removeItem(USER_KEY);

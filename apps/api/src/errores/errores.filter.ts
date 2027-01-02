@@ -15,8 +15,8 @@ export class ErroresFilter extends BaseExceptionFilter {
   catch(e: unknown, host: ArgumentsHost): void {
     const req = host.switchToHttp().getRequest<Peticion>();
     const codigo = e instanceof HttpException ? e.getStatus() : 500;
-    // 401 es solo una sesion vencida
-    if (req.user?.Id && codigo !== 401) {
+    // En modo soporte no fue la persona quien lo tuvo; 401 es solo una sesion vencida
+    if (req.user?.Id && !req.user.Soporte && codigo !== 401) {
       void this.errores.registrar(req.user.Id, { Lugar: `${req.method} ${req.routeOptions?.url ?? ''}`, Mensaje: explicar(e), Codigo: codigo, navegador: req.headers['user-agent'] });
     }
     super.catch(e, host);

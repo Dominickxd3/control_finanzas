@@ -3,7 +3,7 @@ import { aliasSinBanco, colorBanco, disenoTarjeta, fondoTarjeta, productoDe, tar
 import { iconoCategoria } from "./categorias";
 import { armarReporte } from "./reporte";
 import { leerSSE } from "./events";
-import { formatDate, formatMoney, toDateInputValue } from "./format";
+import { formatDate, formatMoney, nombreComercio, toDateInputValue } from "./format";
 import { calcularAvisos, resumenMes } from "./plan";
 import type { MetaAhorro, Tarjeta, Transaccion } from "./types";
 import { rango, variacion } from "./periodo";
@@ -158,5 +158,14 @@ describe("tarjeta del archivo", () => {
     expect([de(textos), de(textos, ahorro)]).toEqual([[3, false], [3, false]]);
     expect(de(textos, oro, [...todas, t(7, "D", "7777")])).toBeNull();
     expect(de(["Estado de Cuenta de Ahorros"])).toBeNull();
+  });
+});
+
+describe("nombreComercio", () => {
+  it("ordena lo que el banco manda en mayusculas y respeta lo escrito por la persona", () => {
+    expect(nombreComercio("MALL AVENTURA SAN JUAN LIMA PE")).toBe("Mall Aventura San Juan");
+    expect(nombreComercio("KFC189 - ALAMEDA LIMA PE")).toBe("KFC189 - Alameda");
+    expect(nombreComercio("TIENDA DE LA ESQUINA PE")).toBe("Tienda de la Esquina");
+    expect(nombreComercio("Cena en LIMA PE")).toBe("Cena en LIMA PE");
   });
 });

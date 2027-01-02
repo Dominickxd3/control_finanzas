@@ -142,6 +142,8 @@ export class TelegramService implements OnApplicationBootstrap, OnApplicationShu
 
   onApplicationBootstrap() {
     if (!this.api.disponible) return this.log.log('Bot sin configurar (TELEGRAM_BOT_TOKEN en .env)');
+    // Con `pnpm dev` no: Telegram solo admite uno encendido y le quitaria los mensajes al del servidor
+    if (process.env.npm_lifecycle_event === 'dev') return this.log.log('Bot apagado en desarrollo: atiende el del servidor');
     void this.escuchar();
     const revisar = () => void this.revisar(new Date());
     this.relojes.push(setTimeout(revisar, 60_000).unref(), setInterval(revisar, HORA).unref());

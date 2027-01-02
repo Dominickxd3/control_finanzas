@@ -6,11 +6,13 @@ import { AccesosService } from './accesos.service';
 import { AdministracionController } from './administracion.controller';
 import { AdministracionService } from './administracion.service';
 import { Acceso } from './entities/acceso.entity';
+import { Soporte } from './entities/soporte.entity';
+import { SoporteService } from './soporte.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Acceso]), UsuariosModule, EventsModule],
+  imports: [TypeOrmModule.forFeature([Acceso, Soporte]), UsuariosModule, EventsModule],
   controllers: [AdministracionController],
-  providers: [AccesosService, AdministracionService],
-  exports: [AccesosService],
+  providers: [AccesosService, AdministracionService, SoporteService],
+  exports: [AccesosService, SoporteService],
 })
 export class AccesosModule {}

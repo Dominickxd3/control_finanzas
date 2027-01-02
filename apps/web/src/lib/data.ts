@@ -5,7 +5,7 @@ import { conBilleteras, separarPropios, type EstadosGuardados } from "@cf/shared
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { Boleta, Buzon, Categoria, CorreoAvisos, ErrorRegistrado, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, Sesion, Tarjeta, Telegram, Transaccion, Usuario } from "@/lib/types";
+import type { Boleta, Buzon, Categoria, Configuracion, CorreoAvisos, ErrorRegistrado, IngresoRegistrado, MetaAhorro, Persona, PlanMensual, Sesion, Soporte, Tarjeta, Telegram, Transaccion, Usuario } from "@/lib/types";
 
 function useRecurso<T>(clave: string, ruta = `/${clave}`, activo = true) {
   const token = useAuth((s) => s.token);
@@ -55,6 +55,9 @@ export const useAdministracion = () =>
   useRecurso<{ usuarios: Persona[]; accesos: IngresoRegistrado[]; sesionActual: number | null }>("administracion", "/administracion", !!usePerfil().data?.admin);
 
 export const useErroresDe = (id: number) => useRecurso<{ Disponible: boolean; Errores: ErrorRegistrado[] }>(`errores-${id}`, `/errores/${id}`);
+
+export const useConfiguracionDe = (id: number) => useRecurso<Configuracion>(`configuracion-${id}`, `/administracion/personas/${id}`);
+export const useSoporte = () => useRecurso<Soporte>("soporte");
 
 /** Vuelve a pedir los recursos indicados (o todos). */
 export function useRefrescar() {

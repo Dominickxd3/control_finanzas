@@ -4,6 +4,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { UsuariosService } from '../usuarios/usuarios.service';
 import { AccesosService } from '../accesos/accesos.service';
+import { SoporteService, type TokenSoporte } from '../accesos/soporte.service';
 import { secretoJwt } from './secreto';
 import { JwtPayload } from './interfaces/auth.interface';
 
@@ -22,6 +23,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     config: ConfigService,
     private readonly usuariosService: UsuariosService,
     private readonly accesos: AccesosService,
+    private readonly soporte: SoporteService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -31,6 +33,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
+    // Un administrador mirando la cuenta de otra persona: con sus propias reglas, mas estrictas
+    if (payload.sop || payload.adm) return this.soporte.validar(payload as TokenSoporte);
     const usuario = await this.usuariosService.findById(payload.sub);
     if (!usuario) return null; // usuario eliminado -> guard devuelve 401
     if (usuario.Estado === undefined) return usuario; // sin 010 no hay control de accesos

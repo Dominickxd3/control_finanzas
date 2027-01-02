@@ -8,6 +8,7 @@
 ============================================================================ */
 
 import { useEjemplo } from "@/lib/ejemplo-activo";
+import { cerrarSoporte, soporte } from "@/lib/soporte-activo";
 import { comprobarServicio } from "@/lib/servicio";
 
 export const API_URL =
@@ -35,6 +36,8 @@ export async function apiRequest<T>(
 ): Promise<T> {
   // En el recorrido todo es ficticio: nada de lo que se toque llega a la base
   if (method !== "GET" && useEjemplo.getState().activo && !/^\/(auth|errores|estados-tarjeta)\b/.test(path)) throw new ApiError("Son datos de ejemplo: aquí no se guarda nada.", 0);
+  // La API tambien lo impide: aqui solo se dice antes
+  if (soporte && method !== "GET" && path !== "/soporte/salir") throw new ApiError("Solo está mirando esta cuenta: no puede cambiar nada.", 0);
   const headers: Record<string, string> = {};
 
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -54,7 +57,9 @@ export async function apiRequest<T>(
   if (res.status >= 502) void comprobarServicio();
 
   // Token vencido o invalido: cerrar la sesion y volver al login
-  if (res.status === 401 && token && typeof window !== "undefined") {
+  if (res.status === 401 && token && soporte) {
+    cerrarSoporte(); // vencio o le retiraron el permiso: vuelve a su cuenta
+  } else if (res.status === 401 && token && typeof window !== "undefined") {
     // Si en otra pestaña ya volvio a ingresar, esa sesion sigue: solo se recarga esta
     if (window.localStorage.getItem("cf_token") === token) {
       window.localStorage.removeItem("cf_token");

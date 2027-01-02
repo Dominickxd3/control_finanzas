@@ -148,6 +148,15 @@ export class UsuariosService {
     await this.usuariosRepository.update({ Id: id }, { CorreoAvisos: activo });
   }
 
+  /** Hasta cuando permite la ayuda de un administrador. Falla si falta 024. */
+  async soporteHasta(id: number): Promise<Date | null> {
+    return (await this.usuariosRepository.findOne({ select: { Id: true, SoporteHasta: true }, where: { Id: id } }))?.SoporteHasta ?? null;
+  }
+
+  async fijarSoporte(id: number, SoporteHasta: Date | null): Promise<void> {
+    await this.usuariosRepository.update({ Id: id }, { SoporteHasta });
+  }
+
   /** Usuarios que activaron los avisos por correo. */
   conCorreo(): Promise<Usuario[]> {
     return this.usuariosRepository.find({ where: { CorreoAvisos: true }, order: { Id: 'ASC' } });

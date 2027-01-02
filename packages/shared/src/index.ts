@@ -76,6 +76,12 @@ const permisos = {
 export const personaSchema = registroSchema.extend(permisos);
 export const accesoUsuarioSchema = personaSchema.partial().extend({ Estado: z.enum(["A", "R", "B"]).optional() })
   .refine((d) => Object.keys(d).length > 0, "Nada que cambiar");
+/** Por cuantas horas un administrador puede ver su cuenta; 0 lo retira */
+export const permisoSoporteSchema = z.object({ Horas: z.union([z.literal(0), z.literal(1), z.literal(24), z.literal(168)]) });
+export type PermisoSoporteInput = z.infer<typeof permisoSoporteSchema>;
+/** Lo que un administrador puede apagar en la cuenta de otra persona */
+export const restablecerSchema = z.object({ Que: z.enum(["TELEGRAM", "AVISOS"]) });
+export type RestablecerInput = z.infer<typeof restablecerSchema>;
 export type GoogleInput = z.infer<typeof googleSchema>;
 export type UbicacionInput = z.infer<typeof ubicacionSchema>;
 export type PersonaInput = z.infer<typeof personaSchema>;

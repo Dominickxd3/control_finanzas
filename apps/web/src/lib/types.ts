@@ -76,6 +76,33 @@ export interface Persona {
   Sesiones: number;
 }
 
+/** Algo relacionado con la ayuda de un administrador */
+export interface RegistroSoporte {
+  Id: number;
+  /** Nombre de quien lo hizo */
+  Por: string;
+  Accion: "PERMITIO" | "RETIRO" | "ENTRO" | "TELEGRAM" | "AVISOS";
+  Fecha: string;
+  Vence: string | null;
+  CerradaEn: string | null;
+}
+/** El permiso para que un administrador vea la cuenta. Falta el script 024 si no esta disponible */
+export interface Soporte {
+  Disponible: boolean;
+  Hasta: string | null;
+  Registro: RegistroSoporte[];
+}
+/** Como tiene su cuenta una persona, sin montos; null en lo que no se pudo saber */
+export interface Configuracion {
+  Medios: { Banco: string; Tipo: "C" | "D" | "B"; Ultimos4: string | null; Marca: string | null; SinFechas: boolean }[];
+  Cantidades: { Movimientos: number | null; Estados: number | null; Boletas: number | null; Avisos: number | null };
+  Telegram: boolean | null;
+  Correo: boolean | null;
+  Ingreso: "C" | "G" | null;
+  Fallidos: number | null;
+  Soporte: Soporte;
+}
+
 /** Algo que le fallo a una persona; `Codigo` es null si fue en la pantalla */
 export interface ErrorRegistrado {
   Id: number;

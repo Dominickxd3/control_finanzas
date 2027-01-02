@@ -18,7 +18,7 @@ Node.js 22.22 o superior y el archivo `.env` en la raiz (`DB_*`, `JWT_SECRET`, `
 
 ## Base de datos
 
-Ejecutar en orden los scripts de `database` que falten: `schema.sql`, `002`, `004`, `005`, `006`, `007`, `008`, `009`, `010`, `011`, `012`, `013`, `014`, `015`, `016`, `017`, `018`, `019`, `020` y `022`. `003` es opcional.
+Ejecutar en orden los scripts de `database` que falten: `schema.sql`, `002`, `004`, `005`, `006`, `007`, `008`, `009`, `010`, `011`, `012`, `013`, `014`, `015`, `016`, `017`, `018`, `019`, `020`, `022`, `023` y `024`. `003` es opcional.
 `007_neto_y_tarjeta.sql` agrega los descuentos del sueldo, el ingreso de un solo mes y la tarjeta de cada gasto.
 `008_boletas.sql` crea el historial de boletas. Los PDF se leen en el navegador: no se envian ni se guardan.
 `009_boleta_ingreso.sql` une cada boleta con el ingreso de Sueldo que registra.
@@ -29,6 +29,7 @@ administrador: la cuenta mas antigua o la del correo que se escriba en `@Correo`
 `018_hora.sql` guarda la hora de cada pago, cuando la dan los correos o el reporte de Yape.
 `020_cambios_tarjeta.sql` guarda que tarjeta era antes cuando el banco la cambia por otra.
 `022_estados_tarjeta.sql` guarda los cierres, los totales y los pagos leidos de los estados de cuenta, para verlos igual en cualquier equipo. Sin el, quedan solo en el navegador donde se importaron.
+`024_soporte.sql` guarda el permiso que da cada persona para que un administrador vea su cuenta, y quien entro. Sin el, esa ayuda sale como no disponible.
 `017_motivo.sql` guarda en que se gasto cada pago, aparte del nombre de quien lo recibio.
 `015_cuenta_ahorros.sql` guarda los ultimos digitos de la cuenta de ahorros de cada tarjeta de debito.
 `013_gratificacion_cts.sql` guarda las boletas de gratificacion y CTS, y agrega esas dos categorias de ingreso.
@@ -39,6 +40,9 @@ administrador: la cuenta mas antigua o la del correo que se escriba en `@Correo`
 - Quien se registra queda pendiente hasta que un administrador lo acepte en "Control de Accesos".
 - El administrador bloquea personas, les quita modulos, ve los ingresos (fecha, equipo, IP y ubicacion) y cierra sesiones.
 - La ubicacion la entrega el navegador solo si la persona acepta, y unicamente en `localhost` o con `https`.
+- En cada persona se ve su configuracion (conexiones y medios de pago con sus 4 ultimos digitos), nunca sus montos ni claves.
+- "Ver su cuenta" abre la cuenta de otra persona solo si ella lo permitio en Mi perfil: solo lectura, 30 minutos como maximo, y queda
+  anotado quien entro y cuando. La API rechaza cualquier cambio con esa sesion.
 
 ## Ingreso con Google (opcional)
 
@@ -76,7 +80,7 @@ y solo mientras esta encendida.
 ```
 npm install -g pnpm@12.31.0
 pnpm install
-pnpm dev          # web http://localhost:3000, API http://localhost:3001/api
+pnpm dev          # web http://localhost:3000, API http://localhost:3001/api (o el API_PORT de .env)
 pnpm test         # pruebas unitarias (Vitest)
 pnpm e2e          # pantallas con API simulada (Playwright)
 pnpm build

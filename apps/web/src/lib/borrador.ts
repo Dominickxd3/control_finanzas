@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { useEjemplo } from "@/lib/ejemplo-activo";
+import { almacen } from "@/lib/soporte-activo";
 import { useAuth } from "@/lib/auth";
 
 const VENCE_MS = 7 * 86_400_000;
@@ -13,7 +14,7 @@ const llaveBorrador = (clave: string) => llave(`borrador_${clave}:${window.locat
 
 export function leerBorrador<T>(clave: string): T | null {
   try {
-    const { en, valor } = JSON.parse(localStorage.getItem(llaveBorrador(clave)) ?? "{}") as { en?: number; valor?: T };
+    const { en, valor } = JSON.parse(almacen().getItem(llaveBorrador(clave)) ?? "{}") as { en?: number; valor?: T };
     return en && Date.now() - en < VENCE_MS && valor ? valor : null;
   } catch {
     return null;
@@ -28,15 +29,15 @@ export function useBorrador(clave: string, abierto: boolean, valor: object | nul
   useEffect(() => {
     const k = llaveBorrador(clave);
     if (!abierto) {
-      if (uso.current) localStorage.removeItem(k);
+      if (uso.current) almacen().removeItem(k);
       uso.current = null;
       return;
     }
     uso.current ??= { inicial: texto, cambio: false };
     if (texto !== uso.current.inicial) uso.current.cambio = true;
     if (!uso.current.cambio) return; // recien abierto: no pisar el borrador que se va a recuperar
-    if (texto) localStorage.setItem(k, `{"en":${Date.now()},"valor":${texto}}`);
-    else localStorage.removeItem(k);
+    if (texto) almacen().setItem(k, `{"en":${Date.now()},"valor":${texto}}`);
+    else almacen().removeItem(k);
   }, [clave, abierto, texto]);
 }
 
@@ -60,8 +61,8 @@ export function useUltimaRuta(pathname: string) {
     if (!token) return;
     const recienAbierta = !sessionStorage.getItem(SESION_NUEVA);
     sessionStorage.setItem(SESION_NUEVA, "1");
-    const ultima = localStorage.getItem(llave("ruta"));
+    const ultima = almacen().getItem(llave("ruta"));
     if (recienAbierta && pathname === "/" && ultima && ultima !== "/") void navigate(ultima, { replace: true });
-    else localStorage.setItem(llave("ruta"), pathname);
+    else almacen().setItem(llave("ruta"), pathname);
   }, [token, pathname, navigate]);
 }
